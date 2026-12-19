@@ -20,9 +20,8 @@ class ConsoleEditor:
 
     def console_edit(self, key, parent=None):
         """The editor of one console; parent: the tab it was opened from, where Back returns to."""
-        from shell import CATEGORIES
         if parent:
-            self.cat = [k for k, _ in CATEGORIES].index('library')
+            self.cat = self.category('consoles')
             self.go('sysset')
             self.load_category()
         self.push('Console tile', lambda: self.rows_console_edit(key), paint='console', height=212)
@@ -30,7 +29,7 @@ class ConsoleEditor:
         self.stack[-1]['parent'] = parent
 
     def open_console_tiles(self):
-        self.push('Console tiles', self.rows_console_tiles)
+        self.push('Tiles for every console', self.rows_console_tiles)
 
     def rows_console_tiles(self):
         from shell import row
@@ -45,9 +44,6 @@ class ConsoleEditor:
                         detail='Photos and details from Wikipedia. Your own pictures and texts stay.'),
                     row('Use the original tiles', act=self.original_tiles, do='Restore',
                         detail='For every console. Details stay.')]
-        rows.append(row('Consoles', '', 'header'))
-        for key in ui.console_keys():
-            rows.append(row(ui.console_name(key), ui.consoles.facts(key), act=lambda key=key: self.console_edit(key)))
         return rows
 
     def update_consoles(self):

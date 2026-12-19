@@ -21,6 +21,7 @@ PANELS=[
  ('Firewall','Network zones and services',['firewall-config']),
  ('Terminal','OS administration with the on-screen keyboard',['konsole','--separate']),
  ('Disks','Drives, partitions, mounts and SMART data',['gnome-disks'])]
+COVERED=('Controllers & Bluetooth','Display','Sound','Network','Software updates')  # the Control Panel has its own pages
 FLATPAKS=[
  ('App permissions','Control Flatpak access to devices, files and the network','com.github.tchx84.Flatseal'),
  ('Installed apps','Manage Flatpak applications and their data','io.github.flattool.Warehouse')]
@@ -43,6 +44,16 @@ class OSControls:
                 self.tools[app]=(name,detail,['flatpak','run','--env=GDK_BACKEND=x11',app])
         self.modules={};self.loading=False
         self.target_window=None;self.target_class='';self.app=False;self.patience=10
+
+    def useful(self):
+        """The desktop programs for what the Control Panel does not do itself: [(key, (name, detail, command))]."""
+        return sorted(((k,p) for k,p in self.tools.items() if p[0] not in COVERED),key=lambda kp:kp[1][0].casefold())
+
+    def panels(self):
+        """All of them, also every KDE panel, once per name: for the search."""
+        seen={}
+        for key,panel in [*self.useful(),*self.tools.items(),*self.modules.items()]: seen.setdefault(panel[0].casefold(),(key,panel))
+        return list(seen.values())
 
     def discover(self):
         if self.modules or self.loading: return

@@ -6,10 +6,11 @@ import unicodedata
 KEYWORDS = {
     'display': 'screen monitor tv picture video hdmi 4k hz vrr brightness dim dimming sleep sleeping idle timeout blank standby',
     'sound': 'audio volume speaker speakers headphones output',
-    'network': 'internet wifi ethernet lan ip dns router connection online',
+    'network': 'internet wifi ethernet lan ip address static dhcp dns router connection online',
     'bluetooth': 'wireless pair pairing headset playstation ps5 dualsense',
     'controllers': 'gamepad joystick pad buttons remap mapping players 8bitdo playstation ps5 dualsense sony',
-    'library': 'games roms scan refresh artwork covers console tiles icons pictures wikipedia network share copy stream default launch mode',
+    'consoles': 'players buttons mapping emulator rom folder tile tiles pictures artwork wikipedia system profile',
+    'library': 'library games roms scan refresh artwork covers cards network share copy stream default launch mode',
     'storage': 'disk space drive free saves save data backup memory',
     'performance': 'fps frame rate overlay speed profile power saving retro modern next gen custom clock mhz boost governor',
     'time': 'clock zone date hour',
@@ -18,18 +19,17 @@ KEYWORDS = {
     'security': 'pin code lock delay hold time button buttons level levels severity critical risky normal halo chaser colour protection',
     'updates': 'upgrade system version software',
     'system': 'about omnix ox-01 info specs hardware kernel hostname computer rename',
-    'downloads': 'transfers copying progress queue',
-    'expert': 'advanced kde panel ip address dns static emulator rom folder'}
+    'downloads': 'transfers copying progress queue'}
 # Rows that only appear once their page has read the hardware; findable before that too.
 EXPECTED = {
     'display': ('Resolution and refresh rate', 'Interface scale', 'Adaptive sync', 'Brightness', 'Dim the screen', 'Turn off the screen',
                 'Put the console to sleep', 'Keep the screen on in games'),
     'network': ('Wi-Fi', 'IP address', 'DNS servers'),
-    'bluetooth': ('Search for devices', 'Pair a PS5 controller'),
+    'bluetooth': ('Search for devices', 'Pair a controller'),
     'time': ('Time zone', 'Set the time automatically')}
-HUB = ('Vibration', 'Vibration in games', 'Interface sounds', 'Shell colour', 'Full-screen view', 'L4', 'R4', 'Shortcuts')
+HUB = ('Shell colour', 'Full-screen view', 'L4', 'R4', 'Signs in', 'Button help')
 HUB_PS5 = ('Full-screen view', 'Shell colour', 'Light bar', 'Light brightness', 'Player lights', 'L2 trigger', 'R2 trigger',
-           'Swipe to move', 'Press the touchpad', 'Mute button', 'Triggers in games', 'Motion in games', 'Vibration', 'Vibration in games', 'Interface sounds', 'Shortcuts')
+           'Swipe to move', 'Press the touchpad', 'Mute button', 'Triggers in games', 'Motion in games', 'Signs in', 'Button help')
 ORDER = {'place': 0, 'setting': 1, 'console': 2, 'program': 3, 'game': 4}
 
 

@@ -19,10 +19,10 @@ AVATAR_COLORS = {'Cyan': (0, .72, .90), 'Blue': (.26, .46, .96), 'Purple': (.52,
                  'Red': (.84, .24, .24), 'Orange': (.90, .48, .14), 'Yellow': (.80, .62, .08), 'Green': (.18, .62, .34),
                  'Teal': (.10, .58, .56), 'Slate': (.36, .42, .52)}
 # Control Panel pages where every change is for an administrator. Elsewhere only Critical buttons are.
-ADMIN_PAGES = ('network', 'time', 'security', 'system', 'expert')
-ADMIN_BUTTONS = ('people.admin.', 'sheet.parental', 'power.desktop', 'wifi', 'controllers.forget')
+ADMIN_PAGES = ('network', 'security', 'system')
+ADMIN_BUTTONS = ('people.admin.', 'guard.', 'sheet.parental', 'power.desktop', 'wifi', 'controllers.forget')
 # Not for an administrator although they are Critical or on one of those pages, unless an administrator says otherwise
-FOR_ALL = ('power.sleep', 'power.restart', 'power.shutdown', 'set.time.clock format')
+FOR_ALL = ('power.sleep', 'power.restart', 'power.shutdown')
 START, AGAIN, CANCEL = 6, 4, 5  # the buttons that end a sequence, start it again and leave
 DIALOGS = ('pick', 'textentry', 'timeedit', 'color')
 
@@ -30,6 +30,7 @@ DIALOGS = ('pick', 'textentry', 'timeedit', 'color')
 class PeoplePages:
     def init_people(self):
         self.people = people.People()
+        self.people.adopt_pin()
         self.signin = None       # {'cursor', 'moved', 'first'} while the profiles are shown
         self.lock = None         # a button sequence being pressed
         self.linking = None      # (person, when it started, continue with)
@@ -244,6 +245,25 @@ class PeoplePages:
         path = self.lock['path']
         self.ui.overlay, self.lock = self.lock['parent'], None
         self.quiet(.2) if path == 'keyboard' else self.hush()
+
+    def prove_admin(self, what, go):
+        """For what makes a Critical button easier to press: an administrator's own PIN or sequence, also when signed in."""
+        me, crowd = self.people.me, self.people
+        locked = [p for p in crowd.admins() if crowd.lock(p['id']).is_set]
+        if locked and self.approved and not me['admin']:
+            return go()  # has just been given
+        if not locked:
+            if not me['admin']:
+                return self.ui.message('An administrator has to set up a sign-in lock first.', 5)
+            return self.pick('This needs your sign-in lock', [('Set up a lock', '', 'new'), ('Cancel', '', None)], '',
+                             lambda v: v and self.choose_lock(me, then=go), secs='normal', id='needs a lock',
+                             detail=f"A {self.guard.levels['critical']['name']} button is only made easier with it.")
+        if me in locked:
+            return self.unlock(me, what, go)
+        if len(locked) == 1:
+            return self.unlock(locked[0], what, go)
+        self.pick('Which administrator?', [(p['name'], '', p['id']) for p in locked] + [('Cancel', '', None)], '',
+                  lambda ident: ident and self.unlock(self.people.get(ident), what, go), detail=what, secs='normal', id='approve')
 
     def choose_lock(self, person, then=None):
         """None, PIN or button sequence. Whoever changes their own proves that it is them."""
@@ -541,6 +561,23 @@ class PeoplePages:
         self.stack[-1]['person'] = ident
 
     # linking a controller
+    def owner_row(self, key):
+        """On a controller's own page: who it signs in."""
+        from shell import row
+        crowd, me = self.people, self.people.me
+        owner = crowd.owner(key)
+        ours = me['admin'] or owner in (None, me)
+
+        def done(ident):
+            if ident:
+                crowd.link(ident, key, self.ui.controllers.names().get(key, {}).get('name', 'Controller'))
+                self.stay.discard(key)
+            elif owner:
+                crowd.unlink(owner['id'], key)
+        who = crowd.list if me['admin'] or not ours else [me]
+        return row('Signs in', owner['name'] if owner else 'Nobody', id='people.mine.pad' if ours else 'people.admin.pad', act=lambda: self.pick(
+            'Signs in', [(p['name'], '', p['id']) for p in who] + [('Nobody', '', None)], owner and owner['id'], done, id='people.pad', secs='risky'))
+
     def start_link(self, ident):
         from shell import row
         person = self.people.get(ident)

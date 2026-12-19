@@ -1274,6 +1274,8 @@ class Console(Gtk.Application):
         return self.external in ('game','steam') and not self.hud_active()
     def scroll(self,widget,event):
         if self.behind(): return True
+        if self.overlay=='sysset' and (event.x-self.screen.origin[0])/self.screen.scale<345:  # over the list of categories
+            self.shell.scroll_cats_to(self.shell.cat_top+(-84 if event.direction==Gdk.ScrollDirection.UP else 84));return True
         self.action('pageup' if event.direction==Gdk.ScrollDirection.UP else 'pagedown')
         return True
 

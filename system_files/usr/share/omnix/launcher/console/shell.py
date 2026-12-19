@@ -14,6 +14,7 @@ from gi.repository import GLib
 import finder as find
 import guard
 import profiles
+import units
 import saves as save_data
 from cards import PLATFORMS
 from console_preferences import assign_binding, effective_bindings, save_mapping, title_bindings
@@ -30,6 +31,7 @@ from shell_data import ALL, SHOW, SORT, Catalog, Query, duration, genres, librar
 from storage import human_size, title_id
 from system_settings import FPS_LIMITS, OVERLAY, SCALES, SystemSettings
 import brand
+from feel import LEVELS, SOUND_LEVELS
 from theme import (COLOR_FIELDS, COVER_SIZES, FONTS, HERO, PRESETS, STANDARD, STARTS, SWATCHES, Theme, from_hsv, load_theme, preset, to_hsv)
 
 PAGES = {'home', 'library', 'details', 'quick', 'sysset', 'textentry', 'pick', 'display-confirm', 'center', 'padview',
@@ -37,14 +39,16 @@ PAGES = {'home', 'library', 'details', 'quick', 'sysset', 'textentry', 'pick', '
 BASE_PAGES = ('home', 'library', 'details', 'sysset', 'saves')
 TABS = [('home', 'Home'), ('library', 'Library'), ('favorites', 'Favorites'), ('consoles', 'Consoles')]
 TOP_ICONS = ['search', 'activity', 'sysset', 'people']
-CATEGORIES = [('display', 'Display'), ('sound', 'Sound'), ('network', 'Network'), ('bluetooth', 'Bluetooth'),
-              ('controllers', 'Controllers'), ('library', 'Library'), ('downloads', 'Downloads'), ('storage', 'Storage'),
-              ('performance', 'Performance'), ('time', 'Date & time'), ('personalize', 'Personalize'),
-              ('people', 'User profiles'), ('power', 'Power'), ('security', 'Security'), ('updates', 'Updates'), ('system', 'System'),
-              ('expert', 'Expert')]
-LOADS = {'display': 'display', 'sound': 'audio', 'network': 'network', 'bluetooth': 'bluetooth',
-         'updates': 'updates', 'system': 'info', 'time': 'time', 'storage': 'storage',
-         'expert': 'network'}
+CATS_TOP, CATS_VIEW, CAT_ROW = 117, 553, 42  # the Control Panel's list of categories
+CATEGORIES = [('people', 'User profiles'), ('controllers', 'Controllers'), ('consoles', 'Consoles'), ('library', 'Games'),
+              ('storage', 'Storage'), ('display', 'Display'), ('sound', 'Sound'), ('network', 'Network'), ('bluetooth', 'Bluetooth'),
+              ('performance', 'Performance'), ('personalize', 'Personalize'), ('security', 'Security'), ('power', 'Power'),
+              ('system', 'System')]
+# The pages inside a category that hold settings of their own: search and the list of buttons know them too.
+SUBPAGES = {'storage': (('Downloads', 'downloads'),), 'personalize': (('Colours', 'colours'), ('Home rows', 'shelves'), ('Saved themes', 'themes')),
+            'system': (('Updates', 'updates'), ('Date & time', 'time'), ('Desktop tools', 'tools'))}
+LOADS = {'display': 'display', 'sound': 'audio', 'network': 'network', 'bluetooth': 'bluetooth', 'updates': 'updates',
+         'system': 'info', 'time': 'time', 'storage': 'storage'}
 APPS = ('home', 'library', 'favorites', 'activity', 'steam', 'desktop', 'sysset')  # the Menu's icons, in their first order
 CHANGE, MAJOR, NORMAL = 'risky', 'critical', 'normal'  # security levels: see guard.py
 ADJUSTABLE = ('slider', 'cycle')
@@ -98,10 +102,11 @@ LATER = {'display': [('choose.resolution and refresh rate', 'Choose: Resolution 
          'storage': [('choose.delete save.yes', 'Delete a save', MAJOR),
                      ('choose.replace the current save.yes', 'Restore a save', MAJOR)],
          'performance': [('choose.profile for a game.change', 'Change the profile and play', CHANGE)],
-         'time': [('choose.timeedit', 'Set the date and time', CHANGE), ('choose.time zone', 'Choose: Time zone', CHANGE)],
          'personalize': [('choose.theme', 'Choose: Theme', CHANGE), ('choose.font', 'Choose: Font', CHANGE),
                          ('choose.color', 'Keep a colour', CHANGE)],
-         'system': [('enter.system name', 'Done: System name', CHANGE)]}
+         'security': [('guard.level', 'Choose: Security Level', NORMAL), ('guard.time', 'Choose: Hold time', NORMAL)],
+         'system': [('enter.system name', 'Done: System name', CHANGE), ('choose.timeedit', 'Set the date and time', CHANGE),
+                    ('choose.time zone', 'Choose: Time zone', CHANGE)]}
 
 
 def row(label, value='', kind='action', act=None, adjust=None, on=None, detail='', hold=None, do='', id=None):
@@ -173,7 +178,9 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages):
         self.quick_adjust = False
         self.quick_layout = []
         # settings
-        self.cat = 0
+        self.cat = self.cat_seen = 0
+        self.cat_top = self.cat_bar_id = 0  # how far the list of categories is scrolled
+        self.cat_bar_at = -9
         self.set_row = 0
         self.set_focus = 'cats'
         self.set_adjust = False
@@ -286,6 +293,41 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages):
             return now.format(fmt or '%H:%M')
         return now.format(fmt.replace('%H:%M', '%-I:%M %p') if fmt else '%-I:%M %p')
 
+    # ----- the Control Panel's list of categories -----
+    def cats_offset(self):
+        """How far the list is scrolled: only as much as the chosen category needs, with the next one in view too."""
+        most = max(0, len(CATEGORIES) * CAT_ROW - CATS_VIEW)
+        if self.cat != self.cat_seen:
+            self.cat_seen = self.cat
+            y = self.cat * CAT_ROW
+            self.scroll_cats_to(max(y + 2 * CAT_ROW - CATS_VIEW, min(self.cat_top, y - CAT_ROW)))
+        self.cat_top = max(0, min(most, self.cat_top))
+        return self.cat_top
+
+    def scroll_cats_to(self, top):
+        top = max(0, min(len(CATEGORIES) * CAT_ROW - CATS_VIEW, top))
+        if top != self.cat_top:
+            self.cat_top = top
+            self.show_cat_bar()
+
+    def show_cat_bar(self):
+        self.cat_bar_at = time.monotonic()
+        self.ui.area.queue_draw()
+
+    def cat_bar(self):
+        """How visible the list's scrollbar is, 0 to 1: shown while it scrolls and a moment longer, then it fades."""
+        age = time.monotonic() - self.cat_bar_at
+        fade = .3 if self.theme['animations'] else 0
+        if age >= 1.2 + fade:
+            return 0
+        if not self.cat_bar_id:
+            def frame():
+                self.cat_bar_id = 0
+                self.ui.area.queue_draw()
+                return False
+            self.cat_bar_id = GLib.timeout_add(33 if age >= 1.2 else int((1.2 - age) * 1000) + 5, frame)
+        return 1 if age < 1.2 else 1 - (age - 1.2) / fade
+
     # ----- animation -----
     def ease(self, name, target, snap=False):
         cur = self.anim.get(name)
@@ -368,6 +410,7 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages):
             self.set_focus = 'cats'
             self.set_adjust = False
             self.load_category()
+            self.show_cat_bar()
         if page == 'saves':
             self.load_saves()
         self.top_on = None
@@ -554,12 +597,13 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages):
         rows = self.settings_rows()
         return rows[self.set_row] if 0 <= self.set_row < len(rows) else None
 
-    def row_button(self, r, category=None):
-        """category: a row of that Control Panel page; without it, of the page that is open."""
+    def row_button(self, r, category=None, title=None):
+        """category: a row of that Control Panel page, or of its sub-page `title`; without it, of the page that is open."""
         if r['id']:
             return BUTTONS.get(r['id'], (r['id'], SHEET_NAMES.get(r['id'], r['label']), r['hold']))
         key = category or CATEGORIES[self.cat][0]
-        page = find.norm(self.stack[-1]['title']) + '.' if self.stack and not category else ''
+        title = self.stack[-1]['title'] if self.stack and not category else title
+        page = find.norm(title) + '.' if title else ''
         return f"set.{key}.{page}{find.norm(r['label'])}", r['label'], r['hold']
 
     def quick_button(self, name):
@@ -1006,7 +1050,7 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages):
                 ui.desktop()
             elif name in POWER_ACTIONS:
                 ui.back()
-                ui.power_now(POWER_ACTIONS[name])
+                self.power(POWER_ACTIONS[name])
 
     # ----- search for everything (from the menu) -----
     def open_finder(self):
@@ -1045,20 +1089,26 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages):
         for i, (key, label) in enumerate(CATEGORIES):
             words = find.KEYWORDS.get(key, '')
             out.append(item('setting', label, 'Control Panel', lambda i=i: self.go_setting(i), key, words + ' settings'))
-            if key == 'downloads':  # what it lists are games
-                continue
-            try:
-                rows = getattr(self, 'rows_' + key)()
-            except (KeyError, TypeError, ValueError, OSError, AttributeError) as error:
-                print('Search skipped some settings:', key, error)
-                rows = []
-            more = {r['label']: str(r['value']) for r in rows} if key == 'expert' else {}
-            labels = [r['label'] for r in rows if r['label'] and r['kind'] not in ('header', 'meter')
-                      and not (r['kind'] == 'info' and not r['value'])]
-            for name in dict.fromkeys([*labels, *find.EXPECTED.get(key, ())]):
-                out.append(item('setting', name, 'Control Panel  ›  ' + label,
-                                lambda i=i, name=name: self.go_setting(i, name), key,
-                                words + ' ' + more.get(name, '')))
+            for title, page in ((None, key), *SUBPAGES.get(key, ())):
+                if page in ('consoles', 'downloads', 'tools'):  # listed below, or not settings
+                    continue
+                try:
+                    rows = getattr(self, 'rows_' + page)()
+                except (KeyError, TypeError, ValueError, OSError, AttributeError) as error:
+                    print('Search skipped some settings:', page, error)
+                    rows = []
+                labels = [r['label'] for r in rows if r['label'] and r['kind'] not in ('header', 'meter')
+                          and not (r['kind'] == 'info' and not r['value'])]
+                opener = (lambda page=page: self.open_sub(page)) if title else None
+                for name in dict.fromkeys([*labels, *find.EXPECTED.get(page, ())]):
+                    out.append(item('setting', name, '  ›  '.join(filter(None, ('Control Panel', label, title))),
+                                    lambda i=i, name=name, opener=opener: self.go_setting(i, name, opener), key,
+                                    ' '.join((words if not title else '', find.KEYWORDS.get(page, '')))))
+        for key, (name, detail, _) in ui.os_controls.panels():
+            it = item('setting', name, detail, lambda key=key: self.open_panel(key), 'desktop', 'kde desktop tools panel')
+            it['button'] = ('desktop.tool', 'Open a desktop tool', MAJOR)
+            out.append(it)
+        consoles = self.category('consoles')
         pads = next(i for i, c in enumerate(CATEGORIES) if c[0] == 'controllers')
         ps5 = ui.controllers.is_ps5(ui.active_pad)
         for name in find.HUB_PS5 if ps5 else find.HUB:
@@ -1069,7 +1119,7 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages):
         for key in self.controller_systems():
             name = ui.console_name(key)
             out.append(item('setting', name + ' settings', 'Players, buttons and emulator',
-                            lambda key=key: self.go_setting(pads, None, lambda: self.open_console(key)), 'controllers',
+                            lambda key=key: self.go_setting(consoles, None, lambda: self.open_console(key)), 'consoles',
                             key + ' controller mapping rom folder'))
         for key in ui.keys or ui.groups:
             games = ui.groups.get(key, {}).get('games', [])
@@ -1414,8 +1464,8 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages):
             self.ui.controllers.refresh()
         if name in LOADS:
             self.sys.refresh(LOADS[name])
-        if name == 'expert':
-            self.ui.os_controls.discover()
+        if name == 'system':
+            self.sys.refresh('updates')
         if name == 'storage' and self.saves is None:
             self.load_saves()
 
@@ -1429,7 +1479,19 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages):
                     adjust=lambda d: a['volume'] is not None and s.set_volume(a['volume'] + 5 * d), on=vol, hold=NORMAL,
                     id='sound.volume'),
                 row('Mute', 'On' if a['muted'] else 'Off', 'toggle', s.toggle_mute, on=a['muted'], hold=NORMAL, id='sound.mute'),
-                row('Play a test sound', act=s.test_sound, do='Play')]
+                row('Play a test sound', act=s.test_sound, do='Play'),
+                self.level_row('Interface sounds', 'sounds', SOUND_LEVELS, 'Quiet')]
+
+    def level_row(self, label, key, names, default):
+        """A step of a preference that counts for every controller."""
+        names, prefs = list(names), self.sys.prefs
+        at = names.index(prefs.get(key)) if prefs.get(key) in names else names.index(default)
+
+        def step(d):
+            prefs[key] = names[max(0, min(len(names) - 1, at + d))]
+            self.sys.save_prefs()
+            self.ui.feel('select' if key == 'haptics' else 'move')
+        return row(label, names[at], 'cycle', adjust=step)
 
     def perf_rows(self):
         s = self.sys
@@ -1521,7 +1583,12 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages):
                 rows.append(row('DNS servers', ', '.join(w['live_dns']), 'info'))
             if w.get('mac'):
                 rows.append(row('Hardware address', w['mac'], 'info'))
-        rows.append(row('', '', 'header'))
+        lines = ([('Wi-Fi', n['wifi'])] if (n.get('wifi') or {}).get('connection') else []) + [
+            ('Wired · ' + w['device'], w) for w in n['wired'] if w.get('connection') not in (None, '', '--')]
+        rows.append(row('Advanced', '', 'header'))
+        for title, line in lines:
+            rows.append(row('IP settings · ' + title, 'Manual (static)' if line.get('method') == 'manual' else
+                            'Automatic (DHCP)', act=lambda title=title, line=line: self.open_ip(line, title)))
         rows.append(row('Refresh', 'Working…' if 'network' in s.busy else '', act=s.load_network, do='Refresh'))
         return rows
 
@@ -1630,14 +1697,19 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages):
         if b['powered']:
             rows.append(row('Search for devices', 'Searching…' if b['scanning'] else 'Pair a new device',
                             act=s.scan_bluetooth, do='Search'))
-            rows.append(row('Pair a PS5 controller', act=self.open_pair_ps5))
+            rows.append(row('Pair a controller', act=self.open_pair))
             if b['devices']:
                 rows.append(row('Devices', '', 'header'))
-            for d in b['devices']:
-                state = 'Connected' if d['connected'] else 'Paired' if d['paired'] else 'Not paired'
-                rows.append(row(d['name'], state, act=lambda d=d: self.bluetooth_choose(d),
-                                do='' if d['connected'] or d['paired'] else 'Pair',
-                                hold=0 if d['connected'] or d['paired'] else CHANGE))
+            rows += self.device_rows()
+        return rows
+
+    def device_rows(self):
+        rows = []
+        for d in self.sys.bluetooth['devices']:
+            state = 'Connected' if d['connected'] else 'Paired' if d['paired'] else 'Not paired'
+            rows.append(row(d['name'], state, act=lambda d=d: self.bluetooth_choose(d),
+                            do='' if d['connected'] or d['paired'] else 'Pair',
+                            hold=0 if d['connected'] or d['paired'] else CHANGE))
         return rows
 
     def rows_controllers(self):
@@ -1658,22 +1730,36 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages):
                 rows.append(row(record['name'], 'Not connected', act=lambda k=key: self.open_pad(k)))
         if not rows:
             rows.append(row('No controllers yet. Connect one by USB or with its wireless receiver.', '', 'info'))
-        rows += [row('Check for controllers', act=lambda: (c.refresh(), ui.message(
-                     f'{len(c.connected)} controller' + ('' if len(c.connected) == 1 else 's') + ' connected.', 3)), do='Check'),
-                 row('Pair a PS5 controller', '' if c.bluetooth_available() else 'No Bluetooth adapter found',
-                     act=self.open_pair_ps5),
-                 row('Pair a Bluetooth controller', 'Bluetooth settings' if c.bluetooth_available() else
-                     'No Bluetooth adapter found', act=self.goto_bluetooth),
-                 row('', '', 'header'),
-                 row('Players and buttons by console', f'{len(self.controller_systems())} consoles',
-                     act=self.open_console_list),
-                 row('Button guide', f'{ui.profile} layout', act=self.open_guide)]
-        return rows
+        return rows + [
+            row('Connect a controller', act=self.open_pair),
+            row('All controllers', '', 'header'),
+            self.level_row('Vibration', 'haptics', LEVELS, 'Medium'),
+            self.level_row('Vibration in games', 'game_haptics', LEVELS, 'Medium'),
+            row('Button help', f'{ui.profile} layout', act=self.open_guide)]
+
+    def open_pair(self):
+        """Every way to connect a controller, in one place."""
+        ui, s = self.ui, self.sys
+        c = ui.controllers
+        s.refresh('bluetooth')
+
+        def rows():
+            b = s.bluetooth
+            out = [row('USB cable or wireless receiver', f'{len(c.connected)} connected', act=c.refresh, do='Check',
+                       detail='Plug it in and turn the controller on'), row('Bluetooth', '', 'header')]
+            if not b['present']:
+                return out + [row('Looking for Bluetooth…' if b['present'] is None else 'No Bluetooth adapter found', '', 'info')]
+            if not b['powered']:
+                return out + [row('Bluetooth', 'Off', 'toggle', s.toggle_bluetooth, on=False, id='bluetooth.on')]
+            return out + [row('PS5 controller', act=self.open_pair_ps5),
+                          row('Other controllers', 'Searching…' if b['scanning'] else 'Hold its pairing button, then search',
+                              act=s.scan_bluetooth, do='Search')] + self.device_rows()
+        self.push('Connect a controller', rows)
 
     def open_pair_ps5(self):
         """A DualSense in pairing mode, found and connected in one go."""
         if not self.ui.controllers.bluetooth_available():
-            self.goto_bluetooth()
+            self.ui.message('No Bluetooth adapter found. Connect the controller by USB.', 4)
             return
         s = self.sys
 
@@ -1705,7 +1791,7 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages):
         def rows():
             record = names.get(key, {})
             live = next((p for p in c.connected if p.key == key), None)
-            out = [self.name_row(key), self.color_row(key)]
+            out = [self.name_row(key), self.color_row(key), self.owner_row(key)]
             if live:
                 out.append(row('Find it', 'Vibrates this controller', act=lambda: self.ui.feel.identify(live.path), do='Vibrate'))
             out += [row('Model', record.get('model', ''), 'info'),
@@ -1747,16 +1833,14 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages):
         return r
 
     def console_page(self, system):
-        """Settings › Controllers › <console>, from anywhere."""
-        self.cat = [k for k, _ in CATEGORIES].index('controllers')
+        """Control Panel › Consoles › <console>, from anywhere."""
+        self.cat = self.category('consoles')
         self.go('sysset')
         self.ui.controllers.refresh()
-        self.open_console_list()
         self.open_console(system)
 
     # the live controller hub
     def open_hub(self, key=None):
-        from feel import LEVELS, SOUND_LEVELS
         from gamepad import PADDLE_ACTIONS, PADDLE_DEFAULTS
         ui = self.ui
         prefs = self.sys.prefs
@@ -1775,22 +1859,16 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages):
 
         def rows():
             from padart import SHELLS
-            named = [self.name_row(key), self.color_row(key)] if key else []
+            named = [self.name_row(key), self.color_row(key), self.owner_row(key)] if key else []
             if ui.controllers.is_ps5(ui.active_pad):
                 return named + self.rows_ps5(key, cycle)
             return named + [row('Full-screen view', act=ui.open_padview),
                     row('Shell colour', prefs.get('pad_shell', 'Graphite'), 'cycle',
                         adjust=cycle('pad_shell', SHELLS, 'Graphite')),
-                    row('Vibration', prefs.get('haptics', 'Medium'), 'cycle',
-                        adjust=cycle('haptics', LEVELS, 'Medium')),
-                    row('Vibration in games', prefs.get('game_haptics', 'Medium'), 'cycle',
-                        adjust=cycle('game_haptics', LEVELS, 'Medium')),
-                    row('Interface sounds', prefs.get('sounds', 'Quiet'), 'cycle',
-                        adjust=cycle('sounds', SOUND_LEVELS, 'Quiet')),
                     *(row(side, prefs.get('paddle_' + side, default), 'cycle',
                           adjust=cycle('paddle_' + side, PADDLE_ACTIONS, default))
                       for side, default in PADDLE_DEFAULTS.items()),
-                    row('Shortcuts', act=self.open_shortcuts)]
+                    row('Button help', act=self.open_guide)]
         if key is None:
             key = next((p.key for p in ui.controllers.connected if p.path == ui.active_pad), None)
         title = ui.controllers.names().get(key, {}).get('name') if key else None
@@ -1801,7 +1879,6 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages):
         sounds."""
         import dualsense
         import padps
-        from feel import LEVELS, SOUND_LEVELS
         from gamepad import PADDLE_ACTIONS, PADDLE_DEFAULTS, PS5_ACTIONS
         ui, prefs = self.ui, self.sys.prefs
         c = ui.controllers
@@ -1841,18 +1918,14 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages):
             rows += [row({'L4': 'Left back button', 'R4': 'Right back button'}[side], prefs.get('paddle_' + side, default),
                          'cycle', adjust=cycle('paddle_' + side, PADDLE_ACTIONS, default))
                      for side, default in PADDLE_DEFAULTS.items()]
-        rows += [row('Vibration and sound', '', 'header'),
-                 row('Vibration', prefs.get('haptics', 'Medium'), 'cycle', adjust=cycle('haptics', LEVELS, 'Medium')),
-                 row('Vibration in games', prefs.get('game_haptics', 'Medium'), 'cycle',
-                     adjust=cycle('game_haptics', LEVELS, 'Medium')),
-                 row('Interface sounds', prefs.get('sounds', 'Quiet'), 'cycle',
-                     adjust=cycle('sounds', SOUND_LEVELS, 'Quiet'))]
+        if pad:
+            rows.append(row('Motion and sound', '', 'header'))
         if pad:
             rows.append(choose('Motion in games', 'motion', ('On', 'Off')))
         if pad and not pad.wireless:  # Linux has no sound over Bluetooth for this controller
             rows += [choose('Play interface sounds on', 'speaker', ('TV', 'Controller')),
                      choose('Controller volume', 'volume', dualsense.VOLUMES)]
-        rows += [row('Controller', '', 'header'), row('Shortcuts', act=self.open_shortcuts)]
+        rows += [row('Controller', '', 'header'), row('Button help', act=self.open_guide)]
         if pad and pad.wireless:
             rows += [choose('Turn off when not used', 'idle', dualsense.IDLE),
                      row('Turn off the controller', act=lambda: c.turn_off(path), do='Turn off', hold=CHANGE)]
@@ -1860,34 +1933,10 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages):
             rows.append(row('Firmware', pad.firmware, 'info'))
         return rows
 
-    def open_shortcuts(self):
-        from gamepad import PROFILES
-        p = PROFILES[self.ui.profile]
-        south, east = (p['back'], p['accept']) if self.ui.profile == 'Nintendo' else (p['accept'], p['back'])
-        ps5 = self.ui.controllers.is_ps5(self.ui.active_pad)
-        self.push('Shortcuts', lambda: [
-            row('Hold ' + p['guide'] + ' and press', '', 'header'),
-            row(south, 'Quick Access', 'info'), row('▲ / ▼', 'Volume', 'info'), row(east, 'Mute', 'info'),
-            row(p['alt'], 'Screenshot', 'info'), row(p['consoles'], 'Performance overlay', 'info'),
-            row('', '', 'header'),
-            row(p['view'], 'Quick Access', 'info'), row(p['more'], 'Options', 'info'),
-            row(p['guide'], 'Tap: menu · hold: Home', 'info'),
-            row(p['view'] + ' and ' + p['more'], 'Hold both: leave the game', 'info'),
-            *([] if ps5 else [row('L4 / R4', 'Program on the pad: back button + both sticks + − (L4) or + (R4), then Mapping',
-                                  'info')])])
-
     def shoulders(self):
         from gamepad import PROFILES
         return PROFILES[self.ui.profile]['shoulder'].replace(' / ', ' + ')
 
-    def goto_bluetooth(self):
-        if not self.ui.controllers.bluetooth_available():
-            self.ui.message('No Bluetooth adapter found. Connect a controller by USB or with its wireless receiver.', 4)
-            return
-        self.cat = [k for k, _ in CATEGORIES].index('bluetooth')
-        self.set_row = 0
-        self.load_category()
-        self.set_focus = 'rows'
 
     def controller_systems(self):
         ui = self.ui
@@ -1904,10 +1953,24 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages):
         mapped = 'custom buttons' if self.ui.console_preferences.get(system, {}).get('bindings') else ''
         return players + (' · ' + mapped if mapped else '') if c.backend(system) else (mapped.capitalize() or 'Default')
 
-    def open_console_list(self):
-        self.push('Players and buttons', lambda: [
-            row(self.ui.console_name(k), self.console_status(k), act=lambda k=k: self.open_console(k))
-            for k in self.controller_systems()])
+    def rows_consoles(self):
+        """Everything about a console is on its own page."""
+        ui = self.ui
+        playable = set(self.controller_systems())
+        names = {ui.console_name(k) for k in playable}  # some consoles are known by two ids, like genesis and megadrive
+        keys = sorted((k for k in {*ui.console_keys(), *playable} if k in playable or ui.console_name(k) not in names),
+                      key=lambda k: ui.console_name(k).casefold())
+
+        def called(k):  # two folders of one console, like megadrive and megadrivejp, are told apart by the folder
+            name = ui.console_name(k)
+            return f'{name} ({k})' if sum(ui.console_name(o) == name for o in keys) > 1 else name
+        rows = [row('Tiles for every console', 'Pictures and details from the internet', act=self.open_console_tiles)]
+        for has, title in ((True, 'With games'), (False, 'Without games')):
+            some = [k for k in keys if (k in playable) is has]
+            if some:
+                rows.append(row(title, '', 'header'))
+            rows += [row(called(k), self.console_status(k) if has else '', act=lambda k=k: self.open_console(k)) for k in some]
+        return rows
 
     def open_console(self, system):
         ui = self.ui
@@ -1922,6 +1985,8 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages):
         c, cs = ui.controllers, ui.console_settings
         c.system = system
         rows = [row('Tile and details', 'Picture, maker, year', act=lambda: self.console_edit(system))]
+        if system in self.controller_systems():
+            rows.append(self.need_row(system))
         if c.backend(system):
             rows.append(row('Players', '', 'header'))
             for label, detail, value in c.choices('controller-ports'):
@@ -1936,11 +2001,8 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages):
             rows += [row('Buttons', '', 'header'),
                      row('Button mapping', f"{len(cs.bindings)} changed" if cs.bindings else 'Default layout',
                          act=lambda: self.open_mapping(system)),
-                     row('Restore default buttons', act=lambda: cs.reset_bindings(), do='Restore', hold=CHANGE)]
-            rows += [row('More', '', 'header'),
-                     row('Emulator and game folder', 'Expert', act=lambda: self.open_emulator(system))]
-        if len(rows) == 1:
-            rows.append(row('This console has no controller or emulator settings.', '', 'info'))
+                     row('Emulator', '', 'header'),
+                     row('Emulator and game folder', ui.definitions[system].emulator, act=lambda: self.open_emulator(system))]
         return rows
 
     def pick_player(self, system, port):
@@ -2011,7 +2073,7 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages):
         def opener():
             self.open_console(system)
             self.open_game_mapping(system, game)
-        self.go_setting([k for k, _ in CATEGORIES].index('controllers'), None, opener)
+        self.go_setting(self.category('consoles'), None, opener)
 
     def open_game_mapping(self, system, game):
         ui = self.ui
@@ -2060,20 +2122,27 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages):
         self.stack[-1]['game'] = True
 
     def open_guide(self):
+        """What every button does, in one list."""
         from gamepad import PROFILES
         ui = self.ui
         p = PROFILES[ui.profile]
-        pairs = [('Select / back', p['accept'] + ' / ' + p['back']), ('Game options', p['more']),
-                 ('Main menu / Home', 'Tap / hold ' + p['guide']), ('Quick Access', p['view'] + '  or  ' + p['guide'] +
-                                                                    ' + ' + p['accept']),
-                 ('Switch tabs or consoles', p['shoulder']), ('Consoles / Search', p['consoles'] + ' / ' + p['alt']),
-                 ('In KDE apps: pointer', 'Left stick (press to drag)'), ('In KDE apps: scroll', 'Right stick'),
-                 ('In KDE apps: click / right click', p['accept'] + ' / left trigger'),
-                 ('Leave a KDE app', p['guide'] + ', or hold ' + p['view'] + ' and ' + p['more'])]
-        self.push('Button guide', lambda: [row('Detected', f'{ui.controller_name} · {ui.profile} layout', 'info'),
-                                           row('', '', 'header')] + [row(a, b, 'info') for a, b in pairs])
+        south, east = (p['back'], p['accept']) if ui.profile == 'Nintendo' else (p['accept'], p['back'])
+        both = p['view'] + ' and ' + p['more']
+        parts = [('', [('Select / back', p['accept'] + ' / ' + p['back']), ('Options', p['more']), ('Quick Access', p['view']),
+                       ('Menu / Home', 'Tap / hold ' + p['guide']), ('Switch tabs or consoles', p['shoulder']),
+                       ('Consoles / Search', p['consoles'] + ' / ' + p['alt']), ('Leave the game', 'Hold ' + both)]),
+                 ('Hold ' + p['guide'] + ' and press', [('Quick Access', south), ('Mute', east), ('Volume', '▲ / ▼'),
+                                                        ('Screenshot', p['alt']), ('Performance overlay', p['consoles'])]),
+                 ('In desktop programs', [('Pointer', 'Left stick (press to drag)'), ('Scroll', 'Right stick'),
+                                          ('Click / right click', p['accept'] + ' / left trigger'),
+                                          ('Leave', p['guide'] + ', or hold ' + both)])]
+        if not ui.controllers.is_ps5(ui.active_pad):
+            parts.append(('Back buttons', [('Set up L4 / R4', 'Back button + both sticks + − (L4) or + (R4), then Mapping')]))
+        rows = [row('Detected', f'{ui.controller_name} · {ui.profile} layout', 'info')]
+        for title, pairs in parts:
+            rows += [row(title, '', 'header')] + [row(a, b, 'info') for a, b in pairs]
+        self.push('Button help', lambda: rows)
 
-    # ROM folder browser
     def open_folder(self, start):
         from pathlib import Path as _P
         self.folder = {'path': _P(start), 'children': [], 'loading': True, 'token': 0}
@@ -2127,21 +2196,36 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages):
 
     # Screens of their own once, pages of Settings now: name -> (category, row to land on, page to open).
     PLACES = {'game-cards': ('library', 'Which consoles', None), 'launch-default-console': ('library', None, None),
-              'activity': ('downloads', None, None), 'power': ('power', 'Sleep', None),
-              'local-disk': ('storage', None, 'open_cached'), 'panels': ('expert', None, None),
-              'expert': ('expert', None, None)}
+              'activity': ('storage', None, 'downloads'), 'power': ('power', 'Sleep', None),
+              'local-disk': ('storage', None, 'open_cached'), 'panels': ('system', None, 'tools'),
+              'expert': ('system', None, 'tools')}
 
     def open_place(self, name):
         category, label, opener = self.PLACES[name]
         if name == 'launch-default-console':
             label = mode_label(self.ui.launch.default)
-        self.go_setting([k for k, _ in CATEGORIES].index(category), label, getattr(self, opener) if opener else None)
+        if any(page == opener for _, page in SUBPAGES.get(category, ())):
+            return self.go_setting(self.category(category), label, lambda: self.open_sub(opener))
+        self.go_setting(self.category(category), label, getattr(self, opener) if opener else None)
+
+    def open_sub(self, page):
+        """One of SUBPAGES, on top of its category."""
+        title = next(title for pages in SUBPAGES.values() for title, name in pages if name == page)
+        if page in LOADS:
+            self.sys.refresh(LOADS[page])
+        if page == 'tools':
+            self.ui.os_controls.discover()
+        self.push(title, getattr(self, 'rows_' + page))
+
+    def transfers_label(self):
+        ui = self.ui
+        running = sum(not j.done for j in ui.transfers.jobs.values()) + bool(ui.card_downloads.job and not ui.card_downloads.job.done)
+        return f'{running} running' if running else 'Nothing running'
 
     def rows_library(self):
         ui = self.ui
         rows = [row('Refresh the library', 'Working…' if ui.working else 'Scan for new games',
                     act=lambda: (ui.scan(), ui.message('Refreshing the library in the background.')), do='Scan'),
-                row('Console tiles', 'Pictures and details from the internet', act=self.open_console_tiles),
                 row('Games on the network share', 'What Play does', 'header')]
         for mode in (None, *MODE_ORDER):
             rows.append(row(mode_label(mode), kind='choice', act=lambda mode=mode: ui.launch.set_default(mode),
@@ -2255,34 +2339,11 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages):
                           row('Size', human_size(g['bytes']), 'info'), row('Last played', g['played'] or '—', 'info')]
         self.push(g['name'], rows)
 
-    # what most people should never need
-    def rows_expert(self):
-        ui, n = self.ui, self.sys.network
-        rows = [row('A wrong value here can stop something from working. Everything that changes a setting takes a '
-                    'longer hold.', '', 'info'),
-                row('Buttons', '', 'header'),
-                row('Button delay and Security Level', 'Every button, level and colour', act=self.open_buttons), row('Network', '', 'header')]
-        wifi = n.get('wifi') or {}
-        lines = ([('Wi-Fi', wifi)] if wifi.get('connection') else []) + [('Wired · ' + w['device'], w) for w in n.get('wired', [])
-                                                       if w.get('connection') not in (None, '', '--')]
-        for title, line in lines:
-            rows.append(row('IP settings · ' + title, 'Manual (static)' if line.get('method') == 'manual' else
-                            'Automatic (DHCP)', act=lambda title=title, line=line: self.open_ip(line, title)))
-        if not lines:
-            rows.append(row('IP settings', 'Not connected', 'info'))
-        rows += [row('Emulators', '', 'header'),
-                 row('Emulators and game folders', f'{len(self.controller_systems())} consoles',
-                     act=self.open_emulators),
-                 row('KDE system panels', 'Opens a desktop window', 'header')]
-        panels = {**ui.os_controls.tools, **ui.os_controls.modules}
-        for key, (name, detail, _) in sorted(panels.items(), key=lambda p: p[1][0].casefold()):
-            rows.append(row(name, detail, act=lambda key=key: self.open_panel(key), do='Open', hold=MAJOR))
-        return rows
-
-    def open_emulators(self):
-        self.push('Emulators and game folders', lambda: [
-            row(self.ui.console_name(k), self.ui.definitions[k].emulator if k in self.ui.definitions else '',
-                act=lambda k=k: self.open_emulator(k)) for k in self.controller_systems()])
+    def rows_tools(self):
+        """The few desktop programs that do what nothing here does. All OS settings has the rest."""
+        tools = self.ui.os_controls.useful()
+        return [row('These open a desktop window', '', 'header')] + [
+            row(name, detail, act=lambda key=key: self.open_panel(key), do='Open', hold=MAJOR) for key, (name, detail, _) in tools]
 
     def open_emulator(self, system):
         ui = self.ui
@@ -2325,6 +2386,7 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages):
         if st:
             rows.append(row('Console storage', f"{human_size(st['free'])} free of {human_size(st['total'])}",
                             'meter', on=st['used'] / max(1, st['total'])))
+        rows.append(row('Downloads', self.transfers_label(), act=lambda: self.open_sub('downloads')))
         rows.append(row('Cached Games', ui.disk_summary(), act=self.open_cached))
         if self.saves is None:
             label = 'Looking for saves…'
@@ -2353,8 +2415,9 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages):
             self.sys.prefs['profile_match'] = modes[(modes.index(p.match) + d) % len(modes)]
             self.sys.save_prefs()
         rows = [row('Performance profile', '', 'header'), strip, row('Graphics now', now, 'info'),
-                row('When a game needs another profile', profiles.MATCH[p.match], 'cycle', adjust=step),
-                row('Profile for each console', act=self.open_needs), row('Customize', '', 'header')]
+                row('When a game needs another profile', profiles.MATCH[p.match], 'cycle', adjust=step,
+                    detail='What its console needs is set under Consoles'),
+                row('Customize', '', 'header')]
         for name in profiles.IDS:
             rows.append(row(profiles.NAMES[name], p.summary(name) + (' · Changed' if p.changed(name) and name != 'custom'
                                                                       else ''), act=lambda name=name: self.open_profile(name)))
@@ -2387,20 +2450,14 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages):
                         f'{p.ceiling} MHz is the fastest speed this console was tested at.', '', 'info')]
         self.push(profiles.NAMES[name] + ' profile', rows)
 
-    def open_needs(self):
-        p = self.profiles
+    def need_row(self, system):
+        """The performance profile that a console's games want."""
+        p, ids = self.profiles, profiles.IDS[:3]
 
-        def rows():
-            out = []
-            for system in self.controller_systems():
-                def step(d, system=system):
-                    ids = profiles.IDS[:3]
-                    self.sys.prefs.setdefault('profile_needs', {})[system] = ids[
-                        (ids.index(p.needed(system)) + d) % 3]
-                    self.sys.save_prefs()
-                out.append(row(self.ui.console_name(system), profiles.NAMES[p.needed(system)], 'cycle', adjust=step))
-            return out or [row('No consoles with games yet.', '', 'info')]
-        self.push('Profile for each console', rows)
+        def step(d):
+            self.sys.prefs.setdefault('profile_needs', {})[system] = ids[(ids.index(p.needed(system)) + d) % 3]
+            self.sys.save_prefs()
+        return row('Performance profile', profiles.NAMES[p.needed(system)], 'cycle', adjust=step)
 
     def profile_gate(self, system, game, go):
         """Before a game starts: True when it has to wait for an answer about the performance profile."""
@@ -2441,19 +2498,12 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages):
             rows.append(row('Sync now', act=s.sync_time, do='Sync'))
         else:
             rows.append(row('Date and time', self.clock('%a %b %-d %Y  %H:%M'), act=self.open_timeedit))
-        th = self.theme
-        rows.append(row('Clock format', '24-hour' if th['clock24'] else '12-hour', 'cycle',
-                        adjust=lambda d: self.theme.set('clock24', not th['clock24'])))
         return rows
 
     def rows_personalize(self):
         th = self.theme
         rows = [row('Theme', th['name'], act=self.pick_theme)]
-        rows.append(row('Colours', '', 'header'))
-        for key, label in COLOR_FIELDS:
-            rows.append(row(label, '', 'swatch', act=lambda key=key, label=label: self.open_color(key, label),
-                            on=th[key]))
-        rows.append(row('Text and layout', '', 'header'))
+        rows.append(row('Colours', f'{len(COLOR_FIELDS)} colours', act=lambda: self.open_sub('colours')))
         fonts = self.available_fonts()
         rows.append(row('Font', th['font'], act=lambda: self.pick('Font', [(f, '', f) for f in fonts], th['font'],
                                                                   lambda v: self.theme.set('font', v))))
@@ -2477,28 +2527,82 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages):
                         act=lambda: self.theme.set('hints', not th['hints']), on=th['hints']))
         rows.append(row('Animations', 'On' if th['animations'] else 'Off', 'toggle',
                         act=lambda: self.theme.set('animations', not th['animations']), on=th['animations']))
-        rows.append(row('Home rows', '', 'header'))
-        for shelf, on in th['shelves'].items():
+        shown = sum(map(bool, th['shelves'].values()))
+        rows.append(row('Home rows', f"{shown} of {len(th['shelves'])} shown", act=lambda: self.open_sub('shelves')))
+        rows.append(row('Saved themes', f'{len(th.saved())} saved' if th.saved() else 'None', act=lambda: self.open_sub('themes')))
+        rows.append(row('Reset to the default look', STANDARD, act=lambda: self.apply_theme(preset=STANDARD), do='Reset', hold=MAJOR))
+        return rows
+
+    def rows_colours(self):
+        return [row(label, '', 'swatch', act=lambda key=key, label=label: self.open_color(key, label), on=self.theme[key])
+                for key, label in COLOR_FIELDS]
+
+    def rows_shelves(self):
+        rows = []
+        for shelf, on in self.theme['shelves'].items():
             def flip(shelf=shelf):
                 self.theme.data['shelves'][shelf] = not self.theme['shelves'].get(shelf, True)
                 self.theme.save()
                 self.home_cache = None
             rows.append(row(shelf, 'Shown' if on else 'Hidden', 'toggle', act=flip, on=on))
-        rows.append(row('Saved themes', '', 'header'))
-        rows.append(row('Save as a new theme', 'Keep these settings under a name', act=self.save_theme_as))
+        return rows
+
+    def rows_themes(self):
+        th = self.theme
+        rows = [row('Save as a new theme', 'Keep these settings under a name', act=self.save_theme_as)]
         if th.custom():
             rows.append(row(f'Update “{th["name"]}”', 'Save changes to this theme', act=self.update_theme, do='Save', hold=CHANGE))
             rows.append(row(f'Delete “{th["name"]}”', 'Remove it from your saved themes', act=self.delete_theme_now, do='Delete', hold=MAJOR))
-        rows.append(row('Reset to the default look', STANDARD, act=lambda: self.apply_theme(preset=STANDARD), do='Reset', hold=MAJOR))
+        return rows
+
+    UNITS_LOST = '24 of 40 graphics units run until its driver is built.'
+
+    def power(self, what):
+        """Sleep, restart or shut down; first a warning when the start after it costs graphics units."""
+        ui = self.ui
+        if what == 'suspend' or not units.wanted():
+            return ui.power_now(what)
+
+        asked = []
+
+        def go():
+            if asked:
+                return
+            asked.append(True)
+            u = self.sys.update['units']
+            if not (u and u['lost']):
+                return ui.power_now(what)
+            self.pick(f"The next start uses Linux {units.short(u['next'])}", [('Cancel', '', None), (
+                'Restart anyway' if what == 'reboot' else 'Shut down anyway', '', what)], '', lambda v: v and ui.power_now(v),
+                detail=self.UNITS_LOST, secs='normal', id='units lost')
+        self.sys.load_updates(go)
+        GLib.timeout_add_seconds(4, lambda: go() and False)  # never wait longer than this for rpm-ostree
+
+    def install_updates(self):
+        """An update usually brings a newer Linux, and the 40-unit driver fits exactly one."""
+        if not units.wanted():
+            return self.sys.install_updates()
+        self.pick('Update the system?', [('Cancel', '', None), ('Update anyway', '', 'go')], '', lambda v: v and self.sys.install_updates(),
+                  detail='With a newer Linux, ' + self.UNITS_LOST, secs='normal', id='update units')
+
+    def units_row(self):
+        """For the BC-250 with all 40 units switched on: whether they really run."""
+        u = self.sys.update['units']
+        if not u:
+            return []
+        rows = [row('Graphics units', '40 of 40' if u['on'] else f"24 of 40 · No driver for Linux {units.short(u['kernel'])}", 'info')]
+        if u['next']:
+            rows.append(row('After a restart', f"Linux {units.short(u['next'])} · " + ('24 of 40 graphics units' if u['lost'] else
+                                                                                           '40 of 40 graphics units'), 'info'))
         return rows
 
     def rows_power(self):
         ui = self.ui
         g = self.guard
         times = {g.seconds(BUTTONS['power.' + name]) for name in POWER_ACTIONS}
-        return [row('Sleep', act=lambda: ui.power_now('suspend'), do='Sleep', hold=MAJOR, id='power.sleep'),
-                row('Restart', act=lambda: ui.power_now('reboot'), do='Restart', hold=MAJOR, id='power.restart'),
-                row('Shut down', act=lambda: ui.power_now('poweroff'), do='Shut down', hold=MAJOR, id='power.shutdown'),
+        return [row('Sleep', act=lambda: self.power('suspend'), do='Sleep', hold=MAJOR, id='power.sleep'),
+                row('Restart', act=lambda: self.power('reboot'), do='Restart', hold=MAJOR, id='power.restart'),
+                row('Shut down', act=lambda: self.power('poweroff'), do='Shut down', hold=MAJOR, id='power.shutdown'),
                 row('Switch to desktop', 'KDE Plasma desktop', act=ui.desktop, do='Switch', hold=MAJOR, id='power.desktop'),
                 row('Power button hold time', guard.span(times.pop()) if len(times) == 1 else 'Different for each',
                     act=lambda: self.open_group('Menu and power'),
@@ -2506,19 +2610,14 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages):
 
     # ----- security: levels, buttons and the PIN -----
     def rows_security(self):
-        pin = self.guard.pin
-        rows = [row('PIN', '', 'header')]
-        if pin.is_set:
-            rows += [row('PIN', 'On' if not pin.wait() else f'Locked for {pin.wait()} s', 'info'),
-                     row('Change the PIN', act=lambda: self.ask_pin(self.new_pin), do='Change', hold=CHANGE),
-                     row('Remove the PIN', act=lambda: self.ask_pin(self.remove_pin), do='Remove', hold=MAJOR)]
-        else:
-            rows.append(row('Set up a PIN', f"For {self.guard.levels['critical']['name']} buttons under 2 seconds", do='Set up', hold=CHANGE,
-                            act=self.new_pin))
+        me = self.people.me
+        kind = {'pin': 'PIN', 'sequence': 'Button sequence', None: 'None'}
+        rows = [row('Administrator lock', '', 'header')] + [
+            row(p['name'], kind[self.people.lock(p['id']).kind], act=lambda p=p: self.choose_lock(p), id='people.admin.lock')
+            for p in ([me] if me['admin'] else []) + [p for p in self.people.admins() if p is not me]]
         return rows + self.rows_buttons()
 
     def rows_buttons(self):
-        """Button maintenance: shared by Security and Expert."""
         g = self.guard
         rows = [row('Security Levels', '', 'header')]
         for key, level in g.levels.items():
@@ -2539,16 +2638,11 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages):
             changed = sum(b[0] in g.buttons for b in buttons)
             rows.append(row(group, f'{len(buttons)} buttons' + (f' · {changed} changed' if changed else ''),
                             act=lambda group=group: self.open_group(group)))
-        rows.append(row('Maintenance', '', 'header'))
         if g.buttons:
-            rows += [row('Buttons you changed', str(len(g.buttons)), act=lambda: self.open_group(None)),
+            rows += [row('Maintenance', '', 'header'), row('Buttons you changed', str(len(g.buttons)), act=lambda: self.open_group(None)),
                      row('Restore every button', 'Back to its own level and time', do='Restore', hold=CHANGE,
                          act=lambda: self.change_guard(lambda n: n.buttons.clear(), 'Every button is back to its default.'))]
-        return rows + [row('Controller, vibration and shortcuts', act=self.open_hub),
-                       row('Players and button mapping', act=self.open_console_list)]
-
-    def open_buttons(self):
-        self.push('Button delay and Security Level', self.rows_buttons)
+        return rows
 
     def all_buttons(self):
         """{group: [button]}: every button that can be listed. Others are reached with + on the button itself."""
@@ -2559,16 +2653,16 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages):
             groups['Games'] += [(i, SHEET_NAMES[i], CHANGE if i in SHEET_CHANGES else NORMAL) for i in SHEET_NAMES]
             for key, label in CATEGORIES:
                 found = []
-                if key not in ('security', 'downloads'):
+                if key != 'security':
                     try:
-                        found = [self.row_button(r, key) for r in getattr(self, 'rows_' + key)()
-                                 if r['kind'] in ('toggle', 'choice', 'slider', 'cycle') or r['kind'] == 'action' and r['do']]
+                        found = [self.row_button(r, key, title) for title, page in ((None, key), *SUBPAGES.get(key, ()))
+                                 if page != 'downloads' for r in getattr(self, 'rows_' + page)() if r['kind'] in ('toggle', 'choice', 'slider', 'cycle') or r['kind'] == 'action' and r['do']]
                     except (KeyError, TypeError, ValueError, OSError, AttributeError) as error:
                         print('Buttons of a page could not be listed:', key, error)
                 found = [b for b in dict.fromkeys([*found, *LATER.get(key, ())]) if b[0] not in seen]
                 seen.update(b[0] for b in found)
                 if found:
-                    groups[label] = found
+                    groups[label] = groups.get(label, []) + found
             self.button_cache = (time.monotonic(), groups)
         groups = self.button_cache[1]
         listed = {b[0] for buttons in groups.values() for b in buttons}
@@ -2595,7 +2689,14 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages):
     def open_button(self, b):
         """One button's own controls. Also what + opens on a button."""
         g = self.guard
-        if self.ui.overlay != 'sysset' or self.cat not in (self.category('security'), self.category('expert')):
+        page, ui = self.ui.overlay, self.ui
+        back = None
+        if page == 'pick':
+            page = self.pick_parent
+        if page == 'sysset':  # on top of the page it is on, so that Back leads there
+            ui.overlay = 'sysset'
+        else:
+            back = {'center': lambda: ui.menu('center'), 'quick': self.open_quick}.get(page)
             self.go('sysset')
             self.cat = self.category('security')
             self.load_category()
@@ -2615,15 +2716,16 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages):
             choices = [('Follow the level', '', 'level')] + [(guard.span(x), '', x) for x in guard.steps(level)]
             r = row('Security Level', g.levels[level]['name'], act=lambda: self.pick(
                 'Security Level', [(v['name'], guard.span(v['secs']), k) for k, v in g.levels.items()], level, set_level,
-                detail=b[1], id='security level'))
+                detail=b[1], id='guard.level'), id='guard.open level')
             r['dot'] = g.color(level)
             return [r, row('Hold time', guard.span(own_secs) if usual is None else f'{guard.span(usual)} · Follows the level',
                            act=lambda: self.pick('Hold time', choices, 'level' if own_secs is None else own_secs,
-                                                                  set_secs, detail=b[1], id='hold time')),
-                    row('Restore the default', g.levels[b[2]]['name'], do='Restore', hold=CHANGE,
+                                                                  set_secs, detail=b[1], id='guard.time'), id='guard.open time'),
+                    row('Restore the default', g.levels[b[2]]['name'], do='Restore', hold=CHANGE, id='guard.restore',
                         act=lambda: self.change_guard(lambda n: n.set_button(b), b[1] + ' is back to its default.'))
                     if own else row('Default', g.levels[b[2]]['name'] + ' · In use', 'info')]
         self.push(b[1], rows)
+        self.stack[-1]['return'] = back
 
     def open_level(self, key):
         g = self.guard
@@ -2668,7 +2770,7 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages):
                     row('Choose the buttons on this level', f'{sum(g.level(b) == key for b in every)} now',
                         act=lambda: self.open_assign(key))]
             if key == 'critical':
-                out.append(row('The PIN is needed for less than 2 seconds, to turn this off, or to move a button to another level.',
+                out.append(row('Less than 2 seconds, or moving a button to another level, needs an administrator’s PIN or button sequence.',
                                '', 'info'))
             if key in guard.BUILT_IN:
                 out.append(row('Reset to default', 'Name, description, time and colours', do='Reset', hold=CHANGE, act=reset)
@@ -2712,80 +2814,43 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages):
         return next(i for i, c in enumerate(CATEGORIES) if c[0] == key)
 
     def change_guard(self, change, done):
-        """Make a change to the levels or buttons; one that weakens a Critical button needs the PIN first."""
+        """Make a change to the levels or buttons; one that weakens a Critical button needs an administrator's lock."""
         def apply():
             self.guard.apply(change)
             if done:
                 self.ui.message(done, 3)
         if self.guard.preview(change)[1]:
-            self.ask_pin(apply)
+            self.prove_admin('Change the Security Level', apply)
         else:
             apply()
-
-    def ask_pin(self, go, hint=''):
-        pin, ui = self.guard.pin, self.ui
-        if not pin.is_set:
-            self.pick('This needs a PIN', [('Set up a PIN', '', 'new'), ('Cancel', '', 'no')], None,
-                      lambda v: v == 'new' and self.new_pin(go), secs=NORMAL,
-                      detail=f"A {self.guard.levels['critical']['name']} button can only be made quicker with a PIN.")
-            return
-        if pin.wait():
-            ui.message(f'Too many wrong PINs. Try again in {pin.wait()} seconds.', 5)
-            return
-
-        def done(text):
-            if pin.check(text):
-                go()
-            else:
-                self.ask_pin(go, 'Wrong PIN. Try again.')
-        self.keyboard('Enter the PIN', '', on_done=done, secret=True, hint=hint or '4 to 8 digits', hold=NORMAL, digits=True)
-
-    def new_pin(self, go=None, hint=''):
-        pin = self.guard.pin
-
-        def again(first):
-            if not pin.valid(first):
-                return self.new_pin(go, 'Use 4 to 8 digits.')
-
-            def done(second):
-                if second != first:
-                    return self.new_pin(go, 'The two did not match. Start again.')
-                pin.set(first)
-                self.ui.message('The PIN is set.', 3)
-                if go:
-                    go()
-            self.keyboard('Enter the new PIN again', '', on_done=done, secret=True, hint='To make sure', hold=NORMAL, digits=True)
-        self.keyboard('Choose a PIN', '', on_done=again, secret=True, hint=hint or '4 to 8 digits', hold=NORMAL, digits=True)
-
-    def remove_pin(self):
-        self.guard.pin.clear()
-        self.ui.message('The PIN was removed.', 3)
 
     def rows_updates(self):
         ui, s = self.ui, self.sys
         u = s.update
-        rows = [row('Installed version', u['version'] or '…', 'info')]
+        rows = [row('Installed version', u['version'] or '…', 'info'), *self.units_row()]
         if u['staged']:
             rows.append(row('Ready to install', f"{u['staged']} · Restart to finish", 'info'))
-            rows.append(row('Restart now', act=lambda: ui.power_now('reboot'), do='Restart', hold=MAJOR, id='power.restart'))
+            rows.append(row('Restart now', act=lambda: self.power('reboot'), do='Restart', hold=MAJOR, id='power.restart'))
         rows.append(row('Check for updates', u['check'] or ('Checking…' if 'update-check' in s.busy else ''),
                         act=s.check_updates, do='Check'))
         rows.append(row('Update everything now', 'Updating…' if u['running'] else 'System, apps and drivers',
-                        act=s.install_updates, do='Update', hold=MAJOR))
+                        act=self.install_updates, do='Update', hold=MAJOR, id='updates.install'))
         return rows
 
     def rows_system(self):
         name = self.sys.hostname()
         rows = [row('System name', name, act=lambda: self.keyboard('System name', name, on_done=self.sys.set_hostname,
                                                                    hint='Letters, numbers and hyphens'))]
-        rows.append(row('About Omnix', f'OMNIX {brand.MODEL}', act=self.open_about))
-        rows += [row(a, b, 'info') for a, b in self.sys.info] or [row('Reading…', '', 'info')]
-        return rows
+        u = self.sys.update
+        return rows + [row('Updates', f"{u['staged']} is ready" if u['staged'] else u['version'], act=lambda: self.open_sub('updates')),
+                       row('Date & time', self.clock('%a %b %-d  %H:%M'), act=lambda: self.open_sub('time')),
+                       row('Desktop tools', 'Terminal, disks, firewall and more', act=lambda: self.open_sub('tools')),
+                       row('About Omnix', f'OMNIX {brand.MODEL}', act=self.open_about)]
 
     def open_about(self):
         def rows():
             return [row('Model', f'OMNIX {brand.MODEL}', 'info'), row('System name', self.sys.hostname(), 'info')] + [
-                row(a, b, 'info') for a, b in self.sys.info] + [
+                row(a, b, 'info') for a, b in self.sys.info] + self.units_row() + [
                 row('Built on', 'Bazzite and Fedora Linux, by Universal Blue and the Fedora Project', 'info')]
         self.push('About Omnix', rows, paint='about', height=190)
 
@@ -2883,9 +2948,11 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages):
             return
         if action in ('back', 'left'):
             if self.stack:
-                parent = self.stack[-1].get('parent')
+                parent, back = self.stack[-1].get('parent'), self.stack[-1].get('return')
                 self.pop()
-                if parent:
+                if back:
+                    back()
+                elif parent:
                     self.ui.menu(parent)
             else:
                 self.set_focus = 'cats'

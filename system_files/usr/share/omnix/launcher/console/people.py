@@ -170,6 +170,16 @@ class People:
         self.save()
         return True
 
+    def adopt_pin(self):
+        """The Security page had a PIN of its own until December 2026. It becomes the first administrator's lock, if they have none."""
+        old = ROOT / 'pin.json'
+        data = read(old)
+        if not data.get('hash'):
+            return
+        if not any(self.lock(p['id']).is_set for p in self.admins()):
+            write(ROOT / 'locks' / (self.admins()[0]['id'] + '.json'), {**data, 'kind': 'pin'})
+        old.replace(ROOT / 'pin.json.replaced')
+
     def link(self, ident, key, name):
         """A controller signs in one person."""
         for p in self.list:

@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 FOLDER = Path.home() / '.config/omnix'
-SAFE = 2  # seconds: a Critical button quicker than this needs the PIN
+SAFE = 2  # seconds: a Critical button quicker than this needs an administrator's lock
 # 0 (off) to 2 seconds: steps of 0.05 up to half a second, then 0.1 up to one, then quarters
 FINE = tuple(sorted({i / 20 for i in range(11)} | {i / 10 for i in range(5, 11)} | {i / 4 for i in range(9)}))
 SECONDS = tuple(range(11))                          # 0 (off) to 10 seconds
@@ -88,7 +88,6 @@ class Guard:
                     self.buttons[ident] = {'name': str(b.get('name') or ident), 'default': b['default'], 'level': level,
                                            'secs': secs}
         self.halos = data.get('halos') if data.get('halos') in HALOS else 'all'
-        self.pin = Pin(folder / 'pin.json')
 
     def save(self):
         _save(self.path, {'levels': self.levels, 'buttons': self.buttons, 'halos': self.halos})

@@ -10,7 +10,7 @@ from gi.repository import GLib, Pango, PangoCairo
 from gamepad import PROFILES
 from finder import KINDS, genre
 from profiles import NAMES as PROFILE_NAMES
-from shell import BASE_PAGES, BUTTONS, CATEGORIES, FOUND_ROWS, MX, QG, QU, QX, TABS, TOP_ICONS, lib_cols
+from shell import BASE_PAGES, BUTTONS, CATEGORIES, FOUND_ROWS, MX, QG, QU, QX, TABS, TOP_ICONS, CAT_ROW, CATS_TOP, CATS_VIEW, lib_cols
 from shell_data import ALL
 from storage import human_size, title_id
 from theme import COVER_SIZES
@@ -269,7 +269,14 @@ def glyph(s, kind, x, y, size, col=None):
         for gx in (3, 13):
             for gy in (3, 13):
                 s.box(gx, gy, 8, 8, 2, col, 1.7)
-    elif kind in ('consoles', 'controllers'):
+    elif kind == 'consoles':  # a box with a disc slot and feet
+        c.rectangle(2.5, 7, 19, 9)
+        c.stroke()
+        line((6, 11.5), (13, 11.5))
+        line((17.4, 11.5), (17.6, 11.5))
+        line((6, 19), (8, 19))
+        line((16, 19), (18, 19))
+    elif kind == 'controllers':
         c.move_to(7, 7); c.line_to(17, 7); c.curve_to(23, 7, 24, 19, 20, 19); c.curve_to(17, 19, 16, 15, 12, 15)
         c.curve_to(8, 15, 7, 19, 4, 19); c.curve_to(0, 19, 1, 7, 7, 7); c.stroke()
         line((7, 9.5), (7, 13.5)); line((5, 11.5), (9, 11.5))
@@ -767,16 +774,28 @@ def paint_settings(s, active=True):
     top_bar(s, 'sysset')
     focus_here = active and sh.top_on != 'sysset'
     s.text('Control Panel', 52, 76, 400, 28, True)
+    top, view, total = CATS_TOP, CATS_VIEW, len(CATEGORIES) * CAT_ROW
+    oy = sh.ease('cat_y', sh.cats_offset())
+    clip(s, 34, top, 302, view)
     for i, (key, label) in enumerate(CATEGORIES):
-        y = 117 + i * 33
+        y = top + 5 + i * CAT_ROW - oy
+        if not top - CAT_ROW < y < top + view:
+            continue
         on = i == sh.cat
         lit = on and sh.set_focus == 'cats' and focus_here
         if on:
-            s.box(40, y - 5, 290, 32, 10, FOCUS if lit else SEL)
+            s.box(40, y - 5, 290, 38, 10, FOCUS if lit else SEL)
         col = INK if lit else (WHITE if on else MUTED)
-        glyph(s, key, 56, y + 1, 20, col)
-        s.text(label, 90, y + 1, 230, 16, True, col)
-        hit(s, 40, y - 5, 290, 33, 'cat', i)
+        glyph(s, key, 56, y + 3, 20, col)
+        s.text(label, 90, y + 3, 230, 17, True, col)
+        upper, lower = max(top, y - 5), min(top + view, y - 5 + CAT_ROW)
+        if lower > upper:
+            hit(s, 40, upper, 290, lower - upper, 'cat', i)
+    s.c.restore()
+    shown = sh.cat_bar()
+    if shown and total > view:
+        size = view * view / total
+        s.box(336, top + (view - size) * min(1, oy / (total - view)), 4, size, 2, (*MUTED[:3], .7 * shown))
     s.box(352, 78, 890, 596, 18, (*PANEL[:3], .9))
     if sh.stack:
         crumbs = [CATEGORIES[sh.cat][1]] + [page['title'] for page in sh.stack[:-1]]

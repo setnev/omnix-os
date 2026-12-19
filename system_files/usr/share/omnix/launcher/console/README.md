@@ -89,8 +89,12 @@ and controller feel. Control Panel › User profiles manages them; the avatar in
 - **Controllers.** A controller linked to a person chooses them; their lock is still asked for. A controller is known by its own
   address, or, when it gives none, by its USB port: such a receiver has to stay in the same port. The same controller has
   another ID over Bluetooth than over its receiver, so link both. Control Panel › User profiles › Controller IDs shows them.
-- **Administrators.** Somebody else needs an administrator's PIN or sequence for Network, Date & time, Security, System,
-  Expert, other people's profiles, the desktop, and every button on the Critical level elsewhere (`PeoplePages.needs_admin`).
+- **Control Panel.** 14 categories (`shell.CATEGORIES`), some with sub-pages (`SUBPAGES`). All about one console is on its page under
+  Consoles. `units.py` warns before an update or restart that leaves a BC-250 without a 40-unit graphics driver.
+- **One lock.** Making a Critical button easier to press needs an administrator's lock (`PeoplePages.prove_admin`). The former
+  `pin.json` becomes the first administrator's lock when that has none, and is renamed to `pin.json.replaced`.
+- **Administrators.** Somebody else needs an administrator's PIN or sequence for Network, Security, System
+  (with Updates, Date & time and Desktop tools), other people's profiles, the desktop, and every button on the Critical level elsewhere (`PeoplePages.needs_admin`).
   Sleep, Restart, Shut down and everything in Personalize are free. An administrator changes this per button: Critical asks,
   any other level chosen for it does not. Without any administrator lock the approval is only a reminder.
 - This protects the menus, not the computer: whoever reaches the desktop, a terminal or SSH can read and change everything.

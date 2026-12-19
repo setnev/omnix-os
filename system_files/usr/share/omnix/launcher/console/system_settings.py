@@ -12,6 +12,7 @@ import threading
 import time
 
 import people
+import units
 from idle import LOWEST, Idle
 from pathlib import Path
 
@@ -98,8 +99,9 @@ class SystemSettings:
         self.network = {'wifi_device': None, 'wifi_on': False, 'networks': [], 'wired': [], 'address': '',
                         'saved': set(), 'scanning': False}
         self.bluetooth = {'present': None, 'powered': False, 'devices': [], 'scanning': False}
-        self.update = {'version': '', 'staged': '', 'check': '', 'running': False, 'log': ''}
+        self.update = {'version': '', 'staged': '', 'check': '', 'running': False, 'log': '', 'units': None}
         self.info = []
+        self.after_updates = []
         self.perf = {}
         self.time = {}
         self.storage = {}
@@ -623,10 +625,15 @@ class SystemSettings:
         return perf
 
     # ----- updates -----
-    def load_updates(self):
+    def load_updates(self, then=None):
+        """then: called when it is known, also when a reading was under way already."""
+        if then:
+            self.after_updates.append(then)
+
         def job():
             code, out = run(['rpm-ostree', 'status', '--json'], timeout=30)
             version = staged = ''
+            data = {}
             if code == 0:
                 data = json.loads(out)
                 for d in data.get('deployments', []):
@@ -635,9 +642,12 @@ class SystemSettings:
                     elif d.get('staged'):
                         staged = d.get('version', '')
             _, active = run(['systemctl', 'is-active', 'uupd.service'])
-            return version, staged, active.strip() in ('active', 'activating')
+            return version, staged, active.strip() in ('active', 'activating'), units.check(data.get('deployments', []))
         def done(result):
-            self.update['version'], self.update['staged'], self.update['running'] = result
+            self.update['version'], self.update['staged'], self.update['running'], self.update['units'] = result
+            waiting, self.after_updates = self.after_updates, []
+            for go in waiting:
+                go()
             if self.update['running']:
                 GLib.timeout_add_seconds(5, lambda: self.load_updates() and False)
         self.work('updates', job, done)
