@@ -1,0 +1,247 @@
+#!/usr/bin/python3
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+BASE = Path(__file__).resolve().parent
+HOME = Path.home()
+ROMS = HOME / "Emulation/roms"
+CATALOG = {}
+GAME_OPTIONS = {
+    'sameboy': ['--fullscreen'], 'mgba': ['--fullscreen'], 'rmg': ['--fullscreen'],
+    'blastem': ['-f'], 'melonds': ['--fullscreen'],
+    'ppsspp': ['--fullscreen', '--graphics=gles'],
+    'pcsx2': ['-fullscreen'], 'duckstation': ['-fullscreen'],
+    'stella': ['-fullscreen', '1'],
+    'hatari': ['--fullscreen', '--desktop', 'true', '--joy1', 'real'],
+    'dosbox': ['-fullscreen', '-nopromptfolder'],
+    'scummvm': ['--fullscreen', '--joystick=0'],
+    'ares': ['--pseudofullscreen'],
+    'flycast': ['-config', 'window:fullscreen=yes'],
+}
+
+
+def sameboy_game_path(game):
+    # SameBoy saves alongside the argument it opens. Give those files a writable
+    # location while keeping the ROM on its existing read-only mount.
+    title = os.environ.get('OMNIX_TITLE_ID', '')
+    if not re.fullmatch(r'[a-f0-9]{32}', title):
+        title = hashlib.sha256(os.fsencode(game)).hexdigest()[:32]
+    folder = HOME / '.local/share/omnix/sameboy' / title
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    entry = folder / game.name
+    for suffix in ('.sav', '.ram', '.cht', *(f'.s{i}' for i in range(10))):
+        old = game.with_suffix(suffix)
+        saved = entry.with_suffix(suffix)
+        if old.is_file() and not saved.exists():
+            shutil.copy2(old, saved)
+    if entry.exists() and not entry.is_symlink():
+        sys.exit('The SameBoy save directory already contains a file with the ROM name.')
+    with tempfile.TemporaryDirectory(dir=folder) as temp:
+        link = Path(temp) / entry.name
+        link.symlink_to(game)
+        link.replace(entry)
+    return entry
+
+
+def kyty_defaults(prefix, folder):
+    # The settings kytyps5-run.sh gives a game: safe ones for a kernel without the
+    # BC-250 page-table patches, then title-defaults/<title id>.json. Variables that
+    # are already set win.
+    stock = not Path('/sys/module/amdgpu/parameters/bc250_va_defer_tlb_flush').exists()
+    env = {'KYTY_NATIVE_GPU_VA_DEFER': '0', 'KYTY_NATIVE_GPU_CHUNK': 'off'} if stock else {}
+    try:
+        title = json.loads((folder / 'sce_sys/param.json').read_text())['titleId']
+        if re.fullmatch(r'[A-Z]{4}[0-9]{5}', title):
+            defaults = json.loads((prefix / 'title-defaults' / (title + '.json')).read_text())
+            env.update(defaults.get('env') or {})
+            if (os.cpu_count() or 0) >= 16:
+                env.update(defaults.get('env_16cpu') or {})
+            if stock:
+                env.update(defaults.get('env_stock_kernel') or {})
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        print('kyty: no title defaults (%s)' % error, file=sys.stderr)
+    for name, value in env.items():
+        os.environ.setdefault(name, str(value))
+
+
+for line in (BASE / "catalog.tsv").read_text().splitlines():
+    if line and not line.startswith("#"):
+        key, name, system, group, kind, target, dirs = line.split("|")
+        CATALOG[key] = (name, kind, target, dirs.split())
+args = sys.argv[1:]
+if len(args) == 2 and args[0] == "--catalog":
+    entry = Path(args[1]).resolve()
+    if entry.parent != (ROMS / "emulators").resolve() or entry.suffix != ".emu":
+        sys.exit("Invalid catalog entry")
+    args = [entry.stem]
+if not 1 <= len(args) <= 2:
+    sys.exit("Expected an emulator and optional game")
+key = args[0]
+xroar_machine = {'xroar': 'dragon32', 'xroar-coco': 'coco2bus'}.get(key)
+if xroar_machine:
+    key = 'xroar'
+game = Path(args[1]).absolute() if len(args) == 2 else None
+if game and not game.exists():
+    sys.exit("Game was moved or removed")
+if key == "ares" and game and os.environ.get("OMNIX_CONTROLLER_BACKEND") != "ares":
+    runner = HOME / ".local/share/omnix-console/controller_runtime.py"
+    os.execv(sys.executable, [sys.executable, str(runner), "ares", "ares",
+                             str(Path(__file__).resolve()), key, str(game)])
+if game:
+    suffix = game.suffix.lower()
+    if key == "atari800" and suffix == ".a52":
+        key = "retrodeck-core-a5200"
+    elif key == "fbneo" and suffix == ".neo":
+        key = "retrodeck-core-geolith"
+game_options = GAME_OPTIONS.get(key, []) if game else []
+fullscreen = os.environ.get('OMNIX_DISPLAY') != 'windowed'
+if not fullscreen:
+    if key in {'flycast', 'stella'}:
+        game_options = []
+    else:
+        game_options = [option for option in game_options if option not in {'--fullscreen', '-fullscreen', '-f', '--pseudofullscreen'}]
+fullscreen_args = ['--fullscreen'] if fullscreen else []
+flatpak = ["/usr/bin/flatpak", "run", "--socket=x11", "--nosocket=wayland", "--unset-env=WAYLAND_DISPLAY", "--env=QT_QPA_PLATFORM=xcb", "--env=GDK_BACKEND=x11", "--env=SDL_VIDEODRIVER=x11"]
+player_config = os.environ.get("OMNIX_RETROARCH_CONTROLLERS")
+display_config = os.environ.get("OMNIX_RETROARCH_DISPLAY")
+retroarch_profiles = [profile for profile in (player_config, display_config) if profile]
+flatpak.extend("--filesystem=" + profile + ":ro" for profile in retroarch_profiles)
+managed_root = HOME / "Emulation/Omnix"
+local_media = game is not None and any(game.is_relative_to(p) for p in (managed_root, managed_root.resolve()))
+rom_location = os.environ.get("OMNIX_ROM_FOLDER")
+custom_root = Path(rom_location) if rom_location and game and game.is_relative_to(rom_location) else None
+if local_media or custom_root:
+    workdir = game if game.is_dir() else game.parent
+    os.chdir(workdir)
+    flatpak.extend(["--filesystem=" + str(custom_root or managed_root) + ":ro", "--cwd=" + str(workdir)])
+if key.startswith("retrodeck-core-") and game:
+    core = key.removeprefix("retrodeck-core-")
+    if not core.replace("_","").isalnum():
+        sys.exit("Invalid core")
+    profile_args = ["--appendconfig", "|".join(retroarch_profiles)] if retroarch_profiles else []
+    argv = flatpak + ["net.retrodeck.retrodeck", "--open", "retroarch", *fullscreen_args, *profile_args, "-L", "/app/retrodeck/components/retroarch/rd_extras/cores/" + core + "_libretro.so", str(game)]
+elif key == "retrodeck-game" and game:
+    argv = flatpak + ["net.retrodeck.retrodeck", str(game)]
+else:
+    name, kind, target, dirs = CATALOG[key]
+    folders = {"blastem": "genesis"}
+    if xroar_machine and game:
+        folders[key] = 'coco' if xroar_machine == 'coco2bus' else 'dragon32'
+    network_game_folder = ROMS / (folders.get(key, dirs[0]) if dirs else "")
+    if key != "manager" and not (local_media or custom_root):
+        os.chdir(network_game_folder)
+        flatpak += ["--cwd="+str(network_game_folder)]
+    if key == "gzdoom" and not game:
+        result=subprocess.run(["/usr/bin/kdialog","--title","GZDoom · Select a Doom IWAD","--getopenfilename",str(ROMS/"doom"),"Doom IWAD (*.wad *.WAD *.iwad *.IWAD)"],capture_output=True,text=True)
+        if result.returncode or not result.stdout.strip(): sys.exit(0)
+        game=Path(result.stdout.strip())
+    if key == "manager":
+        argv = [str(HOME / ".local/share/omnix-console/steam-entry") if os.environ.get("SteamGameId") or os.environ.get("SteamAppId") else str(HOME / ".local/share/omnix-console/start")]
+    elif key == "kyty":
+        # BC-250 build (MastaG/KytyPS5-Native, branch bc250, 3f140a0).
+        prefix = HOME / ".local/opt/KytyPS5-Native-bc250-20261215-3f140a0/program"
+        if game:
+            kyty_defaults(prefix, game.parent if game.name == "eboot.bin" else game)
+        # Kyty writes saves and caches to its working directory; the game share is read-only.
+        data = HOME / ".local/share/KytyPS5-Native/data"
+        data.mkdir(parents=True, exist_ok=True)
+        os.chdir(data)
+        argv = [str(prefix / "kyty_launcher")] if not game else [str(prefix / "kyty_emulator"), *fullscreen_args, "--game", str(game.parent if game.name == "eboot.bin" else game)]
+    elif key == "vita3k" and (vita := HOME / ".local/opt/Vita3K-4582-0e52e417/AppRun").is_file():
+        retrodeck = HOME / ".var/app/net.retrodeck.retrodeck"
+        os.environ.update(XDG_CONFIG_HOME=str(retrodeck / "config"),
+                          XDG_DATA_HOME=str(retrodeck / "data"),
+                          XDG_CACHE_HOME=str(retrodeck / "cache"))
+        argv = [str(vita), "--config-location", str(retrodeck / "config/Vita3K/config.yml")]
+        if game:
+            argv += ["--frontend", "sdl", *fullscreen_args, "-r", game.read_text().strip()]
+    elif key == "xenia":
+        argv = [str(HOME / ".local/opt/xenia-canary-078898c/xenia-canary.AppImage")]
+        if game:
+            argv.append(str(game))
+    elif kind == "flat":
+        options = ["--filesystem=" + str(ROMS) + ":ro"] if dirs and not (local_media or custom_root) else []
+        ares_profile = os.environ.get("OMNIX_ARES_CONTROLLERS")
+        if key == "ares" and game and ares_profile:
+            options.append("--filesystem=" + ares_profile + ":ro")
+            game_options = [*game_options, "--settings-file", ares_profile]
+        if key == 'sameboy' and game:
+            game = sameboy_game_path(game)
+            options.append('--filesystem=' + str(game.parent) + ':rw')
+        if key == "shadps4" and game:
+            argv = flatpak + options + ["--command=shadps4", target, "--fullscreen", str(fullscreen).lower(), "-g", str(game / "eboot.bin" if game.is_dir() else game)]
+        elif key == "solarus" and game:
+            argv = flatpak + options + ["--command=solarus-run", target, str(game)]
+        elif key == "scummvm" and game and game.suffix.lower() in {".scummvm", ".svm"}:
+            argv = flatpak + options + [target, *game_options, "--path=" + str(game.parent), game.stem]
+        elif key == "dosbox" and game:
+            # The Flatpak's default entry point changes the working directory to $HOME.
+            if (local_media and game.parent.resolve().is_relative_to(managed_root.resolve())
+                    and game.parent.resolve() != managed_root.resolve()):
+                options.append("--filesystem=" + str(game.parent) + ":rw")
+            argv = flatpak + options + ["--command=dosbox-x", target, *game_options]
+            if game.suffix.lower() == ".conf":
+                argv.append("-conf")
+            argv.append(str(game))
+        else:
+            argv = flatpak + options + [target, *game_options] + ([str(game)] if game else [])
+    elif kind == "core":
+        core = "/app/retrodeck/components/retroarch/rd_extras/cores/" + target + "_libretro.so"
+        profiles = [str(BASE / "cores" / (key + ".cfg"))]
+        profiles.extend(retroarch_profiles)
+        argv = flatpak + ["net.retrodeck.retrodeck", "--open", "retroarch", "--appendconfig", "|".join(profiles), "-L", core]
+        if game:
+            argv.extend([*fullscreen_args, str(game)])
+        else:
+            argv += ["--menu"]
+    else:
+        argv = flatpak + ["net.retrodeck.retrodeck", "--open", target]
+        if game:
+            if key in ("primehack","dolphin"):
+                argv += ["-b", "-e", str(game)]
+            elif key == "cemu":
+                argv += [*(["-f"] if fullscreen else []), "-g", str(game)]
+            elif key == "mame" and (local_media or custom_root or not fullscreen):
+                ini = HOME / ".var/app/net.retrodeck.retrodeck/config/mame/ini/mame.ini"
+                rompath = [str(game.parent)]
+                if ini.is_file():
+                    configured = re.search(r"^rompath[ \t]+(.+)$", ini.read_text(), re.MULTILINE)
+                    if configured:
+                        rompath.append(configured[1].strip().strip('"'))
+                argv += [game.stem, "-rompath", ";".join(rompath), "-nowindow" if fullscreen else "-window"]
+            elif key == "xemu":
+                argv += ["-dvd_path", str(game)]
+            elif key == "rpcs3":
+                if game.suffix.lower() == ".ps3" and game.is_file():
+                    title_id=game.read_text().strip()
+                    if not title_id.isalnum():
+                        sys.exit("Invalid PS3 title identifier")
+                    argv += ["--no-gui",str(HOME/"retrodeck/storage/rpcs3/dev_hdd0/game"/title_id/"USRDIR/EBOOT.BIN")]
+                else:
+                    argv += ["--no-gui", str(game)]
+            elif key == "vita3k":
+                argv += [*fullscreen_args, "-r", game.read_text().strip()]
+            elif key == "xroar":
+                argv += ['-default-machine', xroar_machine]
+                if xroar_machine == 'dragon32' and game.suffix.lower() in {'.ccc', '.rom'}:
+                    monitor = HOME / 'retrodeck/bios/dragon32-open-monitor.rom'
+                    if monitor.is_file():
+                        argv += ['-machine', xroar_machine,
+                                 '-romlist', f'omnix-dragon32=@dragon32,{monitor}',
+                                 '-extbas', '@omnix-dragon32']
+                argv += ['-joy-right', 'joy0', '-joy-left', 'joy1',
+                         *(['-fs'] if fullscreen else []), '-ao', 'pulse', '-run', str(game)]
+            elif key == "gzdoom":
+                argv += ["-iwad", str(game)]
+            elif key == "openbor":
+                argv += ["-c", str(game)]
+            else:
+                argv.extend([*game_options, str(game)])
+os.execv(argv[0], argv)

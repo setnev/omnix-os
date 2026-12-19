@@ -1,0 +1,135 @@
+#!/usr/bin/python3 -I
+"""Give a user the Omnix files once, at login. Never as root, no network, never in the way of the login.
+
+Rule for every file: put it there if it is missing; replace it later only while it is still exactly the one we put there;
+a file the user changed, or deleted, stays that way. "omnixctl brand repair" (--repair) brings deleted ones back."""
+import hashlib
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+VERSION = 1
+SHARE = Path(os.environ.get('OMNIX_SHARE', '/usr/share/omnix'))  # changed by the tests
+HOME = Path.home()
+DATA = HOME / '.local/share'
+STATE = Path(os.environ.get('XDG_STATE_HOME') or HOME / '.local/state') / 'omnix/seed.json'
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def write(path, data, mode=0o644):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f'.{path.name}.{os.getpid()}.omnix')
+    try:
+        with open(tmp, 'xb') as f:
+            os.fchmod(f.fileno(), mode)
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+class Seed:
+    def __init__(self, repair=False):
+        self.repair = repair
+        self.done = []
+        try:
+            self.state = json.loads(STATE.read_text())
+            assert isinstance(self.state['files'], dict)
+        except (OSError, ValueError, KeyError, TypeError, AssertionError):
+            self.state = {'files': {}, 'once': []}
+
+    def file(self, source, to, mode=0o644, change=None):
+        data = source.read_bytes()
+        if change:
+            data = change(data)
+        key, new = str(to.relative_to(HOME)), digest(data)
+        ours = self.state['files'].get(key)
+        if to.is_symlink() or to.exists():
+            if ours is None or not to.is_file() or to.is_symlink():
+                return  # somebody else's
+            have = digest(to.read_bytes())
+            if have == new or have != ours:
+                return  # up to date, or changed by the user
+        elif ours is not None and not self.repair:
+            return  # deleted by the user
+        write(to, data, mode)
+        self.state['files'][key] = new
+        self.done.append(key)
+
+    def link(self, target, to):
+        key = str(to.relative_to(HOME))
+        if to.is_symlink() or to.exists() or (key in self.state['files'] and not self.repair):
+            return
+        to.parent.mkdir(parents=True, exist_ok=True)
+        to.symlink_to(target)
+        self.state['files'][key] = 'link'
+        self.done.append(key)
+
+    def launcher(self):
+        """The launcher itself runs from the image; what is written to or may be changed is copied."""
+        here = lambda data: data.replace(b'@HOME@', str(HOME).encode())
+        self.link(SHARE / 'launcher/console', DATA / 'omnix-console')
+        for source in sorted((SHARE / 'launcher/emulators').rglob('*')):
+            if source.is_file():
+                self.file(source, DATA / 'omnix-emulators' / source.relative_to(SHARE / 'launcher/emulators'),
+                          0o755 if os.access(source, os.X_OK) else 0o644, here)
+        for source in sorted((SHARE / 'launcher/library-bin').iterdir()):
+            self.file(source, DATA / 'omnix-library/bin' / source.name, 0o755)
+        (DATA / 'omnix-library/titles').mkdir(parents=True, exist_ok=True)
+        (HOME / 'Emulation/roms').mkdir(parents=True, exist_ok=True)
+
+    def autostart(self):
+        """Omnix opens Steam itself; Steam and the welcome window do not start on top of it."""
+        for source in sorted((SHARE / 'autostart-off').glob('*.desktop')):
+            self.file(source, HOME / '.config/autostart' / source.name)
+
+    def movie(self):
+        root = HOME / '.steam/root'
+        if root.is_dir():  # Steam has run once; it makes this link itself
+            self.file(SHARE / 'brand/omnix_startup.webm', root.resolve() / 'config/uioverrides/movies/omnix_startup.webm'
+                      if root.resolve().is_relative_to(HOME) else HOME / '.steam/root/config/uioverrides/movies/omnix_startup.webm')
+
+    def power(self):
+        """A BC-250 does not come back from every kind of sleep: no automatic sleep there, and only there."""
+        if os.path.exists('/usr/bin/omnixctl') and subprocess.run(['/usr/bin/omnixctl', 'detect'], capture_output=True, timeout=20).returncode == 0:
+            self.file(SHARE / 'defaults/powerdevilrc', HOME / '.config/powerdevilrc')
+
+    def wallpaper(self):
+        if 'wallpaper' in self.state['once'] or os.environ.get('XDG_CURRENT_DESKTOP') != 'KDE':
+            return
+        conf = HOME / '.config/plasma-org.kde.plasma.desktop-appletsrc'
+        text = conf.read_text(errors='replace') if conf.is_file() else ''
+        images = [line.partition('=')[2] for line in text.splitlines() if line.startswith('Image=')]
+        if all('/usr/share/wallpapers/' in i for i in images):
+            r = subprocess.run(['plasma-apply-wallpaperimage', '/usr/share/wallpapers/Omnix'], capture_output=True, timeout=20)
+            if r.returncode:
+                return  # the desktop is not ready: next login
+            self.done.append('wallpaper')
+        self.state['once'].append('wallpaper')
+
+    def all(self):
+        bad = 0
+        for step in (self.launcher, self.autostart, self.movie, self.power, self.wallpaper):
+            try:
+                step()
+            except (OSError, ValueError, subprocess.SubprocessError) as e:
+                bad += 1
+                print(f'omnix: {step.__name__}: {e}', file=sys.stderr)
+        self.state['version'] = VERSION
+        write(STATE, json.dumps(self.state, indent=1).encode())
+        print('omnix: ' + (', '.join(self.done) if self.done else 'nothing to do'))
+        return bad
+
+
+if __name__ == '__main__':
+    if os.geteuid() == 0 and 'OMNIX_SHARE' not in os.environ:
+        sys.exit('This is for a normal user, not for root.')
+    failed = Seed('--repair' in sys.argv).all()
+    sys.exit(1 if failed and '--repair' in sys.argv else 0)  # a login never fails because of this

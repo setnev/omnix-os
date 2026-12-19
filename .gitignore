@@ -1,0 +1,15 @@
+cosign.key
+_build_*
+output
+_build-*/**
+*_chunkah_*
+*_rpm-ostree_*
+
+# OMNIX: locked inputs, build output and anything secret
+/inputs/*
+!/inputs/.gitkeep
+/build/
+*.key
+cosign.private
+/tests/__pycache__/
+__pycache__/

@@ -1,0 +1,7 @@
+#!/usr/bin/bash
+# Lets a controller wake the OX-01. The module is built with the image, for its kernel.
+set -euo pipefail
+module="/usr/lib/modules/$(uname -r)/omnix/bc250_usb_wake.ko.ox01"
+if [[ -d /sys/module/bc250_usb_wake ]]; then exit 0; fi
+[[ -s $module ]] || { echo "no wake module for this kernel"; exit 0; }
+exec /usr/sbin/insmod "$module"

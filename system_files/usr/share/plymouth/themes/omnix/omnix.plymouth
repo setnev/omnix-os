@@ -1,0 +1,64 @@
+[Plymouth Theme]
+Name=Omnix
+Description=The OMNIX wordmark on obsidian. Uses the "two-step" plugin, which brings the password, message and update screens.
+ModuleName=two-step
+
+[two-step]
+Font=Inter 14
+TitleFont=Inter 28
+ImageDir=/usr/share/plymouth/themes/omnix
+DialogHorizontalAlignment=.5
+DialogVerticalAlignment=.72
+TitleHorizontalAlignment=.5
+TitleVerticalAlignment=.66
+HorizontalAlignment=.5
+VerticalAlignment=.62
+WatermarkHorizontalAlignment=.5
+WatermarkVerticalAlignment=.45
+Transition=none
+TransitionDuration=0.0
+BackgroundStartColor=0x090D12
+BackgroundEndColor=0x090D12
+ProgressBarBackgroundColor=0x232A33
+ProgressBarForegroundColor=0x00D4FF
+MessageBelowAnimation=true
+
+[boot-up]
+UseEndAnimation=false
+UseFirmwareBackground=false
+
+[shutdown]
+UseEndAnimation=false
+UseFirmwareBackground=false
+
+[reboot]
+UseEndAnimation=false
+UseFirmwareBackground=false
+
+[updates]
+SuppressMessages=true
+ProgressBarShowPercentComplete=true
+UseProgressBar=true
+Title=Updating Omnix...
+SubTitle=Do not turn off the console
+
+[system-upgrade]
+SuppressMessages=true
+ProgressBarShowPercentComplete=true
+UseProgressBar=true
+Title=Upgrading Omnix...
+SubTitle=Do not turn off the console
+
+[firmware-upgrade]
+SuppressMessages=true
+ProgressBarShowPercentComplete=true
+UseProgressBar=true
+Title=Updating firmware...
+SubTitle=Do not turn off the console
+
+[system-reset]
+SuppressMessages=true
+ProgressBarShowPercentComplete=true
+UseProgressBar=true
+Title=Resetting Omnix...
+SubTitle=Do not turn off the console

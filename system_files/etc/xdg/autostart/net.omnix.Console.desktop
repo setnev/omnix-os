@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Omnix
+Comment=Every generation. One system.
+Exec=/usr/bin/omnix-console
+Icon=omnix
+Categories=Utility;
+Terminal=false
+StartupNotify=false
+StartupWMClass=omnix
+OnlyShowIn=KDE;

@@ -1,0 +1,9 @@
+#!/usr/bin/bash
+# Start the Omnix launcher: the user's own copy if there is one (a development machine), else the one in the image.
+set -euo pipefail
+own="$HOME/.local/share/omnix-console/start"
+if [[ ! -x "$own" ]]; then
+    /usr/libexec/omnix/seed-user || true
+fi
+[[ -x "$own" ]] || own=/usr/share/omnix/launcher/console/start
+exec "$own" "$@"

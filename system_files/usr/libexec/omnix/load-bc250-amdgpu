@@ -1,0 +1,49 @@
+#!/usr/bin/bash
+# Loads the GPU driver at boot (profile ox-01 only). Uses the 40-CU build of amdgpu when one exists
+# for the running kernel and it is enabled; otherwise loads the stock driver.
+#
+# /etc/bc250-40cu/mode:  on   = always use the 40-CU build
+#                        once = use it for this boot only (mode becomes "off" first)
+#                        off  = stock driver, 24 CUs
+# If a 40-CU boot crashes before the "healthy" mark, the next boot uses stock.
+set -u
+conf=/etc/bc250-40cu
+kernel=$(uname -r)
+module="$conf/modules/$kernel.ko"  # a build made on this machine
+[[ -s $module ]] || module="/usr/lib/modules/$kernel/omnix/amdgpu-40cu.ko.ox01"  # the one in the image
+log() { echo "bc250-40cu: $*"; }
+
+# Same options the stock driver would get from the kernel command line.
+opts=()
+for arg in $(</proc/cmdline); do
+    [[ $arg == amdgpu.* ]] && opts+=("${arg#amdgpu.}")
+done
+
+stock() { log "loading stock amdgpu ($1)"; exec /usr/sbin/modprobe amdgpu; }
+
+[[ -d /sys/module/amdgpu ]] && { log "amdgpu already loaded, nothing to do"; exit 0; }
+mode=$(cat "$conf/mode" 2>/dev/null || echo off)
+[[ $mode == on || $mode == once ]] || stock "mode=$mode"
+[[ -s $module ]] || stock "no 40-CU build for $kernel"
+if [[ -e $conf/unconfirmed ]]; then
+    rm -f "$conf/unconfirmed"
+    stock "last 40-CU boot crashed early; using stock for this boot only"
+fi
+touch "$conf/unconfirmed" || stock "cannot write $conf"
+if [[ $mode == once ]]; then
+    echo off > "$conf/mode" || stock "cannot write $conf/mode"
+fi
+sync
+
+# modinfo only reads files that end in .ko, and the one in the image does not.
+ln -sfn "$module" /run/bc250-amdgpu.ko && module=/run/bc250-amdgpu.ko
+
+# modprobe applies the kernel command line options (such as ttm.pages_limit).
+deps=$(/usr/sbin/modinfo -F depends "$module" | tr ',' ' ')
+/usr/sbin/modprobe -a $deps || stock "a dependency failed to load"
+[[ $(readlink "$module") == /usr/* ]] || chcon -t modules_object_t "$module" 2>/dev/null
+if /usr/sbin/insmod "$module" "${opts[@]}" bc250_cc_write_mode=3; then
+    log "loaded 40-CU amdgpu for $kernel"
+else
+    stock "40-CU build failed to load"
+fi

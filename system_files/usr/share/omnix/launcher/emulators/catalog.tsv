@@ -1,0 +1,56 @@
+# key|program|systems shown|group|type|target|preferred ROM folders
+manager|Game Manager|EmulationStation DE|Library|native|esde|
+nestopia|Nestopia UE|NES · Famicom|Nintendo|flat|ca._0ldsk00l.Nestopia|nes
+snes9x|Snes9x|Super Nintendo|Nintendo|flat|com.snes9x.Snes9x|snes sfc snesna
+sameboy|SameBoy|Game Boy · Game Boy Color|Nintendo|flat|io.github.sameboy.SameBoy|gb gbc
+mgba|mGBA|Game Boy Advance|Nintendo|flat|io.mgba.mGBA|gba
+rmg|RMG|Nintendo 64|Nintendo|flat|com.github.Rosalie241.RMG|n64
+melonds|melonDS|Nintendo DS|Nintendo|rd|melonds|nds
+azahar|Azahar|Nintendo 3DS|Nintendo|rd|azahar|n3ds
+dolphin|Dolphin|GameCube · Wii|Nintendo|rd|dolphin|gc wii
+primehack|PrimeHack|Metroid Prime Trilogy|Nintendo|rd|primehack|primehack
+cemu|Cemu|Wii U|Nintendo|rd|cemu|wiiu
+ryujinx|Ryujinx|Nintendo Switch|Nintendo|flat|io.github.ryubing.Ryujinx|switch
+duckstation|DuckStation|PlayStation|PlayStation|rd|duckstation|psx
+pcsx2|PCSX2|PlayStation 2|PlayStation|rd|pcsx2|ps2
+rpcs3|RPCS3|PlayStation 3|PlayStation|rd|rpcs3|ps3
+shadps4|shadPS4|PlayStation 4|PlayStation|flat|net.shadps4.shadPS4|ps4
+kyty|KytyPS5-Native|PlayStation 5|PlayStation|native|kyty|ps5
+ppsspp|PPSSPP|PlayStation Portable|PlayStation|rd|ppsspp|psp
+vita3k|Vita3K|PlayStation Vita|PlayStation|rd|vita3k|psvita
+xemu|xemu|Xbox|Xbox|rd|xemu|xbox
+xenia|Xenia Canary|Xbox 360|Xbox|native|xenia|xbox360
+blastem|BlastEm|Mega Drive · Genesis|Sega|flat|com.retrodev.blastem|megadrive genesis
+flycast|Flycast|Dreamcast · Naomi · Atomiswave|Sega|flat|org.flycast.Flycast|dreamcast naomi naomi2 atomiswave
+genplus|Genesis Plus GX|Master System · Game Gear · Sega CD|Sega|core|genesis_plus_gx|mastersystem gamegear segacd
+picodrive|PicoDrive|Sega 32X|Sega|core|picodrive|sega32x
+saturn|Beetle Saturn|Sega Saturn|Sega|core|mednafen_saturn|saturn saturnjp
+mame|MAME|Arcade|Arcade|rd|mame|mame
+fbneo|FinalBurn Neo|Neo Geo · Arcade|Arcade|core|fbneo|neogeo arcade
+stella|Stella|Atari 2600|Atari|flat|io.github.stella_emu.Stella|atari2600
+atari800|Atari800|Atari 5200 · 8-bit|Atari|core|atari800|atari800 atari5200
+prosystem|ProSystem|Atari 7800|Atari|core|prosystem|atari7800
+handy|Handy|Atari Lynx|Atari|core|handy|atarilynx
+bigpemu|BigPEmu|Atari Jaguar|Atari|flat|com.richwhitehouse.BigPEmu|atarijaguar
+hatari|Hatari|Atari ST|Atari|flat|org.tuxfamily.hatari|atarist
+beetlepce|Beetle PCE Fast|PC Engine · TurboGrafx-16|More consoles|core|mednafen_pce_fast|pcengine tg16 pcenginecd tg-cd
+opera|Opera|3DO|More consoles|core|opera|3do
+wswan|Beetle Cygne|WonderSwan · Color|More consoles|core|mednafen_wswan|wonderswan wonderswancolor
+neopop|Beetle NeoPop|Neo Geo Pocket · Color|More consoles|core|mednafen_ngp|ngp ngpc
+virtualboy|Beetle VB|Virtual Boy|Nintendo|core|mednafen_vb|virtualboy
+freeintv|FreeIntv|Intellivision|More consoles|core|freeintv|intellivision
+gearcoleco|Gearcoleco|ColecoVision|More consoles|core|gearcoleco|colecovision
+vecx|VecX|Vectrex|More consoles|core|vecx|vectrex
+dosbox|DOSBox-X|MS-DOS · PC|Computers|flat|com.dosbox_x.DOSBox-X|dos pc
+scummvm|ScummVM|Adventure games|Computers|flat|org.scummvm.ScummVM|scummvm
+xroar|XRoar|Dragon 32 · Color Computer|Computers|rd|xroar|coco dragon32
+vice|VICE x64sc|Commodore 64|Computers|core|vice_x64sc|c64
+puae|PUAE|Commodore Amiga|Computers|core|puae|amiga amiga1200 amiga600 amigacd32
+fuse|Fuse|ZX Spectrum|Computers|core|fuse|zxspectrum
+bluemsx|blueMSX|MSX · MSX2|Computers|core|bluemsx|msx msx1 msx2
+ares|ares|Multi-system|Multi-system|flat|dev.ares.ares|
+retroarch|RetroArch|Multi-system|Multi-system|flat|org.libretro.RetroArch|
+ruffle|Ruffle|Flash|Game engines|flat|rs.ruffle.Ruffle|flash
+solarus|Solarus|Solarus games|Game engines|flat|org.solarus_games.solarus.Launcher|solarus
+openbor|OpenBOR|Beats of Rage|Game engines|rd|openbor|openbor
+gzdoom|GZDoom|Doom engine games|Game engines|rd|gzdoom|doom

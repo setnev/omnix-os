@@ -1,0 +1,25 @@
+{
+ "note": "Everything the build downloads besides the base image. Nothing here is copied into this repository.",
+ "governor": {
+  "name": "cyan-skillfish-governor-smu",
+  "license": "MIT",
+  "source": "https://github.com/filippor/cyan-skillfish-governor",
+  "file": "cyan-skillfish-governor-smu-v0.4.15-1.20260619120402457887.update.deps.3.g14080b4.fc45.x86_64.rpm",
+  "sha256": "2e078e15001b633b04ae3433064dc2631fc19a7e0e28f29888e02140c579c11c",
+  "repo": "https://download.copr.fedorainfracloud.org/results/filippor/bazzite/fedora-45-x86_64/",
+  "signing_key": "locks/filippor-copr.gpg",
+  "default": "disabled"
+ },
+ "gpu_module": {
+  "kernel": "7.3.5-ogc3.1.fc45.x86_64",
+  "source": "https://github.com/OpenGamingCollective/linux",
+  "tag": "v7.3.5-ogc3",
+  "commit": "7522e30f51f9197673eb7f771a6b841673c5af36",
+  "license": "GPL-2.0 (kernel), MIT (most amdgpu files)",
+  "patch": "https://raw.githubusercontent.com/duggasco/bc250-40cu-unlock/ae7c30c78e253a5e2c6af0e9c090f807b825191c/patch/bc250-40cu-amdgpu.patch",
+  "patch_sha256": "950add8c0c15c5694def339c87e6a5d1d65d7ae8a03002519a25ac23bdb575ed",
+  "patch_author": "https://github.com/duggasco/bc250-40cu-unlock",
+  "default": "not loaded",
+  "patched_file_sha256": "1942b4cba73dd7389f7492f68cfab20a942ec925cf2ad988bf8668a5b3274674"
+ }
+}

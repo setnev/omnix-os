@@ -1,0 +1,15 @@
+{
+ "image": "ghcr.io/ublue-os/bazzite-deck",
+ "digest": "sha256:21dd3c159f3ea0b0a146f968b7661f4b672ba9425218fddcb0d974e169d4afbd",
+ "arch": "linux/amd64",
+ "version": "45.20261125",
+ "created": "2026-11-25T15:50:26Z",
+ "kernel": "7.3.5-ogc3.1.fc45.x86_64",
+ "mesa": "26.3.1-2.fc45",
+ "source_revision": "b42cdec64f91b8218ff710724099cce6245805e0",
+ "signature": {"key": "locks/ublue-os.pub", "key_sha256": "af78ecfda6eb21c35195af3739341715e9cfc3f2f5911dd9c10b0670547bf6e8",
+               "key_also_found_in": ["https://raw.githubusercontent.com/ublue-os/bazzite/main/cosign.pub", "/etc/pki/containers/ublue-os.pub on the pilot console"],
+               "verified": "2026-12-19"},
+ "why_this_one": "The deployment the pilot console runs. All agreed settings and the 40-unit graphics module were tested with its kernel.",
+ "template": {"repo": "https://github.com/ublue-os/image-template", "commit": "43906e4ec4cf82ab4d0f03dddad41bd229808cc1"}
+}

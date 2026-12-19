@@ -1,0 +1,476 @@
+#!/usr/bin/python3 -I
+"""omnixctl: what this OMNIX machine is, how it is doing, and its hardware profile.
+
+  omnixctl status | doctor | detect            read only; detect ends with 0 on a BC-250 and 3 elsewhere
+  omnixctl profile list | plan NAME            read only
+  omnixctl profile apply NAME --confirm-board  root; saved first, undone by "profile revert"
+  omnixctl profile revert                      root
+  omnixctl diagnostics export [FILE]           a report without names, addresses or serial numbers; nothing is sent
+  omnixctl brand repair                        puts missing Omnix files of this user back; changes no existing one
+  --json on status, doctor, plan
+
+Exit codes: 0 fine, 1 error, 2 wrong input, 3 hardware not supported, 4 a condition is not met, 5 root needed,
+6 restart needed."""
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import tomllib
+from pathlib import Path
+
+OK, ERROR, USAGE, UNSUPPORTED, GATE, ROOT_NEEDED, REBOOT = range(7)
+GPU = ('0x1002', '0x13fe')
+BOARD = ('ASRock', 'AMD BC-250')
+
+
+class Stop(Exception):
+    def __init__(self, code, text):
+        super().__init__(text)
+        self.code = code
+
+
+class Machine:
+    """Reads (and in "profile", writes) below root, so that tests can use a made-up machine."""
+    def __init__(self, root='/', run=None):
+        self.root = Path(root)
+        self.real = str(self.root) == '/'
+        self.run = run or self.command
+
+    def path(self, p):
+        return self.root / str(p).lstrip('/')
+
+    def read(self, p, default=''):
+        try:
+            return self.path(p).read_text(errors='replace').strip()
+        except OSError:
+            return default
+
+    def command(self, *argv, timeout=60):
+        try:
+            r = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+            return r.returncode, (r.stdout + r.stderr).strip()
+        except (OSError, subprocess.TimeoutExpired) as e:
+            return 127, str(e)
+
+    # ----- what is it -----
+    def gpus(self):
+        out = []
+        folder = self.path('/sys/bus/pci/devices')
+        for dev in sorted(folder.iterdir()) if folder.is_dir() else []:
+            def one(name):
+                try:
+                    return (dev / name).read_text().strip()
+                except OSError:
+                    return ''
+            if not one('class').startswith('0x03'):
+                continue
+            driver = dev / 'driver'
+            cards = [c.name for c in (dev / 'drm').glob('card*') if re.fullmatch(r'card\d+', c.name)] if (dev / 'drm').is_dir() else []
+            out.append({'slot': dev.name, 'vendor': one('vendor'), 'device': one('device'),
+                        'driver': os.path.basename(os.readlink(driver)) if driver.is_symlink() else '', 'cards': sorted(cards)})
+        return out
+
+    def detect(self):
+        """{'supported': bool, 'model', 'reasons': [...]}; supported only if every sign agrees."""
+        vendor, name = self.read('/sys/class/dmi/id/board_vendor'), self.read('/sys/class/dmi/id/board_name')
+        gpus, why = self.gpus(), []
+        code, virt = self.run('systemd-detect-virt', '--vm')
+        if code == 0 and virt and virt != 'none':
+            why.append(f'this is a virtual machine ({virt})')
+        if code not in (0, 1):
+            why.append('could not tell whether this is a virtual machine')
+        if (vendor, name) != BOARD:
+            why.append(f'the board says "{vendor or "unknown"} / {name or "unknown"}", not "{BOARD[0]} / {BOARD[1]}"')
+        match = [g for g in gpus if (g['vendor'], g['device']) == GPU]
+        if len(gpus) != 1:
+            why.append(f'{len(gpus)} graphics devices found, expected exactly one')
+        if not match:
+            why.append('no BC-250 graphics (1002:13fe)')
+        elif match[0]['driver'] not in ('amdgpu', ''):
+            why.append(f"the graphics use the driver {match[0]['driver']}")
+        return {'supported': not why, 'model': 'OX-01' if not why else 'generic', 'board': f'{vendor} {name}'.strip(),
+                'bios': self.read('/sys/class/dmi/id/bios_version') or None, 'gpus': gpus, 'reasons': why}
+
+    def vram_mib(self):
+        """Memory the BIOS sets aside for the graphics; None if the driver does not say."""
+        for f in self.path('/sys/class/drm').glob('card*/device/mem_info_vram_total'):
+            try:
+                return int(f.read_text()) // 1048576
+            except (OSError, ValueError):
+                continue
+        return None
+
+    # ----- how is it -----
+    def sensors(self):
+        out = {}
+        for hw in sorted(self.path('/sys/class/hwmon').glob('hwmon*')):
+            try:
+                chip = (hw / 'name').read_text().strip()
+            except OSError:
+                continue
+            for f in sorted([*hw.glob('temp*_input'), *hw.glob('fan*_input')]):
+                try:
+                    value = int(f.read_text())
+                except (OSError, ValueError):
+                    continue
+                if value == 0:
+                    continue  # nothing is connected there
+                label = f.with_name(f.name.replace('_input', '_label'))
+                key = f"{chip} {label.read_text().strip() if label.exists() else f.name[:-6]}"
+                out[key] = f'{value / 1000:.0f} °C' if f.name.startswith('temp') else f'{value} rpm'
+        return out
+
+    def memory(self):
+        rows = dict(re.findall(r'^(\w+):\s+(\d+) kB', self.read('/proc/meminfo'), re.M))
+        return {k: round(int(rows[k]) / 1048576, 1) for k in ('MemTotal', 'MemAvailable', 'SwapTotal', 'SwapFree') if k in rows}
+
+    def release(self):
+        try:
+            return json.loads(self.read('/usr/share/omnix/release.json'))
+        except ValueError:
+            return {}
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+# ----- profiles -----
+class Profiles:
+    SHIPPED = '/usr/lib/omnix/profiles'
+    STATE = '/var/lib/omnix'
+
+    def __init__(self, machine):
+        self.m = machine
+        self.state = machine.path(self.STATE)
+
+    def names(self):
+        return ['safe', *sorted(p.parent.name for p in self.m.path(self.SHIPPED).glob('*/profile.json'))]
+
+    def load(self, name):
+        if name == 'safe':
+            return {'name': 'safe', 'title': 'As upstream ships it', 'files': [], 'units': [], 'kargs': [], 'limits': {}}
+        if not re.fullmatch(r'[a-z0-9-]+', name) or name not in self.names():
+            raise Stop(USAGE, f'There is no profile "{name}". Known: {", ".join(self.names())}')
+        folder = self.m.path(self.SHIPPED) / name
+        data = json.loads((folder / 'profile.json').read_text())
+        data['folder'] = folder
+        return data
+
+    def active(self):
+        try:
+            return json.loads((self.state / 'active.json').read_text())
+        except (OSError, ValueError):
+            return None
+
+    def check_governor(self, text, limits):
+        """The clock and voltage table may not go beyond what was tested."""
+        try:
+            conf = tomllib.loads(text)
+            top = conf['frequency-range']['max']
+            points = {int(p['frequency']): int(p['voltage']) for p in conf['safe-points']}
+        except (tomllib.TOMLDecodeError, KeyError, TypeError, ValueError) as e:
+            raise Stop(GATE, f'The governor settings cannot be read: {e}')
+        if not 0 < top <= limits['max_mhz'] or max(points) > limits['max_mhz']:
+            raise Stop(GATE, f"The governor settings go above {limits['max_mhz']} MHz")
+        tested = {int(k): v for k, v in limits['points_mv'].items()}
+        for mhz, mv in points.items():
+            if tested.get(mhz) != mv:
+                raise Stop(GATE, f'{mhz} MHz at {mv} mV is not one of the tested points')
+        heat = conf.get('temperature', {}).get('throttling')
+        if not isinstance(heat, int) or heat > limits['throttle_c']:
+            raise Stop(GATE, f"The governor must slow down at {limits['throttle_c']} °C or earlier")
+
+    def kargs(self):
+        return set(self.m.read('/proc/cmdline').split())
+
+    def plan(self, name):
+        p = self.load(name)
+        out = {'profile': name, 'title': p['title'], 'files': [], 'units': [], 'kargs': [], 'restart': False}
+        for f in p['files']:
+            new = (p['folder'] / f['from']).read_bytes()
+            if f.get('check') == 'governor':
+                self.check_governor(new.decode(), p['limits'])
+            to = self.m.path(f['to'])
+            have = to.read_bytes() if to.is_file() else None
+            out['files'].append({'path': f['to'], 'action': 'keep' if have == new else 'create' if have is None else 'replace'})
+        for u in p['units']:
+            code, text = self.m.run('systemctl', 'is-enabled', u)
+            out['units'].append({'unit': u, 'action': 'keep' if text.splitlines()[:1] == ['enabled'] else 'enable'})
+        now, wanted, shared = self.kargs(), list(p['kargs']), p.get('shared_memory')
+        if shared:
+            vram = self.m.vram_mib()
+            if vram is not None and vram <= shared['max_vram_mib']:
+                wanted.append(shared['karg'])
+            else:
+                out['note'] = (f"{shared['karg']} is left out: the BIOS sets {vram} MB aside for the graphics" if vram else
+                               f"{shared['karg']} is left out: the graphics memory split cannot be read") + ' (see the README, "Memory split")'
+        out['kargs'] = [{'karg': k, 'action': 'keep' if k in now else 'add'} for k in wanted]
+        out['restart'] = any(r['action'] != 'keep' for part in ('files', 'units', 'kargs') for r in out[part])
+        return out
+
+    def gate(self, confirmed):
+        found = self.m.detect()
+        if not found['supported']:
+            raise Stop(UNSUPPORTED, 'Not applied, this is not a known OX-01: ' + '; '.join(found['reasons']))
+        if not confirmed:
+            raise Stop(GATE, f"Found: {found['board']}, BIOS {found['bios']}. These settings were tested on one board with a strong fan "
+                             'on its heat sink. If that is your board and it is cooled well, add --confirm-board.')
+        if self.m.real and os.geteuid():
+            raise Stop(ROOT_NEEDED, 'Run this as root (sudo).')
+        return found
+
+    def lock(self):
+        self.state.mkdir(parents=True, exist_ok=True, mode=0o755)
+        handle = open(self.state / 'lock', 'w')
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            raise Stop(ERROR, 'Another profile change is running.')
+        return handle
+
+    def write(self, path, data, mode=0o644):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f'.{path.name}.omnix')
+        with open(tmp, 'wb') as f:
+            os.fchmod(f.fileno(), mode)
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+
+    def note(self, journal):
+        self.write(self.state / 'active.json', json.dumps(journal, indent=1).encode(), 0o600)
+
+    def must(self, *argv):
+        code, text = self.m.run(*argv, timeout=900)
+        if code:
+            raise Stop(ERROR, f"{' '.join(argv)}: {text.splitlines()[-1] if text else code}")
+
+    def apply(self, name, confirmed):
+        if name == 'safe':
+            return self.revert()
+        p = self.load(name)
+        found = self.gate(confirmed)
+        with self.lock():
+            before = self.active()
+            if before and (before['profile'] != name or before['state'] != 'applied'):
+                raise Stop(GATE, f"The profile {before['profile']} is in place ({before['state']}). Run: omnixctl profile revert, then apply this one")
+            todo = self.plan(name)
+            if not todo['restart']:
+                return OK, f'The profile {name} is in place already.'
+            journal = before or {'profile': name, 'state': '', 'board': found['board'], 'bios': found['bios'], 'files': {}, 'units': [],
+                                 'kargs': []}
+            journal.update(state='changing', at=time.strftime('%FT%TZ', time.gmtime()))
+            saved = self.state / 'before'
+            # Everything that will change is written down and saved before the first change.
+            for f, row in zip(p['files'], todo['files']):
+                if row['action'] == 'keep' or f['to'] in journal['files']:
+                    continue
+                to = self.m.path(f['to'])
+                old = None
+                if to.is_file():
+                    old = sha(f['to'].encode())[:16]
+                    self.write(saved / old, to.read_bytes(), 0o600)
+                journal['files'][f['to']] = {'saved': old, 'mode': to.stat().st_mode & 0o777 if old else None}
+            journal['units'] += [r['unit'] for r in todo['units'] if r['action'] != 'keep']
+            journal['kargs'] += [r['karg'] for r in todo['kargs'] if r['action'] != 'keep']
+            self.note(journal)
+            try:
+                for f, row in zip(p['files'], todo['files']):
+                    if row['action'] != 'keep':
+                        self.write(self.m.path(f['to']), (p['folder'] / f['from']).read_bytes())
+                new = [r['unit'] for r in todo['units'] if r['action'] != 'keep']
+                if new:
+                    self.must('systemctl', 'enable', *new)
+                # last: without these the next start is an ordinary one
+                new = [r['karg'] for r in todo['kargs'] if r['action'] != 'keep']
+                if new:
+                    self.must('rpm-ostree', 'kargs', *('--append-if-missing=' + k for k in new))
+            except (Stop, OSError) as e:
+                self.undo(journal)
+                raise Stop(ERROR, f'Nothing was changed, it was put back: {e}')
+            journal['state'] = 'applied'
+            self.note(journal)
+        return REBOOT, (todo['note'] + '\n' if 'note' in todo else '') + f'The profile {name} is ready. It works after a restart. To undo: omnixctl profile revert'
+
+    def undo(self, journal):
+        bad = []
+        for argv in ([['rpm-ostree', 'kargs', *('--delete-if-present=' + k for k in journal['kargs'])]] if journal['kargs'] else []) + (
+                [['systemctl', 'disable', *journal['units']]] if journal['units'] else []):
+            try:
+                self.must(*argv)
+            except Stop as e:
+                bad.append(str(e))
+        for path, old in journal['files'].items():
+            to = self.m.path(path)
+            try:
+                if old['saved']:
+                    self.write(to, (self.state / 'before' / old['saved']).read_bytes(), old['mode'])
+                else:
+                    to.unlink(missing_ok=True)
+            except OSError as e:
+                bad.append(f'{path}: {e}')
+        if bad:
+            journal['state'] = 'partly undone'
+            self.note(journal)
+            raise Stop(ERROR, 'Not everything could be put back: ' + '; '.join(bad))
+        (self.state / 'active.json').unlink(missing_ok=True)
+
+    def revert(self):
+        journal = self.active()
+        if not journal:
+            return OK, 'No profile is in place; the machine runs as upstream ships it.'
+        if self.m.real and os.geteuid():
+            raise Stop(ROOT_NEEDED, 'Run this as root (sudo).')
+        with self.lock():
+            self.undo(journal)
+        return REBOOT, 'The profile was removed. Restart to finish.'
+
+
+# ----- commands -----
+def status(m):
+    found, active = m.detect(), Profiles(m).active()
+    return {'system': 'OMNIX OS', 'release': m.release().get('version'), 'base': m.release().get('base_version') or m.read('/etc/os-release').partition('OSTREE_VERSION=')[2].split('\n')[0].strip("'\"") or None,
+            'kernel': os.uname().release if m.real else None, 'model': found['model'], 'supported': found['supported'],
+            'reasons': found['reasons'], 'profile': active['profile'] if active else 'safe', 'profile_state': active['state'] if active else None,
+            'graphics': [{k: g[k] for k in ('driver', 'cards')} for g in found['gpus']], 'vram_mib': m.vram_mib(), 'sensors': m.sensors(), 'memory_gib': m.memory()}
+
+
+def doctor(m):
+    s = status(m)
+    rows = []
+
+    def add(level, what, detail=''):
+        rows.append({'level': level, 'check': what, 'detail': detail})
+    add('ok' if s['supported'] else 'info', 'Hardware', 'OX-01' if s['supported'] else 'generic: ' + '; '.join(s['reasons']))
+    drivers = [g['driver'] for g in s['graphics']]
+    add('ok' if drivers and all(drivers) else 'problem', 'Graphics driver', ', '.join(d or 'none' for d in drivers) or 'no graphics device')
+    code, text = m.run('getenforce')
+    add('ok' if text == 'Enforcing' else 'problem', 'SELinux', text if code == 0 else 'cannot tell')
+    hot = {k: int(v.split()[0]) for k, v in s['sensors'].items() if v.endswith('°C')}
+    add('problem' if any(v >= 95 for v in hot.values()) else 'ok' if hot else 'unknown', 'Temperatures',
+        ', '.join(f'{k} {v} °C' for k, v in hot.items()) or 'no sensor')
+    add('unknown', 'Not measured', 'the graphics memory chips on the back of the board have no sensor')
+    fans = [f'{k} {v}' for k, v in s['sensors'].items() if v.endswith('rpm')]
+    add('ok' if fans else 'unknown', 'Fan speed', ', '.join(fans) or 'no reading')
+    code, text = m.run('systemctl', '--failed', '--no-legend', '--plain')
+    failed = [line.split()[0] for line in text.splitlines() if line.strip()] if code == 0 else None
+    add('unknown' if failed is None else 'problem' if failed else 'ok', 'Services', 'cannot tell' if failed is None else ', '.join(failed) or 'none failed')
+    if s['profile_state'] not in (None, 'applied'):
+        add('problem', 'Profile', f"{s['profile']} is {s['profile_state']}; run: omnixctl profile revert")
+    return rows
+
+
+PRIVATE = [(r'\b(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}\b', '<mac>'), (r'\b(?:\d{1,3}\.){3}\d{1,3}\b', '<ip>'),
+           (r'(?<![\w:])(?=[0-9a-fA-F:]*::|(?:[0-9a-fA-F]{1,4}:){7})[0-9a-fA-F:]{3,39}(?![\w:])', '<ip>'),
+           (r'/(?:var/)?home/[^/\s:"\']+', '/home/<user>'), (r'\b[0-9a-f]{32}\b', '<id>'),
+           (r'\b[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}\b', '<uuid>'), (r'[\w.+-]+@[\w-]+\.[\w.-]+', '<mail>')]
+
+
+def redact(text, names=()):
+    for pattern, to in PRIVATE:
+        text = re.sub(pattern, to, text)
+    for name in sorted({n for n in names if n and len(n) > 1 and n not in ('root', 'localhost')}, key=len, reverse=True):
+        text = re.sub(rf'(?<![\w-]){re.escape(name)}(?![\w-])', '<name>', text)
+    return text
+
+
+def export(m, target):
+    import pwd
+    names = [os.uname().nodename] + [p.pw_name for p in pwd.getpwall() if 1000 <= p.pw_uid < 60000] if m.real else []
+    parts = {'status': json.dumps(status(m), indent=1, ensure_ascii=False), 'doctor': json.dumps(doctor(m), indent=1, ensure_ascii=False)}
+    for title, argv in (('graphics warnings', ['journalctl', '-k', '-b', '-p', 'warning', '-g', 'amdgpu|drm', '-n', '100', '--no-pager', '-o', 'cat']),
+                        ('deployments', ['rpm-ostree', 'status'])):
+        parts[title] = m.run(*argv)[1]
+    text = redact('\n'.join(f'=== {k} ===\n{v}\n' for k, v in parts.items()), names)
+    target = Path(target)
+    if target.exists():
+        raise Stop(USAGE, f'{target} exists already.')
+    target.write_text(text)
+    return OK, f'Written to {target}. Nothing was sent. Read it before you share it.'
+
+
+def main(argv=None, machine=None):
+    ap = argparse.ArgumentParser(prog='omnixctl', description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('--json', action='store_true')
+    sub = ap.add_subparsers(dest='cmd', required=True)
+    for name in ('status', 'doctor'):
+        sub.add_parser(name).add_argument('--json', action='store_true', default=argparse.SUPPRESS)
+    sub.add_parser('detect')
+    prof = sub.add_parser('profile').add_subparsers(dest='what', required=True)
+    prof.add_parser('list')
+    x = prof.add_parser('plan')
+    x.add_argument('name')
+    x.add_argument('--json', action='store_true', default=argparse.SUPPRESS)
+    x = prof.add_parser('apply')
+    x.add_argument('name')
+    x.add_argument('--confirm-board', action='store_true')
+    prof.add_parser('revert')
+    diag = sub.add_parser('diagnostics').add_subparsers(dest='what', required=True).add_parser('export')
+    diag.add_argument('file', nargs='?', default=time.strftime('omnix-report-%Y%m%d-%H%M%S.txt'))
+    sub.add_parser('brand').add_subparsers(dest='what', required=True).add_parser('repair')
+    args = ap.parse_args(argv)
+    m = machine or Machine()
+    try:
+        if args.cmd == 'status':
+            s = status(m)
+            if args.json:
+                print(json.dumps(s, ensure_ascii=False))
+            else:
+                print(f"OMNIX OS {s['release'] or '(not an Omnix image)'}   base {s['base'] or 'unknown'}   kernel {s['kernel'] or 'unknown'}")
+                print(f"Model    {s['model']}" + ('' if s['supported'] else '  (' + '; '.join(s['reasons']) + ')'))
+                print(f"Profile  {s['profile']}" + (f"  ({s['profile_state']})" if s['profile_state'] else ''))
+                print('Sensors  ' + (', '.join(f'{k} {v}' for k, v in s['sensors'].items()) or 'none'))
+            return OK
+        if args.cmd == 'detect':
+            found = m.detect()
+            print(found['model'] if found['supported'] else '; '.join(found['reasons']))
+            return OK if found['supported'] else UNSUPPORTED
+        if args.cmd == 'doctor':
+            rows = doctor(m)
+            if args.json:
+                print(json.dumps(rows, ensure_ascii=False))
+            else:
+                for r in rows:
+                    print(f"{r['level']:8} {r['check']}: {r['detail']}")
+            return ERROR if any(r['level'] == 'problem' for r in rows) else OK
+        if args.cmd == 'profile':
+            ps = Profiles(m)
+            if args.what == 'list':
+                now = (ps.active() or {}).get('profile', 'safe')
+                for n in ps.names():
+                    print(('* ' if n == now else '  ') + n.ljust(8), ps.load(n)['title'])
+                return OK
+            if args.what == 'plan':
+                plan = ps.plan(args.name)
+                if args.json:
+                    print(json.dumps(plan))
+                else:
+                    for part, key in (('files', 'path'), ('units', 'unit'), ('kargs', 'karg')):
+                        for r in plan[part]:
+                            print(f"{r['action']:8} {r[key]}")
+                    if 'note' in plan:
+                        print('note     ' + plan['note'])
+                    print('Needs a restart.' if plan['restart'] else 'Nothing to change.')
+                return OK
+            code, text = ps.apply(args.name, args.confirm_board) if args.what == 'apply' else ps.revert()
+        elif args.cmd == 'diagnostics':
+            code, text = export(m, args.file)
+        else:
+            r = subprocess.run(['/usr/libexec/omnix/seed-user', '--repair'])
+            return OK if r.returncode == 0 else ERROR
+        print(text)
+        return code
+    except Stop as e:
+        print(e, file=sys.stderr)
+        return e.code
+
+
+if __name__ == '__main__':
+    sys.exit(main())

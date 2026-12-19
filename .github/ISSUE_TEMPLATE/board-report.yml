@@ -1,0 +1,14 @@
+name: Board report
+description: Tell us how Omnix runs on your board, good or bad
+body:
+  - type: textarea
+    attributes: {label: "omnixctl status", description: "Paste the output. It has no serial numbers or names.", render: text}
+    validations: {required: true}
+  - type: dropdown
+    attributes: {label: Profile, options: [none, bc250, ox-01 (40 units)]}
+    validations: {required: true}
+  - type: input
+    attributes: {label: "Cooling, power supply, memory split", placeholder: "120 mm fan, 500 W, 512 MB"}
+  - type: textarea
+    attributes: {label: What did you test and what happened?, description: "Games, length of play, highest temperature, wake from sleep, controllers."}
+    validations: {required: true}

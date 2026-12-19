@@ -1,0 +1,51 @@
+{
+ "name": "ox-01",
+ "title": "The tested OX-01 settings: as bc250, plus all 40 compute units. Not every board has 40 good ones",
+ "files": [
+  {
+   "from": "governor.toml",
+   "to": "/etc/cyan-skillfish-governor-smu/config.toml",
+   "check": "governor"
+  },
+  {
+   "from": "gpu-mode",
+   "to": "/etc/bc250-40cu/mode"
+  },
+  {
+   "from": "80-bc250-input-wake.rules",
+   "to": "/etc/udev/rules.d/80-bc250-input-wake.rules"
+  }
+ ],
+ "units": [
+  "bc250-amdgpu.service",
+  "bc250-amdgpu-healthy.service",
+  "bc250-usb-wake.service",
+  "cyan-skillfish-governor-smu.service"
+ ],
+ "kargs": [
+  "modprobe.blacklist=amdgpu",
+  "amdgpu.sched_policy=2",
+  "amdgpu.vm_update_mode=0",
+  "amdgpu.cwsr_enable=0",
+  "amdgpu.gpu_recovery=0"
+ ],
+ "limits": {
+  "max_mhz": 1700,
+  "throttle_c": 76,
+  "points_mv": {
+   "500": 700,
+   "1000": 800,
+   "1175": 850,
+   "1500": 900,
+   "1600": 910,
+   "1700": 920
+  },
+  "why": "1850 MHz reached 96 C and 2000 MHz 101 C on the processor sensor with the fan at full speed. Do not raise."
+ },
+ "after": "bc250",
+ "shared_memory": {
+  "karg": "ttm.pages_limit=3670016",
+  "max_vram_mib": 1024,
+  "why": "Lets the graphics use up to 14 GiB of shared memory. Only right while the BIOS sets little memory aside for graphics (tested with 512 MB); with the 8 GB split it could use up all system memory."
+ }
+}

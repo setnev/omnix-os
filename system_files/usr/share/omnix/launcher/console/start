@@ -1,0 +1,5 @@
+#!/usr/bin/bash
+set -eu
+export GDK_BACKEND=x11
+cd -- "$(dirname -- "$0")"
+exec /usr/bin/python3 console.py

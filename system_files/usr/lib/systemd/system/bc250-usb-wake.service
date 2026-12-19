@@ -1,0 +1,13 @@
+[Unit]
+Description=Enable the OX-01 USB wake interrupt
+After=local-fs.target
+Before=sleep.target
+ConditionPathExists=/sys/firmware/acpi/interrupts/gpe0B
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/omnix/load-bc250-usb-wake
+
+[Install]
+WantedBy=multi-user.target

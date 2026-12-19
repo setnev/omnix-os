@@ -1,0 +1,3 @@
+# Wake the BC-250 from its wired controller or the USB buses serving local input.
+ACTION=="add|bind", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="20d6", ATTR{idProduct}=="200c", TEST=="power/wakeup", ATTR{power/wakeup}="enabled"
+ACTION=="add|bind", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="1d6b", ATTR{serial}=="0000:00:12.0|0000:00:13.0|0000:00:10.0", TEST=="power/wakeup", ATTR{power/wakeup}="enabled"

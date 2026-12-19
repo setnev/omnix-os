@@ -1,0 +1,11 @@
+[Unit]
+Description=Mark this start with the 40-unit driver as healthy
+After=graphical.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/sleep 20
+ExecStart=/usr/bin/rm -f /etc/bc250-40cu/unconfirmed
+
+[Install]
+WantedBy=graphical.target

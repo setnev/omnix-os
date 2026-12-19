@@ -1,0 +1,25 @@
+name: Check
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Scripts
+        run: shellcheck -S warning build_files/*.sh scripts/*.sh system_files/usr/bin/omnix-console system_files/usr/libexec/omnix/load-*
+      - name: Python
+        run: python3 -m compileall -q system_files/usr/share/omnix/launcher/console build_files
+      - name: Locked files
+        run: |
+          for f in locks/*.json system_files/usr/lib/omnix/profiles/*/profile.json; do jq -e . "$f" > /dev/null; done
+          (cd assets/branding && sha256sum --quiet -c SHA256SUMS)
+          (cd system_files/usr/share/omnix/launcher && sha256sum --quiet -c ../../../../../locks/launcher.sha256)
+      - name: Tests
+        run: python3 -m unittest discover tests
+      - name: Base image is signed by upstream
+        run: scripts/verify-base.sh

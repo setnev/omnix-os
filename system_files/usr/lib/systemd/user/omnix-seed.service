@@ -1,0 +1,12 @@
+[Unit]
+Description=Give this user the Omnix files once
+After=graphical-session.target
+ConditionUser=!root
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/omnix/seed-user
+TimeoutStartSec=60
+
+[Install]
+WantedBy=graphical-session.target

@@ -1,0 +1,12 @@
+[Unit]
+Description=Wake the Omnix display on controller input
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=/usr/bin/python3 /usr/share/omnix/launcher/console/display_wake.py
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target

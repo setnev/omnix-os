@@ -1,0 +1,2 @@
+enable omnix-seed.service
+enable omnix-display-wake.service

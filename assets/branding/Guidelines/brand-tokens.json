@@ -1,0 +1,19 @@
+{
+  "brand": "OMNIX",
+  "identity": "Nexus",
+  "product_model": "OX-01",
+  "tagline": "Every generation. One system.",
+  "colors": {
+    "electric_cyan": "#00D4FF",
+    "obsidian": "#090D12",
+    "graphite": "#11151B",
+    "ice_white": "#F5F8FA",
+    "slate": "#9CAAB8",
+    "cyan_on_light": "#007E9A"
+  },
+  "type": {
+    "headings": "Inter or system sans-serif",
+    "body": "Inter or system sans-serif",
+    "logo": "Custom vector outlines - not a font"
+  }
+}

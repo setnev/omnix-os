@@ -1,0 +1,44 @@
+# Builds the image. Started by hand only. Nothing is published unless "publish" is ticked.
+name: Build image
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish to ghcr.io as "testing" (only after the image was tested on a board)
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Make room
+        uses: ublue-os/remove-unwanted-software@695eb75bc387dbcd9685a8e72d23439d8686cba6
+      - run: scripts/verify-base.sh
+      - name: Build
+        run: sudo podman build -t localhost/omnix-os:testing --build-arg OMNIX_VERSION="$(cat VERSION)" --build-arg OMNIX_REVISION="$GITHUB_SHA" .
+      - name: Package list
+        run: |
+          sudo podman run --rm --network=none localhost/omnix-os:testing cat /usr/share/omnix/build/packages.txt > packages.txt
+          sudo podman run --rm --network=none localhost/omnix-os:testing cat /usr/share/omnix/release.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: packages
+          path: packages.txt
+      - name: Publish
+        if: inputs.publish && github.ref == 'refs/heads/main'
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          to="ghcr.io/${OWNER,,}/omnix-os:testing"
+          echo "$TOKEN" | sudo podman login ghcr.io -u "$ACTOR" --password-stdin
+          sudo podman push --digestfile digest localhost/omnix-os:testing "$to"
+          echo "Published $to@$(cat digest)" >> "$GITHUB_STEP_SUMMARY"

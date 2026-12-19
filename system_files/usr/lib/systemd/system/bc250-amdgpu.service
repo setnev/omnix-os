@@ -1,0 +1,17 @@
+[Unit]
+Description=Load the OX-01 graphics driver (40 compute units, stock driver as fallback)
+DefaultDependencies=no
+After=local-fs.target systemd-udevd.service
+Before=sysinit.target display-manager.service
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/omnix/load-bc250-amdgpu
+ExecStop=/usr/bin/rm -f /etc/bc250-40cu/unconfirmed
+TimeoutStartSec=60
+
+[Install]
+WantedBy=sysinit.target
