@@ -7,6 +7,7 @@ KEYWORDS = {
     'display': 'screen monitor tv picture video hdmi 4k hz vrr brightness dim dimming sleep sleeping idle timeout blank standby',
     'sound': 'audio volume speaker speakers headphones output',
     'menu_sounds': 'interface sounds beep click theme navigation mute own custom',
+    'drives': 'network share nas smb samba cifs nfs server folder roms connect mount password',
     'network': 'internet wifi ethernet lan ip address static dhcp dns router connection online',
     'bluetooth': 'wireless pair pairing headset playstation ps5 dualsense',
     'controllers': 'gamepad joystick pad buttons remap mapping players 8bitdo playstation ps5 dualsense sony',
@@ -25,6 +26,7 @@ KEYWORDS = {
 EXPECTED = {
     'display': ('Resolution and refresh rate', 'Interface scale', 'Adaptive sync', 'Brightness', 'Dim the screen', 'Turn off the screen',
                 'Put the console to sleep', 'Keep the screen on in games'),
+    'drives': ('Add a network drive',),
     'network': ('Wi-Fi', 'IP address', 'DNS servers'),
     'bluetooth': ('Add a device',),
     'time': ('Time zone', 'Set the time automatically')}

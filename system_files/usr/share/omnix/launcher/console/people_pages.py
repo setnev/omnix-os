@@ -20,7 +20,7 @@ AVATAR_COLORS = {'Cyan': (0, .72, .90), 'Blue': (.26, .46, .96), 'Purple': (.52,
                  'Teal': (.10, .58, .56), 'Slate': (.36, .42, .52)}
 # Control Panel pages where every change is for an administrator. Elsewhere only Critical buttons are.
 ADMIN_PAGES = ('network', 'security', 'system')
-ADMIN_BUTTONS = ('people.admin.', 'guard.', 'sheet.parental', 'power.desktop', 'wifi', 'controllers.forget')
+ADMIN_BUTTONS = ('people.admin.', 'guard.', 'sheet.parental', 'power.desktop', 'wifi', 'controllers.forget', 'drives.')
 # Not for an administrator although they are Critical or on one of those pages, unless an administrator says otherwise
 FOR_ALL = ('power.sleep', 'power.restart', 'power.shutdown')
 START, AGAIN, CANCEL = 6, 4, 5  # the buttons that end a sequence, start it again and leave

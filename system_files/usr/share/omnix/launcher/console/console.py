@@ -12,6 +12,7 @@ import gi
 gi.require_version('Gtk','3.0')
 from gi.repository import Gtk, Gdk, Gio, GLib
 import people
+import drives
 from library import CACHE, INDEX, TOOLS, compatible_backend, console_definitions, refresh
 from prepare import prepare, FORMATS, requires_extraction
 from gamepad import listen, PROFILES, PADDLE_ACTIONS, PADDLE_DEFAULTS, PS5_ACTIONS
@@ -55,6 +56,7 @@ class Console(Gtk.Application):
         self.card_update=False
         self.card_matches=[]
         self.card_parent='properties'
+        self.drive_watch=0;self.drive_notice=False;self.drives_gone=None
         self.running=None;self.auto_key=None;self.raw_groups={};self.property_game=None
         self.os_controls=OSControls(self);self.profile='8BitDo';self.controller_name='Controller'
         self.active_pad=None
@@ -144,11 +146,34 @@ class Console(Gtk.Application):
     def set_groups(self,groups):
         self.raw_groups=groups
         self.working=False
+        self.watch_drives()
         self.update_groups()
         self.shell.ratings.update(groups,self.cards.records)  # only what is new
         if self.rescan_pending:
             self.rescan_pending=False
             self.scan()
+
+    def watch_drives(self,now=False):
+        """While games wait for a drive: look now and then whether it is back, and read the library again."""
+        waiting=any(game.get('offline') for group in self.raw_groups.values() for game in group['games'])
+        if waiting and not self.drive_notice: self.message('A network drive is not connected. Its games stay listed.',8)
+        self.drive_notice=waiting
+        if not waiting or self.drive_watch and not now: return
+        if self.drive_watch: GLib.source_remove(self.drive_watch)
+        self.drive_watch=GLib.timeout_add_seconds(1 if now else 30,self.look_for_drives)
+
+    def look_for_drives(self):
+        self.drive_watch=0
+        def found(back):
+            if back and not self.working: self.scan()
+            else: self.watch_drives()
+            return False
+        before=self.drives_gone
+        def work():
+            gone=drives.broken();self.drives_gone=gone
+            GLib.idle_add(found,not gone or before is not None and bool(before-gone))
+        threading.Thread(target=work,name='drive-watch',daemon=True).start()
+        return False
 
     def hiding(self):
         me=self.shell.people.me
@@ -372,12 +397,13 @@ class Console(Gtk.Application):
             return 'Archive in Cached Games · Needs preparation'
         if 'steam' in game.get('spec',{}): return 'Steam-managed installation'
         if game.get('missing'): return 'Not available · Is the network share connected?'
+        if game.get('offline'): return 'Drive not connected'
         if game.get('external') is False: return 'Installed on local drive'
         return 'On network share' if game.get('external') else 'Source location is being checked'
 
     def is_remote(self,system,game):
         """A game only on the network share: Play offers the launch modes."""
-        return (bool(game.get('external')) and not game.get('spec') and not game.get('missing')
+        return (bool(game.get('external')) and not game.get('spec') and not game.get('missing') and not game.get('offline')
                 and not self.storage.local(title_id(system,game)))
 
     def launch_with(self,system,game,mode):
@@ -475,6 +501,8 @@ class Console(Gtk.Application):
         if 'steam' in game.get('spec',{}): self.steam(game['spec']['steam'],ok=True);return
         if game.get('missing'):
             self.message(game['name']+' is not available. Is the network share connected?');return
+        if game.get('offline') and not self.storage.get(title_id(system,game)):
+            self.feel('error');self.message('The drive with '+game['name']+' is not connected. See Control Panel › Storage › Network drives.',8);self.watch_drives(now=True);return
         if job:=self.transfers.active(key):
             if job.action=='cache' and game.get('external'):
                 self.start_game(system,game,Path(game['path']));return

@@ -1,0 +1,12 @@
+// Network drives are set up in Omnix, which has no password prompt of its own and asks for its own administrator first. An
+// administrator who sits at the console may run this one helper without a password. It only connects network drives, always
+// read-only. Other users, and logins over the network, are still asked.
+polkit.addRule(function(action, subject) {
+    var program = action.lookup("program");
+    if (action.id == "org.freedesktop.policykit.exec" &&
+        (program == "/usr/libexec/omnix/omnix-drives" || program == "/usr/local/libexec/omnix/omnix-drives" ||
+         program == "/var/usrlocal/libexec/omnix/omnix-drives") &&
+        subject.isInGroup("wheel") && subject.local && subject.active) {
+        return polkit.Result.YES;
+    }
+});

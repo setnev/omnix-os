@@ -6,7 +6,8 @@ from="${1:-$HOME/omnix-dev}"; to=system_files/usr/share/omnix/launcher
 [[ -f "$from/console/console.py" ]] || { echo "$from is not the launcher's repository" >&2; exit 2; }
 rm -rf "$to"; mkdir -p "$to"/{console,emulators/cores,library-bin}
 cp "$from"/console/*.py "$from"/console/{README.md,start,steam-entry} "$to/console/"
-sed -i "s#/var/mnt/anthosroms#/var/mnt/roms#" "$to/console/library.py"
+install -m 755 "$from/system/omnix-drives" system_files/usr/libexec/omnix/omnix-drives
+install -m 644 "$from/system/55-omnix-drives.rules" system_files/usr/share/polkit-1/rules.d/55-omnix-drives.rules
 cp "$from"/emulators/{launch,catalog.tsv} "$to/emulators/"
 for f in "$from"/emulators/cores/*.cfg; do sed 's#/home/[^/"]*/#@HOME@/#g' "$f" > "$to/emulators/cores/${f##*/}"; done
 cp "$from"/library-bin/{play,sync-titles,steam-handoff} "$to/library-bin/"

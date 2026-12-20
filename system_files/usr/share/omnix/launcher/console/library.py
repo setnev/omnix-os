@@ -6,6 +6,7 @@ import shlex
 import subprocess
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
+import drives
 from console_preferences import folder_path, load_preferences
 from storage import Mounts, external_origin
 from pathlib import Path
@@ -16,7 +17,6 @@ ES = DATA / 'omnix-emulators/library/ES-DE'
 TOOLS = DATA / 'omnix-library/bin'
 CACHE = HOME / '.cache/omnix-console'
 INDEX = CACHE / 'games.json'
-SHARE = Path('/var/mnt/roms')  # where a network share with games is mounted, if there is one
 ROMS = HOME / 'Emulation/roms'
 CATALOG = DATA / 'omnix-emulators/catalog.tsv'
 SKIP = {'images', 'media', 'videos', 'manuals', 'screenshots', 'covers', 'marquees', 'fanart',
@@ -153,7 +153,7 @@ def console_definitions():
     return result
 
 
-def collection(definitions=None, preferences=None):
+def collection(definitions=None, preferences=None, skip=lambda folder: False):
     subprocess.run([TOOLS/'sync-titles'], check=True,timeout=90)
     definitions = console_definitions() if definitions is None else definitions
     preferences = load_preferences() if preferences is None else preferences
@@ -162,6 +162,7 @@ def collection(definitions=None, preferences=None):
         values = preferences.get(k) or {}
         override = values.get('rom_folder') if isinstance(values, dict) else None
         base = folder_path(override) if isinstance(override, str) and override else definition.folder
+        if skip(base): continue
         paths = list(system_files(base,definition.extensions,k))
         if not paths: continue
         hidden, parents = related_tracks(paths)
@@ -224,21 +225,35 @@ def collection(definitions=None, preferences=None):
         group['games'].sort(key=lambda game:(game['name'].casefold(),game['path']))
     return dict(sorted(result.items(),key=lambda entry:entry[1]['name'].casefold()))
 
+def keep_offline(result, old, gone, places, definitions, preferences):
+    """The games of drives that are not there now, from the list of the last time, so that they do not disappear."""
+    for key, group in old.items():
+        if key not in definitions: continue
+        folder = (preferences.get(key) or {}).get('rom_folder')
+        folder = str(folder_path(folder)) if isinstance(folder, str) and folder else None
+        have = {game['path'] for game in result.get(key, {}).get('games', [])}
+        lost = []
+        for game in group['games']:
+            if game['path'] in have or game.get('rom_folder') != folder: continue
+            if drives.drive_of(Path(game['path']).parent, places) in gone:
+                lost.append({**game, 'offline': True, 'external': True})
+        if lost:
+            into = result.setdefault(key, {'name': group['name'], 'games': []})
+            into['games'] = sorted(into['games'] + lost, key=lambda game: (game['name'].casefold(), game['path']))
+    return dict(sorted(result.items(), key=lambda entry: entry[1]['name'].casefold()))
+
+
 def refresh():
     CACHE.mkdir(parents=True,exist_ok=True)
     definitions = console_definitions()
     preferences = load_preferences()
-    result = collection(definitions, preferences)
-    # A temporarily unavailable network share should not replace a known-good index.
-    mounted = any(f' {SHARE} ' in line and ' - cifs ' in line for line in Path('/proc/self/mountinfo').read_text().splitlines())
-    if INDEX.exists() and SHARE.is_dir() and not mounted:
-        for key, group in json.loads(INDEX.read_text()).items():
-            definition = definitions.get(key)
-            if (definition and key not in result and not (preferences.get(key) or {}).get('rom_folder')
-                    and not definition.folder.is_dir()
-                    and not any(game.get('rom_folder') for game in group['games'])):
-                result[key] = group
-        result = dict(sorted(result.items(), key=lambda entry: entry[1]['name'].casefold()))
+    try: old = json.loads(INDEX.read_text())
+    except (OSError, ValueError): old = {}
+    places = {d['where'] for d in drives.configured() if d['on']}
+    gone = drives.broken()
+    result = collection(definitions, preferences, lambda folder: drives.drive_of(folder, places) in gone)
+    if places: gone |= drives.broken()  # one may have gone while its folders were being read
+    if gone: result = keep_offline(result, old, gone, places, definitions, preferences)
     tmp = INDEX.with_suffix('.'+str(os.getpid())+'.tmp')
     tmp.write_text(json.dumps(result,ensure_ascii=False)); tmp.replace(INDEX)
     return result

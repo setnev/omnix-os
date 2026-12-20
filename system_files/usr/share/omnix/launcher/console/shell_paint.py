@@ -929,7 +929,9 @@ def paint_row(s, r, x, y, w, h, on, target, adjusting=False):
         long = not r['value'] and len(r['label']) > 60
         if r.get('step'):
             step_mark(s, r['step'], x + 27, y + 30)
-            s.text(r['label'], x + 52, y + 17, 380, 18, r['step'] == 'work', MUTED if r['step'] == 'wait' else WHITE)
+            wide = not r['value'] and len(r['label']) > 50
+            s.text(r['label'], x + 52, y + (10 if wide else 17), 380 if r['value'] else w - 70, 15 if wide else 18, r['step'] == 'work',
+                   MUTED if r['step'] == 'wait' else WHITE, lines=2 if wide else 1)
             rtext(s, r['value'], x + w - 18, y + 19, 16, False, (1, .5, .45, 1) if r['step'] == 'failed' else MUTED)
             return
         s.text(r['label'], x + 16, y + (12 if long else 18), w - 32 if long or r.get('note') else 380, 15 if long else 17,

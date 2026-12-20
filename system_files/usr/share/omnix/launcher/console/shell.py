@@ -21,6 +21,7 @@ from cards import PLATFORMS
 from console_preferences import assign_binding, effective_bindings, save_mapping, title_bindings
 from controller_layouts import control_labels, host_label
 from console_editor import ConsoleEditor
+from drive_pages import DrivePages
 from parental import ParentalPages
 from people_pages import PeoplePages
 from keyboard import FIRST, NAMES, Folders, TextEntry, Words
@@ -48,7 +49,7 @@ CATEGORIES = [('people', 'User profiles'), ('controllers', 'Controllers'), ('con
               ('performance', 'Performance'), ('personalize', 'Personalize'), ('security', 'Security'), ('power', 'Power'),
               ('system', 'System')]
 # The pages inside a category that hold settings of their own: search and the list of buttons know them too.
-SUBPAGES = {'sound': (('Menu sounds', 'menu_sounds'),), 'storage': (('Downloads', 'downloads'),), 'personalize': (('Colours', 'colours'), ('Home rows', 'shelves'), ('Saved themes', 'themes')),
+SUBPAGES = {'sound': (('Menu sounds', 'menu_sounds'),), 'storage': (('Downloads', 'downloads'), ('Network drives', 'drives')), 'personalize': (('Colours', 'colours'), ('Home rows', 'shelves'), ('Saved themes', 'themes')),
             'system': (('Updates', 'updates'), ('Date & time', 'time'), ('Desktop tools', 'tools'))}
 LOADS = {'display': 'display', 'sound': 'audio', 'network': 'network', 'bluetooth': 'bluetooth', 'updates': 'updates',
          'system': 'info', 'time': 'time', 'storage': 'storage'}
@@ -132,10 +133,11 @@ def lib_cols(theme):
     return {'small': 9, 'medium': 8, 'large': 7}.get(theme['cover_size'], 8)
 
 
-class Shell(ConsoleEditor, PeoplePages, ParentalPages):
+class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
     def __init__(self, ui):
         self.ui = ui
         self.theme = Theme()
+        self.init_drives()
         self.page = self.theme['start'] if self.theme['start'] in ('home', 'library') else 'home'
         self.sys = SystemSettings(ui)
         self.guard = guard.Guard()
@@ -270,6 +272,8 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages):
             where = 'Steam library'
         elif game.get('missing'):
             where = 'Network share offline'
+        elif game.get('offline'):
+            where = 'Drive not connected'
         elif game.get('external'):
             where = 'On the network share'
         else:
@@ -2380,6 +2384,8 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages):
             self.sys.refresh(LOADS[page])
         if page == 'tools':
             self.ui.os_controls.discover()
+        if page == 'drives':
+            self.check_drives()
         self.push(title, getattr(self, 'rows_' + page))
 
     def transfers_label(self):
@@ -2551,6 +2557,7 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages):
         if st:
             rows.append(row('Console storage', f"{human_size(st['free'])} free of {human_size(st['total'])}",
                             'meter', on=st['used'] / max(1, st['total'])))
+        rows.append(row('Network drives', self.drives_label(), act=lambda: self.open_sub('drives')))
         rows.append(row('Downloads', self.transfers_label(), act=lambda: self.open_sub('downloads')))
         rows.append(row('Cached Games', ui.disk_summary(), act=self.open_cached))
         if self.saves is None:

@@ -177,8 +177,9 @@ the usual short names: `snes`, `psx`, `ps2`, `n64`, `gc`, `switch`, `megadrive` 
 
 **This project has no games, no console firmware and no keys, and will not help you find them.** Use copies of games you own.
 
-Games on a network share: mount the share and link its folders into `~/Emulation/roms`. If you mount it at `/var/mnt/roms`, the launcher
-keeps its list of games while the share is offline.
+Games on another computer or a NAS: open **Control Panel › Storage › Network drives** and choose **Add a network drive**. It finds
+servers in your network, tests the connection before saving it, and connects folders that are named after a console. Windows, Samba and
+NFS shares work. Drives are always read-only, and passwords are kept in a file that only root can read.
 
 Game cards, covers and ESRB ratings come from the LaunchBox Games Database and pictures of consoles from Wikimedia, only when you ask for them.
 

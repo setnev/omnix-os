@@ -1,0 +1,480 @@
+#!/usr/bin/python3 -I
+"""Connect the console to network drives. Runs as root, started by Omnix through pkexec; see 55-omnix-drives.rules.
+
+Usage: omnix-drives ACTION < request.json        ACTION: test save adopt on off reconnect remove
+The answer is one line of JSON: {"ok": true, ...} or {"ok": false, "error": code, "text": details}.
+
+What it never does: write to a drive (every one is mounted read-only, without programs, devices or setuid), take mount
+options from the request, put a password in an argument, a log or an answer, or touch a mount that it did not make. Each
+drive is a systemd .mount with an .automount, so that the console starts without it and it connects when it is used."""
+import fcntl
+import ipaddress
+import json
+import os
+import re
+import secrets
+import subprocess
+import sys
+import tempfile
+import time
+import unicodedata
+from pathlib import Path
+
+CONFIG = Path('/etc/omnix/drives.json')     # everything but the passwords; anybody may read it
+KEYS = Path('/etc/omnix/drive-keys')        # <id>: user name and password, for root only
+UNITS = Path('/etc/systemd/system')
+FSTAB = Path('/etc/fstab')
+PLACE = Path('/var/mnt/omnix')
+TRY = Path('/run/omnix-drives')
+MOST, WAIT = 12, 25
+IDLE = 900  # seconds without use until it is disconnected; using it connects it again
+SAFE = 'ro,nosuid,nodev,noexec'
+KINDS = {'smb': 'cifs', 'nfs': 'nfs'}
+MARK = '# Now in Omnix (Control Panel > Storage > Network drives): '
+
+
+class Refused(Exception):
+    def __init__(self, code, text=''):
+        super().__init__(code)
+        self.code, self.text = code, text
+
+
+def run(argv, timeout=WAIT):
+    env = {'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LC_ALL': 'C.UTF-8'}
+    try:
+        p = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, env=env, stdin=subprocess.DEVNULL)
+        return p.returncode, (p.stdout + p.stderr).strip()
+    except subprocess.TimeoutExpired:
+        return 124, 'timed out'
+    except OSError as error:
+        return 127, str(error)
+
+
+# ----- what a request may say -----
+def text(value, what, longest=200, empty=False):
+    if not isinstance(value, str) or len(value) > longest or any(unicodedata.category(c) in ('Cc', 'Cs', 'Zl', 'Zp') for c in value):
+        raise Refused('invalid', what)
+    if not value and not empty:
+        raise Refused('invalid', what)
+    return value
+
+
+def clean_server(value):
+    value = text(value, 'server', 253).strip()
+    try:
+        return str(ipaddress.ip_address(value))
+    except ValueError:
+        pass
+    if not re.fullmatch(r'(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,62})(?:\.[A-Za-z0-9][A-Za-z0-9-]{0,62})*\.?', value):
+        raise Refused('invalid', 'server')
+    return value
+
+
+def clean_share(kind, value):
+    """'Games' or 'Games/ROMs' for SMB, '/export/games' for NFS."""
+    value = text(value, 'share').strip()
+    if any(c in value for c in '\\",:*?<>|%'):
+        raise Refused('invalid', 'share')
+    if kind == 'nfs' and not value.startswith('/'):
+        raise Refused('invalid', 'share')
+    parts = [p for p in value.split('/') if p]
+    if any(p in ('.', '..') for p in parts) or kind == 'smb' and not parts:
+        raise Refused('invalid', 'share')
+    return '/'.join(parts) if kind == 'smb' else '/' + '/'.join(parts)
+
+
+def clean(request):
+    kind = request.get('kind')
+    if kind not in KINDS:
+        raise Refused('invalid', 'kind')
+    return {'kind': kind, 'server': clean_server(request.get('server')), 'share': clean_share(kind, request.get('share')),
+            'user': text(request.get('user', ''), 'user', 100, True).strip() if kind == 'smb' else ''}
+
+
+def source(d):
+    host = f"[{d['server']}]" if ':' in d['server'] and d['kind'] == 'nfs' else d['server']
+    return f"//{host}/{d['share']}" if d['kind'] == 'smb' else f"{host}:{d['share']}"
+
+
+def options(d, key, uid, how):
+    """The only place where mount options come from. how: 'sealed' (SMB 3.1.1, encrypted), 'plain' or 'nfs'."""
+    if d['kind'] == 'nfs':
+        return f'{SAFE},soft,timeo=50,retrans=2'
+    sign_in = f'credentials={key}' if d['user'] else 'guest'
+    return (f'{SAFE},{sign_in},uid={uid},gid={uid},forceuid,forcegid,file_mode=0444,dir_mode=0555,iocharset=utf8,soft'
+            + (',vers=3.1.1,seal' if how == 'sealed' else ',vers=default'))
+
+
+# ----- files -----
+def write(path, content, mode=0o644):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix='.omnix-')
+    try:
+        os.fchmod(fd, mode)
+        with os.fdopen(fd, 'w') as f:
+            f.write(content)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def load():
+    try:
+        found = json.loads(CONFIG.read_text())['drives']
+        return {i: d for i, d in found.items() if re.fullmatch(r'[a-z0-9-]{1,40}', i)}
+    except FileNotFoundError:
+        return {}
+
+
+def store(drives):
+    write(CONFIG, json.dumps({'version': 1, 'drives': drives}, ensure_ascii=False, indent=1) + '\n')
+
+
+def key_text(user, password):
+    domain, _, name = user.rpartition('\\') if '\\' in user else ('', '', user)
+    return f'username={name}\npassword={password}\n' + (f'domain={domain}\n' if domain else '')
+
+
+def password_of(path):
+    try:
+        for line in Path(path).read_text().splitlines():
+            if line.startswith('password='):
+                return line[9:]
+    except OSError:
+        pass
+    return ''
+
+
+def unit(where, kind='mount'):
+    code, out = run(['systemd-escape', '--path', f'--suffix={kind}', str(where)])
+    if code or not re.fullmatch(r'[^\s/]+\.' + kind, out):
+        raise Refused('system', out)
+    return out
+
+
+def units(d):
+    spec = lambda s: s.replace('%', '%%')  # noqa: E731
+    name = spec(d['name'])
+    mount = (f"[Unit]\nDescription=Network drive {name} (Omnix)\n\n[Mount]\nWhat={spec(source(d))}\nWhere={d['where']}\n"
+             f"Type={KINDS[d['kind']]}\nOptions={options(d, KEYS/d['id'], d['uid'], d['how'])}\nTimeoutSec=20\n")
+    auto = (f"[Unit]\nDescription=Network drive {name} (Omnix), connected when used\n\n[Automount]\nWhere={d['where']}\n"
+            f"TimeoutIdleSec={IDLE}\n\n[Install]\nWantedBy=remote-fs.target\n")
+    return mount, auto
+
+
+# ----- connecting -----
+def reason(out):
+    """A short code for what mount said."""
+    low = out.lower()
+    number = re.search(r'mount error\((\d+)\)', low)
+    number = int(number[1]) if number else 0
+    if number in (13, 126, 127, 128, 129) or 'permission denied' in low:
+        return 'denied'
+    if number in (2, 6) or 'no such file' in low or 'access denied by server' in low:
+        return 'share'
+    if number in (101, 110, 111, 112, 113, 115) or any(x in low for x in (
+            'timed out', 'no route', 'refused', 'unreachable', 'could not resolve', 'failed to resolve', 'host is down')):
+        return 'server'
+    if number in (22, 95) or 'not supported' in low:
+        return 'protocol'
+    return 'other'
+
+
+def look(place, uid, how='-A'):
+    """List a folder as the person who plays: that is who has to be able to read it."""
+    who = ['setpriv', f'--reuid={uid}', f'--regid={uid}', '--clear-groups', '--'] if uid else []
+    return run([*who, 'ls', how, '--', str(place)])
+
+
+def attempt(d, password, uid):
+    """Connect for a moment, at a place of its own. Returns how it worked and the names of the folders."""
+    TRY.mkdir(mode=0o711, exist_ok=True)
+    os.chmod(TRY, 0o711)
+    tag = secrets.token_hex(6)
+    key, place = TRY/(tag + '.key'), TRY/tag
+    failed = 'other', ''
+    place.mkdir()
+    try:
+        write(key, key_text(d['user'], password), 0o600)
+        hows = ('nfs',) if d['kind'] == 'nfs' else ('sealed', 'plain') if d['user'] else ('plain',)  # a guest cannot encrypt
+        for how in hows:
+            code, out = run(['mount', '-t', KINDS[d['kind']], '-o', options(d, key, uid, how), source(d), str(place)])
+            if code:
+                now = 'server' if code == 124 else reason(out)
+                # The first answer says more, unless the second got further
+                if failed[0] in ('other', 'protocol'):
+                    failed = now, out.splitlines()[0][:200] if out else ''
+                if now in ('denied', 'server', 'share'):
+                    break
+                continue
+            try:
+                code, out = look(place, uid, '-1Ap')
+                if code > 1:
+                    raise Refused('unreadable', out.splitlines()[-1][:200] if out else '')
+                names = [x for x in out.splitlines() if x and not x.startswith('ls: ')]
+                return how, [x[:-1] for x in names if x.endswith('/')][:1000], len(names)
+            finally:
+                if run(['umount', str(place)])[0]:
+                    run(['umount', '-l', str(place)])
+        raise Refused(*failed)
+    finally:
+        key.unlink(missing_ok=True)
+        try:
+            place.rmdir()
+        except OSError:
+            pass
+
+
+def stop(d):
+    run(['systemctl', 'stop', unit(d['where'], 'automount')])
+    code, out = run(['systemctl', 'stop', unit(d['where'])])
+    if mounted(d['where']):
+        run(['systemctl', 'start', unit(d['where'], 'automount')])
+        raise Refused('busy', out)
+
+
+def mounted(where):
+    """Is something other than the waiting automount at this place?"""
+    place = str(where).replace(' ', '\\040')
+    for line in Path('/proc/self/mountinfo').read_text().splitlines():
+        left, _, right = line.partition(' - ')
+        if left.split()[4] == place and right.split()[0] != 'autofs':
+            return True
+    return False
+
+
+def start(d):
+    """Switch it on and use it once. Returns what went wrong, or ''."""
+    code, out = run(['systemctl', 'enable', '--now', unit(d['where'], 'automount')])
+    if code:
+        raise Refused('system', out)
+    code, out = look(d['where'], d['uid'])
+    return '' if code <= 1 else reason(out)
+
+
+def put(d):
+    Path(d['where']).mkdir(parents=True, exist_ok=True)
+    mount, auto = units(d)
+    write(UNITS/unit(d['where']), mount)
+    write(UNITS/unit(d['where'], 'automount'), auto)
+    run(['systemctl', 'daemon-reload'])
+
+
+# ----- actions -----
+def given_password(request, old):
+    if request.get('password') is None:  # unchanged
+        return password_of(KEYS/old['id']) if old else ''
+    return text(request['password'], 'password', 256, True)
+
+
+def existing(request, drives):
+    ident = request.get('id')
+    if ident is None:
+        return None
+    if ident not in drives:
+        raise Refused('unknown')
+    return {**drives[ident], 'id': ident}
+
+
+def same_login(old, d):
+    """A stored password only goes to the server and the user that it was given for."""
+    return old and all(old.get(k) == d[k] for k in ('kind', 'server', 'user'))
+
+
+def check(request, drives, uid):
+    old = existing(request, drives)
+    d = clean(request)
+    if request.get('password') is None and old and d['user'] and not same_login(old, d):
+        raise Refused('password')
+    password = given_password(request, old)
+    how, folders, count = attempt(d, password, uid)
+    return old, {**d, 'how': how}, password, folders, count
+
+
+def test(request, drives, uid):
+    _, d, _, folders, count = check(request, drives, uid)
+    return {'sealed': d['how'] == 'sealed', 'folders': folders, 'count': count}
+
+
+def save(request, drives, uid):
+    name = text(request.get('name'), 'name', 40).strip() or 'Network drive'
+    old, d, password, folders, count = check(request, drives, uid)
+    if old:
+        ident, where = old['id'], old['where']
+    else:
+        if len(drives) >= MOST:
+            raise Refused('full')
+        plain = unicodedata.normalize('NFKD', name).encode('ascii', 'ignore').decode().lower()
+        base = re.sub(r'[^a-z0-9]+', '-', plain).strip('-')[:24] or 'drive'
+        ident, n = base, 2
+        while ident in drives or (PLACE/ident).exists() and any((PLACE/ident).iterdir()):
+            ident, n = f'{base}-{n}', n + 1
+        where = str(PLACE/ident)
+    d = {**d, 'id': ident, 'name': name, 'where': where, 'on': True, 'uid': old['uid'] if old else uid,
+         'added': old.get('added') if old else int(time.time())}
+    before = password_of(KEYS/ident)
+    if old:
+        stop(old)
+    write(KEYS/ident, key_text(d['user'], password), 0o600)
+    os.chmod(KEYS, 0o700)
+    put(d)
+    failed = start(d)
+    if failed:  # it did work a moment ago: back to how it was
+        if old:
+            run(['systemctl', 'stop', unit(where, 'automount'), unit(where)])
+            write(KEYS/ident, key_text(old['user'], before), 0o600)
+            put(old)
+            if old['on']:
+                start(old)
+        else:
+            forget(d)
+        raise Refused(failed)
+    drives[ident] = {k: v for k, v in d.items() if k != 'id'}
+    store(drives)
+    return {'id': ident, 'where': where, 'sealed': d['how'] == 'sealed', 'folders': folders, 'count': count}
+
+
+def forget(d):
+    run(['systemctl', 'disable', '--now', unit(d['where'], 'automount')])
+    run(['systemctl', 'stop', unit(d['where'])])
+    if mounted(d['where']):
+        raise Refused('busy')
+    for kind in ('automount', 'mount'):
+        (UNITS/unit(d['where'], kind)).unlink(missing_ok=True)
+    run(['systemctl', 'daemon-reload'])
+    (KEYS/d['id']).unlink(missing_ok=True)
+    try:
+        Path(d['where']).rmdir()  # only ever an empty folder
+    except OSError:
+        pass
+
+
+def remove(request, drives, uid):
+    d = existing(request, drives) or {}
+    if not d:
+        raise Refused('unknown')
+    forget(d)
+    del drives[d['id']]
+    store(drives)
+    return {}
+
+
+def switch(on):
+    def action(request, drives, uid):
+        d = existing(request, drives)
+        if not d:
+            raise Refused('unknown')
+        if on:
+            put(d)
+            failed = start(d)
+        else:
+            stop(d)
+            run(['systemctl', 'disable', unit(d['where'], 'automount')])
+            failed = ''
+        drives[d['id']]['on'] = on
+        store(drives)
+        return {'state': failed}
+    return action
+
+
+def reconnect(request, drives, uid):
+    d = existing(request, drives)
+    if not d:
+        raise Refused('unknown')
+    stop(d)
+    run(['systemctl', 'reset-failed', unit(d['where']), unit(d['where'], 'automount')])
+    put(d)
+    return {'state': start(d)}
+
+
+def adopt(request, drives, uid):
+    """Take over a drive from /etc/fstab. It stays at its place, so every game, favorite and save still fits."""
+    where = request.get('where')
+    lines = FSTAB.read_text().splitlines(keepends=True)
+    for i, line in enumerate(lines):
+        cols = line.split()
+        if line.lstrip().startswith('#') or len(cols) < 4 or cols[1] != where or cols[2] not in ('cifs', 'smb3', 'nfs', 'nfs4'):
+            continue
+        break
+    else:
+        raise Refused('unknown')
+    if '\\' in where or any(d['where'] == where for d in drives.values()) or not re.fullmatch(r'/(var/mnt|mnt|media)/[\w .-]+', where):
+        raise Refused('invalid', 'where')
+    given = dict(x.partition('=')[::2] for x in cols[3].split(','))
+    kind = 'nfs' if cols[2].startswith('nfs') else 'smb'
+    what = cols[0].replace('\\040', ' ')
+    server, share = what.split(':/', 1) if kind == 'nfs' else what.replace('\\', '/').lstrip('/').split('/', 1)
+    user, password = given.get('username', given.get('user', '')), given.get('password', given.get('pass', ''))
+    if given.get('credentials'):
+        stored = dict(x.partition('=')[::2] for x in Path(given['credentials']).read_text().splitlines())
+        user, password = stored.get('username', ''), stored.get('password', '')
+        if stored.get('domain'):
+            user = stored['domain'] + '\\' + user
+    d = clean({'kind': kind, 'server': server, 'share': '/' + share if kind == 'nfs' else share, 'user': user})
+    d['how'], folders, count = attempt(d, text(password, 'password', 256, True), uid)
+    if kind == 'smb' and 'seal' in given and d['how'] != 'sealed':
+        raise Refused('protocol', 'it was encrypted before')
+    name = text(request.get('name') or share.strip('/').split('/')[-1][:40], 'name', 40)
+    base = re.sub(r'[^a-z0-9]+', '-', name.lower()).strip('-')[:24] or 'drive'
+    ident = base if base not in drives else f'{base}-{secrets.token_hex(2)}'
+    d.update(id=ident, name=name, where=where, on=True, uid=uid, added=int(time.time()))
+    original = ''.join(lines)
+    backup = FSTAB.with_name('fstab.before-omnix')
+    if not backup.exists():
+        write(backup, original)
+    stop(d)
+    write(KEYS/ident, key_text(user, password), 0o600)
+    os.chmod(KEYS, 0o700)
+    lines[i] = MARK + line
+    write(FSTAB, ''.join(lines))
+    put(d)
+    failed = start(d)
+    if failed:
+        forget(d)
+        write(FSTAB, original)
+        run(['systemctl', 'daemon-reload'])
+        run(['systemctl', 'start', unit(where, 'automount')])
+        raise Refused(failed)
+    drives[ident] = {k: v for k, v in d.items() if k != 'id'}
+    store(drives)
+    return {'id': ident, 'where': where, 'sealed': d['how'] == 'sealed', 'folders': folders, 'count': count}
+
+
+ACTIONS = {'test': test, 'save': save, 'adopt': adopt, 'on': switch(True), 'off': switch(False), 'reconnect': reconnect,
+           'remove': remove}
+
+
+def answer(action, request, uid):
+    try:
+        if action not in ACTIONS or not isinstance(request, dict):
+            raise Refused('invalid')
+        return {'ok': True, **ACTIONS[action](request, load(), uid)}
+    except Refused as error:
+        return {'ok': False, 'error': error.code, 'text': error.text}
+    except Exception as error:  # never a traceback: it could hold a password
+        return {'ok': False, 'error': 'system', 'text': type(error).__name__}
+
+
+def main():
+    if os.geteuid() != 0:
+        print(json.dumps({'ok': False, 'error': 'root', 'text': ''}))
+        return 1
+    os.umask(0o022)
+    uid = int(os.environ.get('PKEXEC_UID', '0'))
+    raw = sys.stdin.buffer.read(65537)
+    try:
+        request = json.loads(raw) if len(raw) < 65537 else None
+    except ValueError:
+        request = None
+    with open('/run/omnix-drives.lock', 'w') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        result = answer(sys.argv[1] if len(sys.argv) == 2 else '', request, uid)
+    print(json.dumps(result))
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -47,6 +47,12 @@ Open **Favorites** from the top navigation. To add or remove a game, select it, 
 
 Omnix keeps a play history for recently and most played from this version on. Favorites, the layout, the sort and the history are stored in `~/.config/omnix` (`favorites.json`, `history.json`).
 
+## Network drives
+Control Panel › Storage › Network drives (`drive_pages.py`, `drives.py`). `system/omnix-drives` runs as root through pkexec, makes systemd
+mount and automount units, and only ever mounts read-only. Its settings are in `/etc/omnix/drives.json`, its passwords in
+`/etc/omnix/drive-keys`. While a drive is gone its games stay listed (`offline` in the index), and Omnix looks every 30 seconds whether it
+is back. Tests: `python3 test/drivehelper.py` and `test/run.sh drivepages`.
+
 ## Network share games and the Local Disk
 
 The **Local Disk** is the console's own drive. Games stored there start without the network share.
