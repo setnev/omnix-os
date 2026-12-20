@@ -9,6 +9,7 @@ from pathlib import Path
 
 from evdev import AbsInfo, InputDevice, UInput, ecodes as E
 
+import bitdo
 import dualsense
 import people
 from motion import MotionServer
@@ -89,6 +90,10 @@ class ControllerPrefs:
     def controller(self, key):
         pads = self.value('pad_names', {})
         return dualsense.settings(pads.get(key) if isinstance(pads, dict) else None)
+
+    def options(self, key):
+        pads = self.value('pad_names', {})
+        return bitdo.settings(pads.get(key) if isinstance(pads, dict) else None)
 
 
 class ControllerBridge:
@@ -215,7 +220,8 @@ class ControllerBridge:
     def options(self, port):
         """What this player's controller page says about vibration in games."""
         settings = self.prefs.controller(self.players[port].key)
-        return {'level': self.prefs.value('game_haptics', 'Medium'), 'triggers': settings['shake'] == 'Shake with the game',
+        return {'scale': bitdo.STRENGTHS.get(self.prefs.options(self.players[port].key)['vibration'], 1),
+                'level': self.prefs.value('game_haptics', 'Medium'), 'triggers': settings['shake'] == 'Shake with the game',
                 'chosen': [dualsense.TRIGGERS.get(settings[side], dualsense.TRIGGERS['Off']) for side in ('l2', 'r2')]}
 
     def start_motion(self):
@@ -263,7 +269,10 @@ class ControllerBridge:
                 buttons, values = set(), (0,) * 6
                 self.scan_at = 0
             buttons = decode_paddles(buttons)  # L4/R4 combos never reach the game as stick clicks
+            held = {15, 16} & buttons
             buttons, values = transform_inputs(buttons, values, self.bindings, self.deadzone)
+            if held:
+                buttons = bitdo.add_game_buttons(buttons | held, self.prefs.options(pad.key))
             if self.touch and port == 1:
                 pointer_mode = self.touch == 'melonds' or 7 in buttons
                 self.touch_input = (*values[2:4], 8 in buttons) if pointer_mode else (0, 0, 8 in buttons)

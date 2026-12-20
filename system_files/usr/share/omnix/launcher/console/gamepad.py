@@ -3,10 +3,18 @@ import ctypes as C
 import ctypes.util
 import logging
 import time
+from pathlib import Path
 from evdev import InputDevice, ecodes as E, list_devices
 from gi.repository import GLib
 import dualsense
 from controller_slots import is_virtual
+
+# The same over Bluetooth, where some pads (8BitDo, many Android ones) have the right stick on Z/RZ and the triggers on gas/brake
+BT_AXES=(E.ABS_X,E.ABS_Y,E.ABS_Z,E.ABS_RZ,E.ABS_BRAKE,E.ABS_GAS)
+def axes_of(codes): return BT_AXES if E.ABS_GAS in codes and E.ABS_BRAKE in codes and E.ABS_RX not in codes else AXES
+def back_buttons(vendor,active):
+    """L4 and R4 of an 8BitDo pad over Bluetooth, which the kernel calls Z and C."""
+    return {i for i,code in ((L4,E.BTN_Z),(R4,E.BTN_C)) if code in active} if vendor==0x2dc8 else set()
 
 PROFILES={
  'Xbox':dict(accept='A',back='B',more='Menu',guide='Xbox',alt='X',consoles='Y',shoulder='LB / RB',page='LT / RT',view='View'),
@@ -47,6 +55,14 @@ def family(name,kind=0,vendor=0):
     if kind in (1,2) or vendor in (0x045e,0x20d6) or 'xbox' in n or 'x-box' in n: return 'Xbox'
     return 'Gamepad'
 
+def event_path(path,hidraw=Path('/sys/class/hidraw')):
+    """The event device of a pad that SDL opened as /dev/hidrawN. Without this it would be read a second time, as an unknown
+    one, and every press would count twice."""
+    if not path.startswith('/dev/hidraw'): return path
+    for event in sorted((hidraw/Path(path).name/'device/input').glob('input*/event*')):
+        if (event/'device/capabilities/abs').is_file() and (event/'device/capabilities/abs').read_text().strip()!='0': return '/dev/input/'+event.name
+    return path
+
 class SDL:
     def __init__(self):
         self.lib=C.CDLL(ctypes.util.find_library('SDL2-2.0') or 'libSDL2-2.0.so.0')
@@ -65,7 +81,9 @@ class SDL:
         self.lib.SDL_SetHint(b'SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS',b'1')
         # PlayStation pads through the kernel's driver: SDL's own would name them /dev/hidrawN, which vibration, names and
         # players do not know, and would fight dualsense.py over the lights.
-        for hint in (b'SDL_JOYSTICK_HIDAPI_PS4',b'SDL_JOYSTICK_HIDAPI_PS5'): self.lib.SDL_SetHint(hint,b'0')
+        # The same goes for the others, like 8BitDo over Bluetooth. Only the GameCube adapter has no driver in the kernel.
+        for hint,value in ((b'SDL_JOYSTICK_HIDAPI',b'0'),(b'SDL_JOYSTICK_HIDAPI_PS4',b'0'),(b'SDL_JOYSTICK_HIDAPI_PS5',b'0'),
+                           (b'SDL_JOYSTICK_HIDAPI_8BITDO',b'0'),(b'SDL_JOYSTICK_HIDAPI_GAMECUBE',b'1')): self.lib.SDL_SetHint(hint,value)
         self.lib.SDL_SetHint(b'SDL_NO_SIGNAL_HANDLERS',b'1')
         self.lib.SDL_SetHint(b'SDL_GAMECONTROLLER_USE_BUTTON_LABELS',b'0')
         if self.lib.SDL_InitSubSystem(0x2000): raise OSError('SDL gamepad initialization failed')
@@ -87,7 +105,7 @@ class SDL:
             if not h: continue
             self.handles[ident]=h
             name=(lib.SDL_GameControllerName(h) or b'Controller').decode(errors='replace')
-            path=(lib.SDL_GameControllerPath(h) or b'').decode()
+            path=event_path((lib.SDL_GameControllerPath(h) or b'').decode())
             vendor=lib.SDL_GameControllerGetVendor(h)
             found[ident]=(name,family(name,lib.SDL_GameControllerGetType(h),vendor),vendor,path,h)
         for ident in set(self.handles)-set(found): lib.SDL_GameControllerClose(self.handles.pop(ident))
@@ -226,8 +244,9 @@ def raw_sample(dev):
     pressed={i for i,code in enumerate(RAW) if code in active}
     codes=dev.capabilities().get(E.EV_ABS,[])
     values={axis:info for axis,info in codes}
+    pressed|=back_buttons(dev.info.vendor,active)
     axes=[]
-    for idx,a in enumerate(AXES):
+    for idx,a in enumerate(axes_of(values)):
         info=values.get(a)
         n=(info.value-info.min)/max(1,info.max-info.min) if info else (.5 if idx<4 else 0)
         axes.append(n*2-1 if idx<4 else n)
@@ -247,8 +266,9 @@ class Holder:
         active=set(dev.active_keys());pressed={i for i,code in enumerate(RAW) if code in active}
         if profile in ('PlayStation','Nintendo'):  # these drivers name the left and top buttons the other way round
             pressed={{2:3,3:2}.get(i,i) for i in pressed}
+        pressed|=back_buttons(dev.info.vendor,active)
         axes=[]
-        for idx,a in enumerate(AXES):
+        for idx,a in enumerate(axes_of(dev.capabilities(absinfo=False).get(E.EV_ABS,[]))):
             try: info=dev.absinfo(a)
             except OSError: axes.append(0);continue
             n=(info.value-info.min)/max(1,info.max-info.min)

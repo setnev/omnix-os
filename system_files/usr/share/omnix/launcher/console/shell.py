@@ -5,6 +5,7 @@ Console owns the overlays; every page in PAGES is driven from here (Shell.action
 import json
 import math
 import re
+import shutil
 import threading
 import time
 from pathlib import Path
@@ -31,7 +32,9 @@ from shell_data import ALL, SHOW, SORT, Catalog, Query, duration, genres, librar
 from storage import human_size, title_id
 from system_settings import FPS_LIMITS, OVERLAY, SCALES, SystemSettings
 import brand
-from feel import LEVELS, SOUND_LEVELS
+from bluetooth import PS5, signal
+from feel import LEVELS
+import sounds
 from theme import (COLOR_FIELDS, COVER_SIZES, FONTS, HERO, PRESETS, STANDARD, STARTS, SWATCHES, Theme, from_hsv, load_theme, preset, to_hsv)
 
 PAGES = {'home', 'library', 'details', 'quick', 'sysset', 'textentry', 'pick', 'display-confirm', 'center', 'padview',
@@ -45,7 +48,7 @@ CATEGORIES = [('people', 'User profiles'), ('controllers', 'Controllers'), ('con
               ('performance', 'Performance'), ('personalize', 'Personalize'), ('security', 'Security'), ('power', 'Power'),
               ('system', 'System')]
 # The pages inside a category that hold settings of their own: search and the list of buttons know them too.
-SUBPAGES = {'storage': (('Downloads', 'downloads'),), 'personalize': (('Colours', 'colours'), ('Home rows', 'shelves'), ('Saved themes', 'themes')),
+SUBPAGES = {'sound': (('Menu sounds', 'menu_sounds'),), 'storage': (('Downloads', 'downloads'),), 'personalize': (('Colours', 'colours'), ('Home rows', 'shelves'), ('Saved themes', 'themes')),
             'system': (('Updates', 'updates'), ('Date & time', 'time'), ('Desktop tools', 'tools'))}
 LOADS = {'display': 'display', 'sound': 'audio', 'network': 'network', 'bluetooth': 'bluetooth', 'updates': 'updates',
          'system': 'info', 'time': 'time', 'storage': 'storage'}
@@ -97,7 +100,8 @@ LATER = {'display': [('choose.resolution and refresh rate', 'Choose: Resolution 
                      ('choose.put the console to sleep', 'Choose: Put the console to sleep', CHANGE)],
          'network': [('choose.wi fi network', 'Connect, disconnect or forget a network', CHANGE),
                      ('enter.password', 'Done: Wi-Fi password', CHANGE)],
-         'bluetooth': [('choose.bluetooth device', 'Connect, disconnect or forget a device', CHANGE)],
+         'bluetooth': [('choose.bluetooth device', 'Connect, disconnect or remove a device', CHANGE),
+                       ('bluetooth.pair', 'Pair a device', CHANGE), ('bluetooth.search', 'Search for devices', NORMAL)],
          'controllers': [('choose.player', 'Choose: player', CHANGE)],
          'storage': [('choose.delete save.yes', 'Delete a save', MAJOR),
                      ('choose.replace the current save.yes', 'Restore a save', MAJOR)],
@@ -508,15 +512,15 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages):
         self.ui.overlay = 'textentry'
         self.ui.area.queue_draw()
 
-    def pick(self, title, options, current, done, detail='', hold=(), secs=None, id=None):
+    def pick(self, title, options, current, done, detail='', hold=(), secs=None, id=None, sound=None):
         """options: [(label, detail, value)]; done(value) is called with the choice. secs: the security level of choosing
-        (in Settings and Quick Access a choice changes a setting). Values in `hold` are MAJOR. id: for titles that vary."""
+        (in Settings and Quick Access a choice changes a setting). Values in `hold` are MAJOR. id: for titles that vary. sound(value): what is heard when the focus gets there."""
         parent = self.ui.overlay if self.ui.overlay != 'pick' else self.pick_parent
         if secs is None:
             secs = CHANGE if parent in ('sysset', 'quick') else NORMAL
         self.picker = {'title': title, 'options': options, 'cursor': next(
             (i for i, o in enumerate(options) if o[2] == current), 0), 'done': done, 'detail': detail,
-            'current': current, 'hold': set(hold), 'secs': secs or NORMAL,
+            'current': current, 'hold': set(hold), 'secs': secs or NORMAL, 'sound': sound,
             'id': 'choose.' + (id or find.norm(title.split(' · ')[0]))}
         self.pick_parent = parent
         self.ui.overlay = 'pick'
@@ -1480,7 +1484,66 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages):
                     id='sound.volume'),
                 row('Mute', 'On' if a['muted'] else 'Off', 'toggle', s.toggle_mute, on=a['muted'], hold=NORMAL, id='sound.mute'),
                 row('Play a test sound', act=s.test_sound, do='Play'),
-                self.level_row('Interface sounds', 'sounds', SOUND_LEVELS, 'Quiet')]
+                row('Menu sounds', self.ui.feel.chosen('move') or 'Custom' if self.ui.feel.sounds_on else 'Off',
+                    act=lambda: self.open_sub('menu_sounds'))]
+
+    # ----- menu sounds -----
+    def rows_menu_sounds(self):
+        feel, prefs = self.ui.feel, self.sys.prefs
+        name = prefs.get('sound_set', sounds.STANDARD)
+
+        def put(key, value):
+            prefs[key] = value
+            self.sys.save_prefs()
+
+        def volume(d):
+            put('sound_volume', max(0, min(100, feel.volume + 5 * d)))
+
+        def event_row(event):
+            one = (prefs.get('sound_events') or {}).get(event)
+
+            def done(value):
+                events = {k: v for k, v in (prefs.get('sound_events') or {}).items() if k != event}
+                put('sound_events', {**events, event: value} if value else events)
+            return row(sounds.EVENTS[event][0], one or 'As in the set', id='sound.event', act=lambda: self.pick(
+                sounds.EVENTS[event][0], [(f'As in the set ({name})', '', ''), ('Off', '', 'Off')] + [
+                    (n, '', n) for n in (*sounds.SETS, *sounds.own_sets())], one or '', done, secs=NORMAL, id='sound',
+                sound=lambda value: None if value == 'Off' else (value or name, (event,))))
+        rows = [row('Play sounds in the menus', '', 'toggle', lambda: put('sounds', 'Off' if feel.sounds_on else 'On'), on=feel.sounds_on,
+                    hold=NORMAL, id='sound.menu')]
+        if not feel.sounds_on:
+            return rows
+        rows += [row('Sound set', name, act=lambda: self.pick(
+                     'Sound set', [(n, sounds.about(n), n) for n in (*sounds.SETS, *sounds.own_sets())], name,
+                     lambda v: (put('sound_set', v), feel.prepare(v)), secs=NORMAL, id='sound',
+                     sound=lambda value: (value,))),
+                 row('Volume', f'{feel.volume} %', 'slider', adjust=volume, on=feel.volume, hold=NORMAL, id='sound.menu volume'),
+                 row('Each sound', '', 'header')]
+        rows += [event_row(event) for event in sounds.EVENTS]
+        rows += [row('Your own sounds', '', 'header'),
+                 row('Make a set to change', 'Music/Omnix Sounds', act=self.make_sounds, do='Create',
+                     detail=f'Copies {name}. Replace its files with yours: WAV, OGG, FLAC or MP3')]
+        return rows
+
+    def make_sounds(self):
+        """A folder with copies, so that the names of the files explain themselves."""
+        name = self.sys.prefs.get('sound_set', sounds.STANDARD)
+        new, number = 'My sounds', 2
+        while (sounds.OWN / new).exists():
+            new, number = f'My sounds {number}', number + 1
+
+        def make():
+            files = [f for e in sounds.EVENTS if (f := sounds.file(name, e))]
+            (sounds.OWN / new).mkdir(parents=True)
+            for f in files:
+                shutil.copyfile(f, sounds.OWN / new / f.name)
+        self.sys.work('own-sounds', make, lambda _: self.ui.message(f'Made “{new}” in Music/Omnix Sounds. It is now one of the sound sets.', 8))
+
+    def sound_here(self):
+        """What to play for the choice under the focus, where sounds are chosen: (set, events)."""
+        if self.ui.overlay == 'pick' and self.picker and self.picker.get('sound'):
+            return self.picker['sound'](self.picker['options'][self.picker['cursor']][2])
+        return None
 
     def level_row(self, label, key, names, default):
         """A step of a preference that counts for every controller."""
@@ -1695,34 +1758,83 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages):
         rows = [row('Bluetooth', 'On' if b['powered'] else 'Off', 'toggle', s.toggle_bluetooth, on=b['powered'],
                     hold=MAJOR if b['powered'] else CHANGE, id='bluetooth.off' if b['powered'] else 'bluetooth.on')]
         if b['powered']:
-            rows.append(row('Search for devices', 'Searching…' if b['scanning'] else 'Pair a new device',
-                            act=s.scan_bluetooth, do='Search'))
-            rows.append(row('Pair a controller', act=self.open_pair))
-            if b['devices']:
-                rows.append(row('Devices', '', 'header'))
-            rows += self.device_rows()
+            rows.append(row('Add a device', act=lambda: self.open_pair(False)))
+            saved = [d for d in b['devices'] if d['saved']]
+            if saved:
+                rows.append(row('Your devices', '', 'header'))
+            for d in saved:
+                state = 'Connected' if d['connected'] else 'Not connected' if d['paired'] else 'Pairing was not finished'
+                r = row(d['name'], ' · '.join(x for x in (d['kind'], state, f"{d['battery']} %" if d['battery'] else '') if x),
+                        act=lambda mac=d['mac']: self.bluetooth_choose(mac))
+                rows.append({**r, 'mac': d['mac']})
         return rows
 
-    def device_rows(self):
-        rows = []
-        for d in self.sys.bluetooth['devices']:
-            state = 'Connected' if d['connected'] else 'Paired' if d['paired'] else 'Not paired'
-            rows.append(row(d['name'], state, act=lambda d=d: self.bluetooth_choose(d),
-                            do='' if d['connected'] or d['paired'] else 'Pair',
-                            hold=0 if d['connected'] or d['paired'] else CHANGE))
-        return rows
+    def keep_focus(self, change):
+        """Devices come and go by themselves: the focus stays on the row that it was on."""
+        page = self.stack[-1] if self.stack else None
+        here = self.ui.overlay == 'sysset' and self.set_focus == 'rows' and (
+            page.get('blue') if page else CATEGORIES[self.cat][0] == 'bluetooth')
+        if not here:
+            return change()
+        name = lambda r: r.get('mac') or r['label']
+        rows = self.settings_rows()
+        was = name(rows[self.set_row]) if self.set_row < len(rows) else None
+        change()
+        rows = self.settings_rows()
+        live = [i for i, r in enumerate(rows) if r['kind'] not in ('header', 'info')]
+        same = [i for i in live if name(rows[i]) == was]
+        self.set_row = same[0] if same else min(live, key=lambda i: abs(i - self.set_row), default=0)
+
+    def device_joined(self, d):
+        self.ui.feel('hello')
+        if d['kind'] == 'Controller':  # its event device takes a moment
+            GLib.timeout_add(1500, lambda: self.ui.controllers.refresh() and False)
+
+    def pair_device(self, d, again=False):
+        """Pair or connect, step by step on a page of its own."""
+        blue = self.sys.blue
+        blue.cancel()
+        blue.begin(d['mac'], d['name'], again=again)
+        self.push(d['name'], lambda: self.pairing_rows(lambda again: blue.begin(d['mac'], d['name'], again=again), self.pop),
+                  leave=blue.cancel)
+        self.stack[-1]['blue'] = True
+        self.keep_focus(lambda: None)
+
+    def pairing_rows(self, retry, close):
+        blue = self.sys.blue
+        job = blue.job
+        if not job:
+            return []
+        words = {'done': 'Done', 'work': '', 'failed': 'Failed', 'wait': ''}
+        rows = [{**row(label, words[how] or (f'{secs} s' if how == 'work' else ''), 'info'), 'step': how}
+                for label, how, secs in blue.progress()]
+        if job['step'] == 'done':
+            c = self.ui.controllers
+            mac = (job['mac'] or '').upper()
+            key = next((p.key for p in c.connected if c.names().get(p.key, {}).get('address') == mac), None)
+            return rows + [row('Connected', act=close, do='Done')] + (
+                [row('Set up this controller', act=lambda: (close(), self.open_pad(key)))] if key else [])
+        if job['step'] == 'failed':
+            rows += [{**row(job['text'], '', 'info'), 'note': True}, row('Try again', act=lambda: retry(False), do='Try')]
+            if not job['pairing']:
+                rows.append(row('Pair again', 'Put it in pairing mode first', act=lambda: retry(True), do='Pair', hold=CHANGE,
+                                id='bluetooth.pair'))
+            return rows
+        note = f"Type {job['code']} on it, then press Enter" if job['code'] else {
+            'find': 'Keep it close and in pairing mode', 'pair': 'Keep it close', 'connect': 'Almost there'}[job['step']]
+        return rows + [{**row(note, '', 'info'), 'note': True}, row('Stop pairing' if job['pairing'] else 'Stop connecting', act=close, do='Stop')]
 
     def rows_controllers(self):
         ui = self.ui
         c = ui.controllers
-        from feel import link
         from controller_menu import short_name
+        from shell_paint import pad_status
         names = c.names()
         present = {pad.key for pad in c.connected}
         rows = []
         for pad in c.connected:
             model = short_name(names.get(pad.key, {}).get('model', pad.name))
-            parts = [model if model != pad.name else '', link(pad.path)['link'],
+            parts = [model if model != pad.name else '', pad_status(c.link(pad.path)),
                      'In use' if pad.path == ui.active_pad else '']
             rows.append(row(pad.name, ' · '.join(p for p in parts if p), act=lambda k=pad.key: self.open_pad(k)))
         for key, record in names.items():
@@ -1737,45 +1849,66 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages):
             self.level_row('Vibration in games', 'game_haptics', LEVELS, 'Medium'),
             row('Button help', f'{ui.profile} layout', act=self.open_guide)]
 
-    def open_pair(self):
-        """Every way to connect a controller, in one place."""
-        ui, s = self.ui, self.sys
+    def open_pair(self, controllers=True):
+        """Connect something new. It searches as soon as it opens, and lists what it hears at once."""
+        ui, s, blue = self.ui, self.sys, self.sys.blue
         c = ui.controllers
-        s.refresh('bluetooth')
+        more = []  # other devices too
 
         def rows():
             b = s.bluetooth
             out = [row('USB cable or wireless receiver', f'{len(c.connected)} connected', act=c.refresh, do='Check',
-                       detail='Plug it in and turn the controller on'), row('Bluetooth', '', 'header')]
+                       detail='Plug it in and turn the controller on'), row('Bluetooth', '', 'header')] if controllers else []
             if not b['present']:
                 return out + [row('Looking for Bluetooth…' if b['present'] is None else 'No Bluetooth adapter found', '', 'info')]
             if not b['powered']:
                 return out + [row('Bluetooth', 'Off', 'toggle', s.toggle_bluetooth, on=False, id='bluetooth.on')]
-            return out + [row('PS5 controller', act=self.open_pair_ps5),
-                          row('Other controllers', 'Searching…' if b['scanning'] else 'Hold its pairing button, then search',
-                              act=s.scan_bluetooth, do='Search')] + self.device_rows()
-        self.push('Connect a controller', rows)
+            if controllers:
+                out.append(row('PS5 controller', act=self.open_pair_ps5))
+            near = [d for mac in blue.found if (d := blue.get(mac)) and not d['paired']]
+            others = [d for d in near if d['kind'] != 'Controller'] if controllers else []
+            if controllers and not more:
+                near = [d for d in near if d['kind'] == 'Controller']
+            left = max(0, round(blue.until - time.monotonic()))
+            out.append({**row('Searching…' if blue.searching else 'Search again', f'{left} s' if blue.searching else '',
+                              act=blue.stop_search if blue.searching else blue.search, do='Stop' if blue.searching else 'Search',
+                              detail='Put the device in pairing mode', id='bluetooth.search'), 'step': blue.searching and 'work',
+                        'mac': 'search'})
+            out.append(row('Found', '' if near else 'Nothing yet' if blue.searching else 'Nothing', 'header'))
+            for d in near:
+                out.append({**row(d['name'], ' · '.join(x for x in (d['kind'], signal(d['rssi'])) if x), do='Pair', hold=CHANGE,
+                                  act=lambda d=d: self.pair_device(d), id='bluetooth.pair'), 'mac': d['mac']})
+            if others:
+                out.append({**row('Show other devices', f'{len(others)} found', 'toggle', on=bool(more), hold=NORMAL, id='bluetooth.more',
+                                  act=lambda: self.keep_focus(lambda: more.clear() if more else more.append(1))), 'mac': 'more'})
+            return out
+        blue.load()
+        self.push('Connect a controller' if controllers else 'Add a device', rows, leave=blue.stop_search)
+        self.stack[-1]['blue'] = True
+        if s.bluetooth['powered']:
+            blue.search()
 
     def open_pair_ps5(self):
         """A DualSense in pairing mode, found and connected in one go."""
         if not self.ui.controllers.bluetooth_available():
             self.ui.message('No Bluetooth adapter found. Connect the controller by USB.', 4)
             return
-        s = self.sys
+        blue = self.sys.blue
+
+        def begin(again=False):
+            blue.cancel()
+            blue.begin(name='PS5 controller', match=PS5)
 
         def rows():
-            out = [row('Turn the controller off', 'It is off when its light bar is dark', 'info'),
-                   row('Hold Create and PS together', 'Until the light bar flashes quickly', 'info'),
-                   row('', '', 'header')]
-            if s.pairing:
-                out.append(row('Connecting…' if s.pairing == 'connect' else 'Searching…', act=s.stop_pairing, do='Stop'))
-            else:
-                out.append(row('Find the controller', act=s.pair_ps5, do='Search', hold=CHANGE))
-                if s.pair_result:
-                    out.append(row(s.pair_result, '', 'info'))
-            return out
-        s.pair_result = ''
-        self.push('Pair a PS5 controller', rows, leave=s.stop_pairing, paint='pair', height=300)
+            if blue.job:
+                return self.pairing_rows(begin, self.pop)
+            return [row('Turn the controller off', 'It is off when its light bar is dark', 'info'),
+                    row('Hold Create and PS together', 'Until the light bar flashes quickly', 'info'),
+                    row('', '', 'header'),
+                    row('Find the controller', act=begin, do='Search', hold=CHANGE, id='bluetooth.pair')]
+        blue.cancel()
+        self.push('Pair a PS5 controller', rows, leave=blue.cancel, paint='pair', height=170)
+        self.stack[-1]['blue'] = True
         self.set_row = next(i for i, r in enumerate(rows()) if r['do'])
 
     def open_pad(self, key):
@@ -1785,19 +1918,20 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages):
         if pad and pad.path == self.ui.active_pad:
             self.open_hub(key)
             return
-        from feel import link
         names = c.names()
 
         def rows():
             record = names.get(key, {})
             live = next((p for p in c.connected if p.key == key), None)
             out = [self.name_row(key), self.color_row(key), self.owner_row(key)]
-            if live:
+            if 'DualSense' not in record.get('model', ''):
+                out += self.rows_pad(key, live.path if live else None)
+            elif live:
                 out.append(row('Find it', 'Vibrates this controller', act=lambda: self.ui.feel.identify(live.path), do='Vibrate'))
-            out += [row('Model', record.get('model', ''), 'info'),
-                   row('Connection', link(live.path)['link'] if live else 'Not connected', 'info')]
+            out += [row('Controller', '', 'header'), row('Model', record.get('model', ''), 'info'),
+                   row('Connection', c.link(live.path)['link'] if live else 'Not connected', 'info')]
             if not live:
-                out.append(row('Forget this controller', 'Removes its name', hold=CHANGE, id='controllers.forget',
+                out.append(row('Forget this controller', 'Removes its name and pairing', hold=CHANGE, id='controllers.forget',
                                act=lambda: (c.forget(key), self.pop()), do='Forget'))
             return out
         self.push(names.get(key, {}).get('name', 'Controller'), rows)
@@ -1858,21 +1992,52 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages):
             return step
 
         def rows():
-            from padart import SHELLS
             named = [self.name_row(key), self.color_row(key), self.owner_row(key)] if key else []
             if ui.controllers.is_ps5(ui.active_pad):
                 return named + self.rows_ps5(key, cycle)
-            return named + [row('Full-screen view', act=ui.open_padview),
-                    row('Shell colour', prefs.get('pad_shell', 'Graphite'), 'cycle',
-                        adjust=cycle('pad_shell', SHELLS, 'Graphite')),
-                    *(row(side, prefs.get('paddle_' + side, default), 'cycle',
-                          adjust=cycle('paddle_' + side, PADDLE_ACTIONS, default))
-                      for side, default in PADDLE_DEFAULTS.items()),
-                    row('Button help', act=self.open_guide)]
+            return named + [row('Full-screen view', act=ui.open_padview), *self.rows_pad(key, ui.active_pad),
+                            row('Button help', act=self.open_guide)]
         if key is None:
             key = next((p.key for p in ui.controllers.connected if p.path == ui.active_pad), None)
         title = ui.controllers.names().get(key, {}).get('name') if key else None
         self.push(title or 'Your controller', rows, live='scope', paint='hub', height=300)
+
+    def rows_pad(self, key, path):
+        """What any controller but a PS5 one can be set to. All of it belongs to this one controller. path: None when it is
+        not connected."""
+        import bitdo
+        from gamepad import PADDLE_ACTIONS
+        from padart import SHELLS
+        ui, c = self.ui, self.ui.controllers
+        now = c.options(key)
+        record = c.names().get(key, {})
+        blue = bool(record.get('address'))
+
+        def choose(label, name, options):
+            options = list(options)
+            i = options.index(now[name]) if now[name] in options else 0
+
+            def step(d):
+                c.set_option(key, name, options[max(0, min(len(options) - 1, i + d))])
+                ui.feel('move')
+            return row(label, options[i], 'cycle', adjust=step)
+        if not key:
+            return []
+        rows = [choose('Shell colour', 'shell', SHELLS), row('Back buttons', '', 'header')]
+        rows += [choose(side, side, PADDLE_ACTIONS) for side in ('L4', 'R4')]
+        rows += [choose(side + ' in games', 'game_' + side, bitdo.GAME) for side in ('L4', 'R4')]
+        rows += [row('Vibration', '', 'header'), choose('Vibration strength', 'vibration', bitdo.STRENGTHS)]
+        if path:
+            rows.append(row('Test vibration', act=lambda: ui.feel.identify(path), do='Vibrate'))
+        if blue:
+            rows += [row('Bluetooth', '', 'header')]
+            if path:
+                level = c.link(path)['battery']
+                rows.append(row('Battery', 'Not reported' if level is None else f'{level} %', 'info'))
+            rows.append(choose('Turn off when not used', 'idle', bitdo.IDLE))
+            if path:
+                rows.append(row('Turn off the controller', act=lambda: c.turn_off(path), do='Turn off', hold=CHANGE))
+        return rows
 
     def rows_ps5(self, key, cycle):
         """The rest of a PS5 controller's page. Everything here belongs to this one controller, except vibration and
@@ -1923,7 +2088,7 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages):
         if pad:
             rows.append(choose('Motion in games', 'motion', ('On', 'Off')))
         if pad and not pad.wireless:  # Linux has no sound over Bluetooth for this controller
-            rows += [choose('Play interface sounds on', 'speaker', ('TV', 'Controller')),
+            rows += [choose('Play menu sounds on', 'speaker', ('TV', 'Controller')),
                      choose('Controller volume', 'volume', dualsense.VOLUMES)]
         rows += [row('Controller', '', 'header'), row('Button help', act=self.open_guide)]
         if pad and pad.wireless:
@@ -2869,16 +3034,22 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages):
         else:
             s.connect_wifi(ssid)
 
-    def bluetooth_choose(self, d):
-        s = self.sys
-        if d['connected']:
-            self.pick(d['name'], [('Disconnect', '', 'off'), ('Forget this device', '', 'forget')], None,
-                      lambda v: s.disconnect_bluetooth(d) if v == 'off' else s.forget_bluetooth(d), id='bluetooth device')
-        elif d['paired']:
-            self.pick(d['name'], [('Connect', '', 'on'), ('Forget this device', '', 'forget')], None,
-                      lambda v: s.pair_bluetooth(d) if v == 'on' else s.forget_bluetooth(d), id='bluetooth device')
-        else:
-            s.pair_bluetooth(d)
+    def bluetooth_choose(self, mac):
+        blue = self.sys.blue
+        d = blue.get(mac)
+        if not d:
+            return
+        first = [('Disconnect', '', 'off')] if d['connected'] else [('Connect', '', 'on')] if d['paired'] else [('Pair', '', 'on')]
+
+        def chosen(what):
+            if what == 'off':
+                blue.disconnect(mac)
+            elif what == 'remove':
+                blue.remove(mac)
+            else:
+                self.pair_device(d, what == 'again')
+        self.pick(d['name'], first + ([('Pair again', '', 'again')] if d['paired'] and not d['connected'] else []) +
+                  [('Remove this device', '', 'remove')], None, chosen, id='bluetooth device')
 
     def settings_action(self, action):
         self.seek = None

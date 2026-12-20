@@ -13,6 +13,7 @@ import time
 
 import people
 import units
+from bluetooth import Bluetooth
 from idle import LOWEST, Idle
 from pathlib import Path
 
@@ -89,7 +90,6 @@ class SystemSettings:
     def __init__(self, ui):
         self.ui = ui
         self.lock = threading.Lock()
-        self.pairing = self.pair_result = ''  # 'search' or 'connect' while a PS5 controller is being paired
         self.busy = set()
         self.status = {}
         self.prefs = {'overlay': 0, 'fps': 0}
@@ -98,7 +98,10 @@ class SystemSettings:
         self.display = {'outputs': []}
         self.network = {'wifi_device': None, 'wifi_on': False, 'networks': [], 'wired': [], 'address': '',
                         'saved': set(), 'scanning': False}
-        self.bluetooth = {'present': None, 'powered': False, 'devices': [], 'scanning': False}
+        self.bluetooth = {'present': None, 'powered': False, 'devices': []}
+        self.blue = Bluetooth(self.bluetooth, lambda change: ui.shell.keep_focus(change), self.say,
+                              lambda d: ui.shell.device_joined(d), lambda: ui.area.queue_draw())
+        self.blue.failed = lambda: ui.feel('error')
         self.update = {'version': '', 'staged': '', 'check': '', 'running': False, 'log': '', 'units': None}
         self.info = []
         self.after_updates = []
@@ -402,131 +405,11 @@ class SystemSettings:
                   lambda _: (self.say('Forgot ' + ssid + '.'), self.load_network()))
 
     # ----- bluetooth -----
-    def bt(self, *args, timeout=15):
-        return run(['bluetoothctl', *args], timeout=timeout)
-
     def load_bluetooth(self):
-        def job():
-            if not any(Path('/sys/class/bluetooth').glob('hci*')):
-                return {'present': False, 'powered': False, 'devices': []}
-            code, show = self.bt('--timeout', '4', 'show', timeout=8)
-            if code or 'No default controller' in show or 'Controller' not in show:
-                return {'present': False, 'powered': False, 'devices': []}
-            powered = 'Powered: yes' in show
-            devices = {}
-            for flag in ('Paired', 'Connected', None):
-                _, out = self.bt('devices', *( [flag] if flag else []))
-                for line in out.splitlines():
-                    m = re.match(r'Device ([0-9A-F:]{17}) (.*)', line.strip())
-                    if m:
-                        row = devices.setdefault(m.group(1), {'mac': m.group(1), 'name': m.group(2),
-                                                              'paired': False, 'connected': False})
-                        if flag:
-                            row[flag.lower()] = True
-            rows = sorted(devices.values(), key=lambda d: (not d['connected'], not d['paired'], d['name'].casefold()))
-            return {'present': True, 'powered': powered, 'devices': rows}
-        def done(result):
-            self.bluetooth.update(result)
-        self.work('bluetooth', job, done)
+        self.blue.load()
 
     def toggle_bluetooth(self):
-        on = not self.bluetooth['powered']
-        self.bluetooth['powered'] = on
-        self.work('bt-power', lambda: self.bt('power', 'on' if on else 'off'), lambda _: self.load_bluetooth())
-
-    def scan_bluetooth(self):
-        if self.bluetooth['scanning']:
-            return
-        self.bluetooth['scanning'] = True
-        self.say('Searching for Bluetooth devices for 20 seconds… Put your device in pairing mode.', 20)
-        def done(_):
-            self.bluetooth['scanning'] = False
-            self.load_bluetooth()
-        self.work('bt-scan', lambda: self.bt('--timeout', '20', 'scan', 'on', timeout=30), done)
-
-    def pair_bluetooth(self, device):
-        mac, name = device['mac'], device['name']
-        def job():
-            if not device['paired']:
-                code, out = self.bt('--timeout', '25', 'pair', mac, timeout=35)
-                if code and 'AlreadyExists' not in out:
-                    return code, out
-                self.bt('trust', mac)
-            return self.bt('--timeout', '20', 'connect', mac, timeout=30)
-        def done(result):
-            code, out = result
-            self.say(f'Connected {name}.' if code == 0 else f'Could not connect {name}: ' + (out.splitlines() or [''])[-1][:120])
-            self.load_bluetooth()
-        self.say(f'Connecting {name}…', 0)
-        self.work('bt-pair', job, done)
-
-    def pair_ps5(self):
-        """Find a PS5 controller in pairing mode and connect it: one step instead of search, pick and pair.
-
-        Only a device heard from now counts (it has a signal strength), so that one paired earlier and switched off is
-        left alone."""
-        if self.pairing:
-            return
-        self.pairing = 'search'
-        self.pair_result = ''
-
-        def job():
-            self.bt('power', 'on')
-            scan = subprocess.Popen(['bluetoothctl', '--timeout', '60', 'scan', 'on'], stdout=subprocess.DEVNULL,
-                                    stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
-            refused = set()
-            try:
-                until = time.monotonic() + 58
-                while time.monotonic() < until and self.pairing:
-                    time.sleep(1)
-                    for line in self.bt('devices')[1].splitlines():
-                        m = re.match(r'Device ([0-9A-F:]{17}) (.*)', line.strip())
-                        if not m or not re.search(r'DualSense|PS5|^Wireless Controller$', m.group(2)):
-                            continue
-                        mac = m.group(1)
-                        info = self.bt('info', mac)[1]
-                        if 'RSSI:' not in info or 'Connected: yes' in info or mac in refused:
-                            continue
-                        self.pairing = 'connect'
-                        if 'Paired: yes' in info:  # the controller has forgotten us: it was paired elsewhere since
-                            self.bt('remove', mac)
-                            self.pairing = 'search'
-                            continue
-                        code, out = self.bt('--agent', 'NoInputNoOutput', '--timeout', '25', 'pair', mac, timeout=35)
-                        self.bt('trust', mac)
-                        code, out = self.bt('--timeout', '20', 'connect', mac, timeout=30)
-                        if 'Connected: yes' in self.bt('info', mac)[1]:
-                            return True, m.group(2)
-                        refused.add(mac)
-                        self.pairing = 'search'
-                        last = (out.strip().splitlines() or [''])[-1][:100]
-                        self.pair_result = 'Found it, but it would not connect. ' + last
-                        refused.clear() if len(refused) > 3 else None
-                return False, self.pair_result or 'No controller in pairing mode was found.'
-            finally:
-                scan.terminate()
-                scan.wait(5)
-
-        def done(result):
-            stopped = not self.pairing
-            self.pairing = ''
-            ok, text = result
-            self.pair_result = f'Connected {text}.' if ok else '' if stopped else text
-            if self.pair_result:
-                self.say(self.pair_result)
-            self.load_bluetooth()
-        if not self.work('bt-pair-ps5', job, done):
-            self.pairing = ''
-
-    def stop_pairing(self):
-        self.pairing = ''
-
-    def disconnect_bluetooth(self, device):
-        self.work('bt-pair', lambda: self.bt('disconnect', device['mac']), lambda _: self.load_bluetooth())
-
-    def forget_bluetooth(self, device):
-        self.work('bt-pair', lambda: self.bt('remove', device['mac']),
-                  lambda _: (self.say('Forgot ' + device['name'] + '.'), self.load_bluetooth()))
+        self.blue.power(not self.bluetooth['powered'])
 
     # ----- performance overlay (MangoHud) -----
     def mango_config(self):

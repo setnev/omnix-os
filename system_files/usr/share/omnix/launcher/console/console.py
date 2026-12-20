@@ -89,6 +89,7 @@ class Console(Gtk.Application):
             else: self.restore()
             return
         self.window=Gtk.ApplicationWindow(application=self,title='Omnix')
+        self.feel.strength=self.controllers.strength
         self.area=self.main_area=Gtk.DrawingArea();self.window.add(self.area)
         self.screen=Screen(self)
         self.area.connect('draw',self.screen.paint)
@@ -115,7 +116,7 @@ class Console(Gtk.Application):
             print('Controller resume notifications unavailable:',error.message,file=sys.stderr,flush=True)
         threading.Thread(target=listen,args=(self.pad,self.input_mode,self.reopen_pads,self.hud_active,self.menus_in_front),
                          name='gamepad-reader',daemon=True).start()
-        GLib.timeout_add_seconds(2,self.tick);GLib.timeout_add_seconds(1,self.controllers.sync_ps5)
+        GLib.timeout_add_seconds(2,self.tick);GLib.timeout_add_seconds(1,self.controllers.sync_ps5);GLib.timeout_add_seconds(5,self.controllers.look_after)
 
     def sleep_changed(self,bus,sender,path,interface,signal,parameters):
         if not parameters.unpack()[0]:
@@ -556,7 +557,7 @@ class Console(Gtk.Application):
             env={**os.environ,**options_env,'OMNIX_OWNS_GAME':'1','OMNIX_TITLE_ID':key}
             if self.active_pad: env['OMNIX_ACTIVE_PAD']=self.active_pad
             proc=subprocess.Popen(cmd,cwd=cwd,env=env,start_new_session=True)
-            run=dict(key=key,system=system,path=source,game=game,process=proc,baseline=baseline,window=None,closing=False,started=time.monotonic())
+            run=dict(key=key,system=system,path=source,game=game,process=proc,baseline=baseline,window=None,closing=False,started=time.monotonic(),bridge=any(str(c).endswith('controller_runtime.py') for c in cmd))
             try: self.favorites.played(key)
             except OSError as error: print('Could not record play history:',error,file=sys.stderr,flush=True)
             self.running=run;self.external='game';self.splash.open(game['name'],self.game_window,system,game)
@@ -916,7 +917,7 @@ class Console(Gtk.Application):
     PRESS_LINGER=3.0  # how long a controller stays on the button overlay after its last press
     def buttons(self,path,down):
         """Any pad, any button: what the button overlay shows."""
-        now=time.monotonic();self.pressed[path]=down;self.pressed_at[path]=now
+        now=time.monotonic();self.pressed[path]=down;self.pressed_at[path]=now;self.controllers.used_at[path]=now
         self.shell.pad_pressed(path,down)
         if self.hud_active() or not self.external:
             self.area.queue_draw()
@@ -951,7 +952,9 @@ class Console(Gtk.Application):
                 self.console_settings.input_state(*action[1:])
             return False
         if isinstance(action,tuple) and action[0]=='paddle':
-            chosen=PADDLE_ACTIONS.get(self.shell.sys.prefs.get('paddle_'+action[1],PADDLE_DEFAULTS[action[1]]))
+            options=self.controllers.options(self.controllers.key_for(self.active_pad))
+            if self.external=='game' and not self.hud_on and self.running and self.running.get('bridge') and options['game_'+action[1]]!='Shortcut': return False  # the game has it
+            chosen=PADDLE_ACTIONS.get(options[action[1]])
             return self.pad(chosen) if chosen else False
         if isinstance(action,tuple) and action[0]=='ps5-button':
             return self.ps5_button(*action[1:])
@@ -1025,7 +1028,9 @@ class Console(Gtk.Application):
         moves=('up','down','left','right','previous','next','pageup','pagedown')
         if action in moves:
             adjusting=self.shell.set_adjust or self.shell.quick_adjust or self.overlay in ('color','timeedit')
-            self.feel('move' if adjusting or self.focus_signature()!=before else 'edge')
+            moved=adjusting or self.focus_signature()!=before;heard=moved and self.shell.sound_here()
+            self.feel('move' if moved else 'edge',sound=not heard)
+            if heard: self.feel.demo(*heard)
         elif action=='play': self.feel('select')
         elif action in ('back','mapping-back'): self.feel('back')
         elif action in ('center','activity','properties','quick-access'): self.feel('toggle')

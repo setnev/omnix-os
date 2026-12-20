@@ -93,6 +93,9 @@ and controller feel. Control Panel › User profiles manages them; the avatar in
   Consoles. `units.py` warns before an update or restart that leaves a BC-250 without a 40-unit graphics driver.
 - **One lock.** Making a Critical button easier to press needs an administrator's lock (`PeoplePages.prove_admin`). The former
   `pin.json` becomes the first administrator's lock when that has none, and is renamed to `pin.json.replaced`.
+- **Bluetooth.** `bluetooth.py` talks to BlueZ over D-Bus, asynchronously; pairing is one job with steps (find, pair, connect).
+- **Menu sounds.** `sounds.py` makes the sets note by note; own sets are folders in `~/Music/Omnix Sounds` with files named after
+  its `EVENTS`. `feel.py` plays them.
 - **Administrators.** Somebody else needs an administrator's PIN or sequence for Network, Security, System
   (with Updates, Date & time and Desktop tools), other people's profiles, the desktop, and every button on the Critical level elsewhere (`PeoplePages.needs_admin`).
   Sleep, Restart, Shut down and everything in Personalize are free. An administrator changes this per button: Critical asks,

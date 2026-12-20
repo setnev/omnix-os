@@ -205,6 +205,7 @@ class PeoplePages:
             elif lock.wait():
                 ui.message(f'Too many wrong tries. Try again in {lock.wait()} seconds.', 5)
             else:
+                self.ui.feel('error')
                 ask('Wrong PIN. Try again.' if lock.kind == 'pin' else 'That was not right. Try again.')
 
         def ask(hint=''):

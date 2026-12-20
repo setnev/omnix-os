@@ -756,6 +756,32 @@ def paint_details(s, active=True):
                  (p['view'], 'Quick Access')])
 
 
+def step_mark(s, how, x, y):
+    """One step of something that takes a while: a turning ring, a tick, a cross, or a ring that waits."""
+    c = s.c
+    c.set_line_width(2.6)
+    c.set_line_cap(cairo.LINE_CAP_ROUND)
+    c.new_path()
+    if how == 'done':
+        s.box(x - 11, y - 11, 22, 22, 11, ACCENT)
+        glyph(s, 'check', x - 8, y - 8, 16, ON_ACCENT)
+    elif how == 'failed':
+        c.set_source_rgba(1, .5, .45, 1)
+        for d in (-1, 1):
+            c.move_to(x - 6, y - 6 * d)
+            c.line_to(x + 6, y + 6 * d)
+        c.stroke()
+    else:
+        c.arc(x, y, 9, 0, 2 * math.pi)
+        c.set_source_rgba(*MUTED[:3], .35)
+        c.stroke()
+        if how == 'work':
+            turn = GLib.get_monotonic_time() / 1e6 * 5
+            c.arc(x, y, 9, turn, turn + 1.8)
+            c.set_source_rgba(*ACCENT[:3], 1)
+            c.stroke()
+
+
 def row_height(r):
     if r['kind'] == 'profiles':
         return 88
@@ -901,7 +927,12 @@ def paint_row(s, r, x, y, w, h, on, target, adjusting=False):
             s.box(x, y + 2, w, h - 6, 11, ACCENT if adjusting else FOCUS, 2)
     if kind == 'info':
         long = not r['value'] and len(r['label']) > 60
-        s.text(r['label'], x + 16, y + (12 if long else 18), w - 32 if long else 380, 15 if long else 17,
+        if r.get('step'):
+            step_mark(s, r['step'], x + 27, y + 30)
+            s.text(r['label'], x + 52, y + 17, 380, 18, r['step'] == 'work', MUTED if r['step'] == 'wait' else WHITE)
+            rtext(s, r['value'], x + w - 18, y + 19, 16, False, (1, .5, .45, 1) if r['step'] == 'failed' else MUTED)
+            return
+        s.text(r['label'], x + 16, y + (12 if long else 18), w - 32 if long or r.get('note') else 380, 15 if long else 17,
                col=MUTED if long else WHITE, lines=2 if long else 1)
         if r['value']:
             rtext(s, r['value'], x + w - 18, y + 19, 16, False, MUTED, maxw=max(110, w - 400))
@@ -921,6 +952,9 @@ def paint_row(s, r, x, y, w, h, on, target, adjusting=False):
     if r.get('dot'):  # the colour of a security level
         s.box(lx, y + 20, 20, 20, 10, (*r['dot'], 1))
         lx += 32
+    if r.get('step'):
+        step_mark(s, r['step'], lx + 11, y + 30)
+        lx += 36
     if r['detail']:
         room = w - (170 if r['do'] else 250 if r['value'] and kind == 'action' else 90)
         s.text(r['label'], lx, y + 8, room, 17, True)
@@ -1761,7 +1795,7 @@ def pad_scene(s):
         trails[key].append((ax, ay))
         del trails[key][:-12]
     return dict(pressed=frozenset(pressed), axes=axes, trails=trails, accent=ACCENT[:3],
-                shell=sh.sys.prefs.get('pad_shell', 'Graphite'), labels=FACE.get(ui.profile, FACE['Gamepad']))
+                shell=ui.controllers.options(ui.controllers.key_for(ui.active_pad))['shell'], labels=FACE.get(ui.profile, FACE['Gamepad']))
 
 
 def pad_status(info):
@@ -1832,14 +1866,12 @@ def paint_console(s, key, x, y, w, h):
 def paint_pair(s, x, y, w, h):
     """Which two buttons put the controller in pairing mode; its light bar flashes the way the real one does."""
     import padps
-    searching = s.ui.shell.sys.pairing
+    searching = s.ui.shell.sys.blue.working()
     beat = int(GLib.get_monotonic_time() / 1e6 * 5) % 2
     s.box(x, y, w, h, 16, (*BG[:3], .55))
     padps.draw_front(s.c, x + w / 2, y + h * .56, (h - 30) / 610, pressed=frozenset({4, 5}), accent=ACCENT[:3],
                      light=(.1, .3, 1) if beat or not searching else (0, 0, 0))
     s.c.new_path()
-    if searching:
-        GLib.timeout_add(100, lambda: s.ui.area.queue_draw() and False)
 
 
 def paint_about(s, x, y, w, h):
@@ -1852,11 +1884,10 @@ def paint_about(s, x, y, w, h):
 
 def paint_hub(s, x, y, w, h):
     ui = s.ui
-    from feel import link
     import padart
     scene = pad_scene(s)
     s.box(x, y, w, h, 16, (*BG[:3], .55))
-    info = link(ui.active_pad)
+    info = ui.controllers.link(ui.active_pad)
     if ui.controllers.is_ps5(ui.active_pad):
         ps5_pictures(s, info, (x + w * .36, y + h * .56, (h - 30) / 610), (x + w * .8, y + h * .5, (h - 30) / 610 * .6))
         s.text(pad_status(info), x + 20, y + 14, 420, 13, True, MUTED)
@@ -1867,8 +1898,7 @@ def paint_hub(s, x, y, w, h):
                      scene['shell'], info['link'])
     s.c.new_path()
     if ui.active_pad:
-        s.text(info['link'] + (f" · {info['battery']} %" if info['battery'] is not None else ''), x + 20, y + 14,
-               360, 13, True, MUTED)
+        s.text(pad_status(info), x + 20, y + 14, 360, 13, True, MUTED)
     else:
         s.text('No controller', x + 20, y + 14, 360, 13, True, (1, .5, .45, 1))
 
@@ -1876,7 +1906,6 @@ def paint_hub(s, x, y, w, h):
 def paint_padview(s):
     """Full screen: the pad and nothing else. Every input is shown, none is acted on; hold − and + to leave."""
     ui = s.ui
-    from feel import link
     import padart
     c = s.c
     c.set_source_rgba(.012, .016, .028, 1)
@@ -1886,7 +1915,7 @@ def paint_padview(s):
     glow.add_color_stop_rgba(1, *ACCENT[:3], 0)
     c.set_source(glow)
     c.paint()
-    info = link(ui.active_pad)
+    info = ui.controllers.link(ui.active_pad)
     p = PROFILES[ui.profile]
     if ui.controllers.is_ps5(ui.active_pad):
         state = ps5_pictures(s, info, (470, 382, .8), (1060, 300, .44))

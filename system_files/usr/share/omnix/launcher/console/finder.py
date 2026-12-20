@@ -6,6 +6,7 @@ import unicodedata
 KEYWORDS = {
     'display': 'screen monitor tv picture video hdmi 4k hz vrr brightness dim dimming sleep sleeping idle timeout blank standby',
     'sound': 'audio volume speaker speakers headphones output',
+    'menu_sounds': 'interface sounds beep click theme navigation mute own custom',
     'network': 'internet wifi ethernet lan ip address static dhcp dns router connection online',
     'bluetooth': 'wireless pair pairing headset playstation ps5 dualsense',
     'controllers': 'gamepad joystick pad buttons remap mapping players 8bitdo playstation ps5 dualsense sony',
@@ -25,9 +26,9 @@ EXPECTED = {
     'display': ('Resolution and refresh rate', 'Interface scale', 'Adaptive sync', 'Brightness', 'Dim the screen', 'Turn off the screen',
                 'Put the console to sleep', 'Keep the screen on in games'),
     'network': ('Wi-Fi', 'IP address', 'DNS servers'),
-    'bluetooth': ('Search for devices', 'Pair a controller'),
+    'bluetooth': ('Add a device',),
     'time': ('Time zone', 'Set the time automatically')}
-HUB = ('Shell colour', 'Full-screen view', 'L4', 'R4', 'Signs in', 'Button help')
+HUB = ('Shell colour', 'Full-screen view', 'L4', 'R4', 'L4 in games', 'R4 in games', 'Vibration strength', 'Test vibration', 'Signs in', 'Button help')
 HUB_PS5 = ('Full-screen view', 'Shell colour', 'Light bar', 'Light brightness', 'Player lights', 'L2 trigger', 'R2 trigger',
            'Swipe to move', 'Press the touchpad', 'Mute button', 'Triggers in games', 'Motion in games', 'Signs in', 'Button help')
 ORDER = {'place': 0, 'setting': 1, 'console': 2, 'program': 3, 'game': 4}

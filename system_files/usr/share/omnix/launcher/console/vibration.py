@@ -6,6 +6,7 @@ import time
 
 from evdev import InputDevice, UInputError, ecodes as E, ff
 
+import bitdo
 import dualsense
 
 LEVELS = {'Off': 0, 'Light': .55, 'Medium': 1.0, 'Strong': 1.6}
@@ -43,6 +44,21 @@ class Motors:
         except (OSError, SystemError):
             pass
         self.dev.close()
+
+
+class BluetoothMotors(bitdo.Motors):
+    """An 8BitDo pad over Bluetooth. Its motors keep going by themselves, so only changes are sent, and a reminder."""
+    now, at = (0, 0), 0
+
+    def set(self, strong, weak):
+        now = time.monotonic()
+        if (strong, weak) != self.now or (strong or weak) and now - self.at > RENEW:
+            self.now, self.at = (strong, weak), now
+            super().set(strong, weak)
+
+
+def open_motors(path):
+    return BluetoothMotors(path) if bitdo.is_bluetooth(path) else Motors(path)
 
 
 class Game:
@@ -146,14 +162,14 @@ class Vibration:
         if not motors and not any(strength):
             return
         options = self.options(port)
-        level = LEVELS.get(options['level'], 1)
+        level = LEVELS.get(options['level'], 1) * options.get('scale', 1)
         if options['triggers'] and level or port in self.shaking:
             self.triggers(port, path, max(strength) * min(1, level) if options['triggers'] else 0, options['chosen'])
         if not motors:
             if time.monotonic() < self.failed.get(path, 0):
                 return
             try:
-                motors = self.motors[port] = Motors(path)
+                motors = self.motors[port] = open_motors(path)
             except (OSError, SystemError):
                 self.failed[path] = time.monotonic() + 5
                 return

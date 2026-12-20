@@ -1,18 +1,16 @@
 """Physical feedback: controller vibration and interface sounds for every move, select, edge and launch.
 
 Vibration uses the active pad's force-feedback motors (any controller with FF_RUMBLE); sounds are small tones
-synthesized once into ~/.cache/omnix/sounds and played through PipeWire."""
-import math
-import struct
+from sounds.py, played through PipeWire."""
 import subprocess
+import threading
 import time
-import wave
 from pathlib import Path
 
 from gi.repository import GLib
+import bitdo
+import sounds
 
-SOUNDS = Path.home()/'.cache/omnix/sounds'
-RATE = 44100
 # (strong motor, weak motor, milliseconds, start delay ms) per pulse
 PATTERNS = {
     'move': [(0, 0x3400, 32, 0)],
@@ -26,40 +24,6 @@ PATTERNS = {
     'error': [(0x8000, 0, 70, 0), (0x8000, 0, 70, 140)],
 }
 LEVELS = {'Off': 0, 'Light': .55, 'Medium': 1.0, 'Strong': 1.6}
-SOUND_LEVELS = {'Off': 0, 'Quiet': .35, 'Normal': .65, 'Loud': 1.0}
-
-
-def tone(path, parts):
-    """parts: [(freq start, freq end, ms, gain)] rendered back to back with soft attack and decay."""
-    frames = bytearray()
-    for f0, f1, ms, gain in parts:
-        n = int(RATE * ms / 1000)
-        phase = 0.0
-        for i in range(n):
-            t = i / n
-            f = f0 + (f1 - f0) * t
-            phase += 2 * math.pi * f / RATE
-            env = min(1, i / (RATE * .004)) * (1 - t) ** 2.2
-            v = (math.sin(phase) + .18 * math.sin(2 * phase)) * env * gain
-            frames += struct.pack('<h', int(max(-1, min(1, v)) * 30000))
-    with wave.open(str(path), 'wb') as w:
-        w.setnchannels(1)
-        w.setsampwidth(2)
-        w.setframerate(RATE)
-        w.writeframes(bytes(frames))
-
-
-SOUND_DEFS = {
-    'move': [(1900, 1750, 28, .35)],
-    'edge': [(260, 180, 70, .55)],
-    'select': [(880, 880, 45, .45), (1320, 1320, 70, .45)],
-    'back': [(1100, 1100, 40, .4), (740, 740, 60, .4)],
-    'toggle': [(1400, 1600, 40, .4)],
-    'launch': [(523, 523, 90, .4), (659, 659, 90, .4), (784, 784, 90, .4), (1047, 1047, 260, .5)],
-    'hello': [(660, 990, 120, .4), (1320, 1320, 160, .4)],
-    'capture': [(2400, 1800, 30, .5), (1600, 1200, 60, .4)],
-    'error': [(330, 300, 90, .5), (250, 230, 120, .5)],
-}
 
 
 class Feel:
@@ -68,34 +32,74 @@ class Feel:
         self.dev = None
         self.path = None
         self.last = {}
-        self.ready = False
+        self.made, self.playing, self.turn = set(), {}, 0
+        self.strength = lambda path: 1  # how strong this one controller shakes, next to the setting for all
         self.speaker = None  # 'DualSense': play on that controller's own speaker
         self.sinks = (0, None)
-        GLib.idle_add(self.build_sounds)
+        GLib.idle_add(lambda: [self.prepare(n) for n in {self.chosen(e) for e in sounds.EVENTS}] and False)
 
     # ----- sounds -----
-    def build_sounds(self):
-        try:
-            SOUNDS.mkdir(parents=True, exist_ok=True)
-            for name, parts in SOUND_DEFS.items():
-                f = SOUNDS/(name + '.wav')
-                if not f.exists():
-                    tone(f, parts)
-            self.ready = True
-        except OSError:
-            pass
-        return False
+    @property
+    def volume(self):
+        """0 to 100. Until December 2026 there were only three steps."""
+        return self.prefs.get('sound_volume', {'Quiet': 35, 'Normal': 65, 'Loud': 100}.get(self.prefs.get('sounds'), 35))
 
-    def sound(self, name):
-        level = SOUND_LEVELS.get(self.prefs.get('sounds', 'Quiet'), 0)
-        if not level or not self.ready:
+    @property
+    def sounds_on(self):
+        return self.prefs.get('sounds') != 'Off'
+
+    def chosen(self, event):
+        """The set that an event sounds from; '' for none."""
+        one = (self.prefs.get('sound_events') or {}).get(event)
+        return '' if one == 'Off' else one or self.prefs.get('sound_set', sounds.STANDARD)
+
+    def prepare(self, name):
+        """Make the files of a set in the background: some take a second."""
+        if name not in sounds.SETS or name in self.made:
             return
+        self.made.add(name)
+
+        def make():
+            try:
+                for event in sounds.EVENTS:
+                    sounds.file(name, event)
+            except OSError:
+                self.made.discard(name)
+        threading.Thread(target=make, name='sounds', daemon=True).start()
+
+    def sound(self, event, name=None):
+        """name: from this set, to try it out, also when the sounds are off."""
+        if name is None and not self.sounds_on:
+            return
+        name = self.chosen(event) if name is None else name
+        if not name or not self.volume:
+            return
+        self.prepare(name)
+        path = sounds.CACHE / name / (event + '.wav') if name in sounds.SETS else sounds.own_file(name, event)
+        if not path or not path.exists():
+            return
+        before = self.playing.pop(event, None)
+        if before and before.poll() is None:  # somebody's own file may be long
+            before.terminate()
         try:
             target = ['--target', self.sink()] if self.speaker and self.sink() else []
-            subprocess.Popen(['pw-play', *target, '--volume', f'{level:.2f}', str(SOUNDS/(name + '.wav'))],
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            # Heard loudness is far from linear: half the slider should sound half as loud
+            self.playing[event] = subprocess.Popen(['pw-play', *target, '--volume', f'{(self.volume / 100) ** 1.6:.3f}', str(path)],
+                                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except OSError:
             pass
+
+    def demo(self, name, events=('move', 'select', 'back')):
+        """Let a set be heard: one sound after the other. The last call counts."""
+        self.prepare(name)
+        self.turn += 1
+
+        def play(event, turn):
+            if turn == self.turn:
+                self.sound(event, name)
+            return False
+        for i, event in enumerate(events):
+            GLib.timeout_add(120 + 330 * i, play, event, self.turn)
 
     def sink(self):
         """The controller's speaker in PipeWire (there is one on a USB cable only), looked up now and then."""
@@ -117,6 +121,12 @@ class Feel:
         self.close()
         self.path = path
         if not path:
+            return
+        if bitdo.is_bluetooth(path):
+            try:
+                self.dev = bitdo.Motors(path)
+            except OSError:
+                pass
             return
         try:
             from evdev import InputDevice, ecodes as E
@@ -149,7 +159,7 @@ class Feel:
         self.path = None
 
     def rumble(self, name, scale=None):
-        level = LEVELS.get(self.prefs.get('haptics', 'Medium'), 0) if scale is None else scale
+        level = LEVELS.get(self.prefs.get('haptics', 'Medium'), 0) * self.strength(self.path) if scale is None else scale
         if not level or not self.dev:
             return
         for strong, weak, ms, delay in PATTERNS[name]:
@@ -164,6 +174,14 @@ class Feel:
         dev = self.dev
         if not dev:
             return False
+        if isinstance(dev, bitdo.Motors):
+            try:
+                dev.set(strong, weak)
+                self.beat = getattr(self, 'beat', 0) + 1
+                GLib.timeout_add(ms, self.still, dev, self.beat)
+            except OSError:
+                self.close()
+            return False
         try:
             effect = ff.Effect(E.FF_RUMBLE, -1, 0, ff.Trigger(0, 0), ff.Replay(ms, 0),
                                ff.EffectType(ff_rumble_effect=ff.Rumble(strong_magnitude=strong, weak_magnitude=weak)))
@@ -172,6 +190,15 @@ class Feel:
             GLib.timeout_add(ms + 60, lambda: self.erase(dev, eid))
         except (OSError, SystemError):
             self.close()
+        return False
+
+    def still(self, dev, beat):
+        """The end of a pulse, unless another one has started since."""
+        if beat == self.beat and dev.fd is not None:
+            try:
+                dev.set(0, 0)
+            except OSError:
+                self.close()
         return False
 
     @staticmethod

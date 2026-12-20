@@ -3,6 +3,7 @@
 import re
 import time
 
+import bitdo
 import dualsense
 from controller_adapters import adapter_for
 from controller_slots import (SYSTEM_BACKENDS, assign, automatic_limit, default_assignments, load_assignments,
@@ -31,6 +32,8 @@ class ControllerMenu:
         self.connected = []
         self.models = {}
         self.order = []
+        self.used_at = {}  # event path -> when something was last pressed on it
+        self.warned = set()  # paths whose low battery was mentioned
         self.unknown = set()  # pads pressed that the scan does not list
 
     def backend(self, system):
@@ -66,6 +69,10 @@ class ControllerMenu:
                 changed = True
             if 'color' not in names[pad.key]:
                 names[pad.key]['color'] = self.free_color(names, pad.key)
+                changed = True
+            mac = pad.address.upper() if pad.transport == 'Bluetooth' and re.fullmatch(r'([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}', pad.address) else ''
+            if mac and names[pad.key].get('address') != mac:
+                names[pad.key]['address'] = mac
                 changed = True
             if names[pad.key].get('model') != model:
                 names[pad.key]['model'] = model
@@ -110,6 +117,56 @@ class ControllerMenu:
         record.setdefault('dualsense', {})[name] = value
         self.save_names(self.names())
         self.sync_ps5()
+
+    # ----- every other controller: what it is set to, kept with its name -----
+    def options(self, key):
+        return bitdo.settings(self.names().get(key), self.ui.shell.sys.prefs)
+
+    def set_option(self, key, name, value):
+        record = self.names().get(key)
+        if record is not None:
+            record.setdefault('options', {})[name] = value
+            self.save_names(self.names())
+
+    def strength(self, path):
+        return bitdo.STRENGTHS.get(self.options(self.key_for(path))['vibration'], 1)
+
+    def battery(self, path):
+        """The level that Bluetooth reports; None when it does not."""
+        mac = dualsense.address(path)
+        found = self.ui.shell.sys.blue.get(mac) if mac else None
+        return found['battery'] if found and found['connected'] else None
+
+    def link(self, path):
+        """How it is connected and its battery. An 8BitDo pad tells Linux 0 % all the time, so Bluetooth is asked."""
+        import feel
+        info = feel.link(path)
+        if bitdo.is_bluetooth(path):
+            info['battery'] = self.battery(path)
+            info['charging'] = False  # it does not say
+        return info
+
+    def look_after(self):
+        """Low batteries, and switching off what nobody uses."""
+        now = time.monotonic()
+        present = {pad.path for pad in self.connected}
+        self.warned &= present
+        for path in set(self.used_at) - present:
+            del self.used_at[path]
+        for pad in list(self.connected):
+            if not bitdo.is_bluetooth(pad.path):
+                continue
+            level = self.battery(pad.path)
+            if level is not None and level > 25:
+                self.warned.discard(pad.path)
+            elif level is not None and level <= 15 and pad.path not in self.warned and not self.ui.external:
+                self.warned.add(pad.path)
+                self.ui.message(f'{pad.name}: battery at {level} %', 6)
+            idle = bitdo.IDLE.get(self.options(pad.key)['idle'], 0)
+            if idle and not self.ui.running and now - self.used_at.setdefault(pad.path, now) > idle * 60:
+                self.used_at[pad.path] = now
+                self.turn_off(pad.path)
+        return True
 
     def player(self, key):
         """Which player this controller is when nothing else is set: the order they were connected in."""
@@ -157,11 +214,11 @@ class ControllerMenu:
             self.ui.message(f"{name}: battery at {state['battery']} %", 6)
 
     def turn_off(self, path):
-        """A DualSense switches itself off when Bluetooth lets go of it."""
+        """A controller switches itself off when Bluetooth lets go of it."""
         mac = dualsense.address(path)
         if mac:
             sysset = self.ui.shell.sys
-            sysset.work('pad-off', lambda: sysset.bt('disconnect', mac), lambda _: sysset.load_bluetooth())
+            sysset.blue.disconnect(mac.upper())
 
     def names(self):
         prefs = self.ui.shell.sys.prefs
@@ -189,7 +246,9 @@ class ControllerMenu:
 
     def forget(self, key):
         names = self.names()
-        names.pop(key, None)
+        record = names.pop(key, None) or {}
+        if record.get('address'):  # paired by Bluetooth: otherwise it comes back by itself
+            self.ui.shell.sys.blue.remove(record['address'], quiet=True)
         self.save_names(names)
         self.refresh()
 
