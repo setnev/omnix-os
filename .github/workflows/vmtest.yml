@@ -30,7 +30,7 @@ jobs:
           [customizations.kernel]
           append = "console=tty0 console=ttyS0,115200 systemd.wants=sshd.service"
           EOF
-          sudo podman run --rm --privileged --pull=newer -v ./vm/output:/output -v ./vm/config.toml:/config.toml:ro \
+          sudo podman run --rm --privileged --pull=newer --security-opt apparmor=unconfined --security-opt label=type:unconfined_t -v ./vm/output:/output -v ./vm/config.toml:/config.toml:ro \
             -v /var/lib/containers/storage:/var/lib/containers/storage \
             quay.io/centos-bootc/bootc-image-builder:latest --type qcow2 --rootfs btrfs localhost/omnix-os:testing
           sudo podman rmi -a -f > /dev/null
