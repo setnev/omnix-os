@@ -5,7 +5,12 @@ set -uo pipefail
 dir="$1"; report="$dir/report.txt"; bad=0; : > "$report"
 say() { echo "$*" | tee -a "$report"; }
 check() { if [[ "$2" == 0 ]]; then say "PASS $1"; else say "FAIL $1"; bad=1; fi; }
-vm() { ssh -q -i "$dir/key" -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=10 root@localhost "$@"; }
+once() { ssh -q -i "$dir/key" -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=10 root@localhost "$@"; }
+vm() {  # a dropped connection (code 255) is tried again; the command's own result is kept
+  local code
+  for _ in 1 2 3; do once "$@"; code=$?; [[ $code != 255 ]] && return $code; sleep 5; done
+  return $code
+}
 picture() {
   python3 - "$dir/monitor" "$PWD/$dir/$1.ppm" <<'P'
 import socket, sys, time
@@ -17,7 +22,13 @@ P
 
 started=$SECONDS; up=1
 picture 0-start
-for i in $(seq 90); do vm true && { up=0; break; }; sleep 10; [[ $i == 6 ]] && picture 1-early; done
+# Answering once is not enough: the start-up system can answer before the installed one takes over.
+ok=0
+for i in $(seq 90); do
+  if once 'test -e /usr/share/omnix/release.json'; then ok=$((ok + 1)); else ok=0; fi
+  [[ $ok -ge 3 ]] && { up=0; break; }
+  sleep 10; [[ $i == 6 ]] && picture 1-early
+done
 check "it starts and answers over the network ($((SECONDS - started)) s)" $up
 picture 2-started
 if [[ $up != 0 ]]; then tail -60 "$dir/serial.log" | tee -a "$report"; exit 1; fi
