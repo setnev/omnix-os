@@ -7,6 +7,7 @@ Version 0.2.0, December 2026. "Tested" means that somebody saw it work, at the p
 | | Where |
 |---|---|
 | The image builds from this repository, and all checks in `build_files/validate-image.sh` and `bootc container lint` pass | An x86-64 computer with Podman |
+| The image installs with `bootc install to-disk` and starts: boot screen theme, version, SELinux enforcing, no failed OMNIX unit, the launcher compiles, and `omnixctl` refuses the BC-250 profile | A virtual machine (QEMU/KVM) on GitHub, workflow "Test in a virtual machine" |
 | `omnixctl` refuses a computer that is not a BC-250 | In the image, on that computer |
 | The files a new user gets are created, and a second run changes nothing | In a container of the image |
 | `omnixctl`, the module loader and the user files | Unit tests with made-up hardware (`tests/`) |
@@ -16,7 +17,7 @@ Version 0.2.0, December 2026. "Tested" means that somebody saw it work, at the p
 
 ## Not tested
 
-- **Starting the image**, on a board or in a virtual machine. That includes the boot screen, the first login and the switch from Bazzite.
+- **Starting the image on a board.** That includes the boot screen on real graphics, the first login, the launcher's first start and the switch from Bazzite. (In the virtual machine, the login screen's user service `user@959` failed; that is Bazzite's, and was not looked into.)
 - `omnixctl profile apply` and `revert` on a real board.
 - The 40-unit module of this image. It is built for the right kernel, but has never been loaded.
 - The wake module of this image, for the same reason.

@@ -87,6 +87,11 @@ Already have Bazzite? Check with `rpm-ostree status` that it says `bazzite-deck`
 
 ### 2. Build Omnix on the board
 
+**Or skip building:** a ready image is published as `ghcr.io/setnev/omnix-os:testing`. It is built by this repository's
+GitHub workflow and tested in a virtual machine, but not yet on a board (see [STATUS.md](STATUS.md)) and it has no signature.
+To use it, run `sudo bootc switch ghcr.io/setnev/omnix-os:testing` in place of step 3's first line, or, with local changes,
+`sudo rpm-ostree rebase ostree-unverified-registry:ghcr.io/setnev/omnix-os:testing`. Otherwise build it yourself:
+
 In Gaming Mode choose **Power → Switch to Desktop**, then open the terminal (Konsole):
 
 ```bash
