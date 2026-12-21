@@ -1,0 +1,57 @@
+# Starts the image in a throwaway virtual machine and looks at it. Started by hand only; publishes nothing.
+# A virtual machine is not a BC-250: the hardware profiles must refuse it, and the graphics are not the board's.
+name: Test in a virtual machine
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  vm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Make room
+        uses: ublue-os/remove-unwanted-software@695eb75bc387dbcd9685a8e72d23439d8686cba6
+      - run: scripts/verify-base.sh
+      - name: Build
+        run: sudo podman build -t localhost/omnix-os:testing --build-arg OMNIX_VERSION="$(cat VERSION)" --build-arg OMNIX_REVISION="$GITHUB_SHA" .
+      - name: Disk for the virtual machine
+        run: |
+          mkdir -p vm/output
+          ssh-keygen -q -t ed25519 -N '' -f vm/key
+          pw="$(head -c 12 /dev/urandom | base64 | tr -dc A-Za-z0-9)"; echo "::add-mask::$pw"; echo "$pw" > vm/pw
+          cat > vm/config.toml <<EOF
+          [[customizations.user]]
+          name = "tester"
+          password = "$pw"
+          key = "$(cat vm/key.pub)"
+          groups = ["wheel"]
+          [customizations.kernel]
+          append = "console=tty0 console=ttyS0,115200 systemd.wants=sshd.service"
+          EOF
+          sudo podman run --rm --privileged --pull=newer -v ./vm/output:/output -v ./vm/config.toml:/config.toml:ro \
+            -v /var/lib/containers/storage:/var/lib/containers/storage \
+            quay.io/centos-bootc/bootc-image-builder:latest --type qcow2 --rootfs btrfs localhost/omnix-os:testing
+          sudo podman rmi -a -f > /dev/null
+          sudo chown -R "$USER" vm/output; ls -la vm/output/qcow2
+      - name: Start it
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq qemu-system-x86 ovmf netpbm > /dev/null
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          cp /usr/share/OVMF/OVMF_VARS_4M.fd vm/vars.fd
+          qemu-system-x86_64 -enable-kvm -cpu host -smp 4 -m 8G -machine q35 \
+            -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd -drive if=pflash,format=raw,file=vm/vars.fd \
+            -drive file=vm/output/qcow2/disk.qcow2,if=virtio -nic user,model=virtio-net-pci,hostfwd=tcp::2222-:22 \
+            -device virtio-vga -display none -monitor unix:vm/monitor,server,nowait -serial file:vm/serial.log -daemonize
+      - name: Look at it
+        run: bash scripts/vm-look.sh vm
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: vm-test
+          path: |
+            vm/*.png
+            vm/serial.log
+            vm/report.txt
