@@ -5,11 +5,15 @@ loop: one whose server is gone can take many seconds to answer."""
 import concurrent.futures
 import json
 import os
+import random
 import re
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
+import threading
+import time
 from pathlib import Path
 
 CONFIG = Path('/etc/omnix/drives.json')
@@ -20,6 +24,7 @@ NETWORK = ('cifs', 'smb3', 'nfs', 'nfs4')
 KINDS = {'smb': 'Windows or Samba', 'nfs': 'NFS'}
 
 STATES = {'ok': 'Connected', 'off': 'Off', 'empty': 'Connected, but it is empty', 'missing': 'The server is there, its drive is not',
+          'stale': 'The connection has to be made again',
           'server': 'The server does not answer', 'denied': 'Wrong user name or password', 'share': 'The shared folder was not found',
           'unknown': 'Not checked yet'}
 ERRORS = {'server': 'The server does not answer. Is it on, and is its address right?',
@@ -111,24 +116,53 @@ def explain(answer):
 
 
 # ----- does it work? -----
+# What an old connection says after the server got its disk back, or got it somewhere else. It never recovers by itself.
+OLD = ('stale', 'remote address changed', 'no such device')
+renewed, renewing = {}, threading.Lock()
+
+
 def probe(where, timeout=25):
     """Use the drive once: 'ok', 'empty', 'missing' or 'server'. A mount whose own disk is gone lists as empty or gives errors."""
     code, out, errors = run(['ls', '-UA', '--', str(where)], timeout)
+    names = out.splitlines()
+    if code in (0, 1) and names:
+        # A server goes on showing the first folder from memory after its disk was pulled out: look inside some, too.
+        # Other ones each time, and more than one, because a few may be remembered and one may be damaged.
+        some = [str(Path(where)/n) for n in random.sample(names, min(5, len(names)))]
+        _, _, errors = run(['ls', '-UA', '--', *some], timeout)
+        lines = errors.lower().splitlines()
+        old = sum(any(word in line for word in OLD) for line in lines)
+        if (old + sum('input/output' in line for line in lines)) * 2 <= len(some):
+            return 'ok'
+        return 'stale' if old else 'missing'
     if code == 0:
-        return 'ok' if out.strip() else 'empty'
-    if code == 1 and out.strip():
-        return 'ok'
+        return 'empty'
     low = errors.lower()
-    if 'input/output' in low or 'stale' in low:
-        return 'missing'
-    return 'server'
+    if any(word in low for word in OLD):
+        return 'stale'
+    return 'missing' if 'input/output' in low else 'server'
+
+
+def check(d):
+    """probe(), and a new connection when the old one is of no use any more."""
+    state = probe(d['where'])
+    if state != 'stale' or not d.get('id'):
+        return state
+    with renewing:  # one at a time, and not over and over
+        if time.monotonic() - renewed.get(d['where'], -99) < 15:
+            return probe(d['where'])
+        answer = ask('reconnect', id=d['id'])
+        renewed[d['where']] = time.monotonic()
+        if not answer.get('ok'):
+            print('Network drive could not be connected again:', answer.get('error'), answer.get('text', ''), file=sys.stderr, flush=True)
+    return probe(d['where'])
 
 
 def status(d):
     """More than probe(): why it does not work, and how full it is."""
     if not d['on']:
         return {'state': 'off'}
-    state = probe(d['where'])
+    state = check(d)
     found = {'state': state}
     if state in ('ok', 'empty'):
         code, out, _ = run(['stat', '-f', '-c', '%S %b %a', '--', d['where']], 10)
@@ -148,11 +182,11 @@ def status(d):
 
 def broken(drives=None):
     """The places of the drives that should have games now but cannot be read."""
-    on = [d['where'] for d in (configured() if drives is None else drives) if d['on']]
+    on = [d for d in (configured() if drives is None else drives) if d['on']]
     if not on:
         return set()
     with concurrent.futures.ThreadPoolExecutor(len(on)) as pool:
-        return {where for where, state in zip(on, pool.map(probe, on)) if state != 'ok'}
+        return {d['where'] for d, state in zip(on, pool.map(check, on)) if state != 'ok'}
 
 
 def drive_of(path, places):

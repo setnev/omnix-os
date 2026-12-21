@@ -117,6 +117,8 @@ class TextEntry:
     def label(self, key):
         if key == 'Symbols':
             return NEXT_LAYER[self.layer][1]
+        if key == 'Start':  # of the line; Start is a button of the controller
+            return 'Home'
         if key == 'Shift':
             return 'LOCK' if self.shift == 2 else 'Shift'
         if len(key) == 1 and self.shift:

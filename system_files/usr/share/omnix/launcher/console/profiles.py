@@ -4,6 +4,8 @@ The graphics side goes through the cyan-skillfish governor, which takes changes 
 its own heat protection; its configured range is the limit here as well. The processor side is the desktop's power mode."""
 import subprocess
 
+import units
+
 GOVERNOR = 'com.cyanskillfish.Governor'
 OBJECT = '/com/cyanskillfish/Governor'
 IDS = ('retro', 'modern', 'nextgen', 'custom')
@@ -11,10 +13,10 @@ NAMES = {'retro': 'Retro', 'modern': 'Modern', 'nextgen': 'Next-Gen', 'custom': 
 ABOUT = {'retro': 'Saves power, for older consoles', 'modern': 'More power, for demanding emulators',
          'nextgen': 'Everything this chip can give', 'custom': 'Your own settings'}
 # max/min: graphics MHz (the minimum counts only while a game runs); 0 = the most the governor allows
-DEFAULTS = {'retro': {'max': 1175, 'min': 1000, 'cpu': 'power-saver', 'ramp': 'relaxed'},
-            'modern': {'max': 1500, 'min': 1000, 'cpu': 'balanced', 'ramp': 'normal'},
-            'nextgen': {'max': 0, 'min': 1500, 'cpu': 'performance', 'ramp': 'quick'},
-            'custom': {'max': 0, 'min': 1000, 'cpu': 'balanced', 'ramp': 'normal'}}
+DEFAULTS = {'retro': {'max': 1175, 'min': 1000, 'cpu': 'power-saver', 'ramp': 'relaxed', 'units': 40},
+            'modern': {'max': 1500, 'min': 1000, 'cpu': 'balanced', 'ramp': 'normal', 'units': 40},
+            'nextgen': {'max': 0, 'min': 1500, 'cpu': 'performance', 'ramp': 'quick', 'units': 40},
+            'custom': {'max': 0, 'min': 1000, 'cpu': 'balanced', 'ramp': 'normal', 'units': 40}}
 CPU = {'power-saver': 'Power saving', 'balanced': 'Balanced', 'performance': 'Full speed'}
 # how busy (from, to) the graphics are kept: less busy means the clock rises sooner
 RAMP = {'relaxed': ('Relaxed', .70, .85), 'normal': ('Normal', .50, .65), 'quick': ('Quick', .35, .50)}
@@ -54,6 +56,7 @@ class Profiles:
     def values(self, name):
         own = self.sys.prefs.get('profiles', {}).get(name, {})
         v = {**DEFAULTS[name], **{k: x for k, x in own.items() if k in DEFAULTS[name]}}
+        v['units'] = v['units'] if v['units'] in units.CHOICES else units.CHOICES[-1]
         v['max'] = min(v['max'] or self.ceiling, self.ceiling)
         v['min'] = max(self.floor, min(v['min'], v['max']))
         return v
@@ -63,7 +66,32 @@ class Profiles:
 
     def summary(self, name):
         v = self.values(name)
-        return f"{v['max']} MHz · {CPU[v['cpu']]}"
+        some = f" · {v['units']} units" if self.has_units() else ''
+        return f"{v['max']} MHz{some} · {CPU[v['cpu']]}"
+
+    def effects(self, name):
+        """What choosing it changes: [(what, the value now, the value with it)], the same twice where nothing changes."""
+        new, now = self.values(name), self.values(self.current)
+        speed = lambda v: f"{v['min']}–{v['max']}" if v['min'] < v['max'] else str(v['max'])
+        a, b = speed(now), speed(new)
+        if a == b and now['ramp'] != new['ramp']:  # only how soon the clock rises
+            a, b = (f"{speed(v)} MHz, {RAMP[v['ramp']][0].lower()}" for v in (now, new))
+        elif a == b:
+            a = b = b + ' MHz'
+        else:
+            b += ' MHz'
+        if self.has_units():
+            a, b = (a + f" · {now['units']} units", b + f" · {new['units']} units") if a != b or now['units'] != new['units'] else (
+                b + f" · {new['units']} units",) * 2
+        return [('Graphics', a, b), ('Processor', CPU[now['cpu']], CPU[new['cpu']])]
+
+    def has_units(self):
+        """Whether all 40 graphics units run, so that a profile can choose how many of them a game gets."""
+        return units.LOADED.exists()
+
+    def game_env(self):
+        """For a game that starts now. The other settings are applied to the chip itself, by sync()."""
+        return units.limit(self.values(self.current)['units']) if self.has_units() else {}
 
     def select(self, name):
         self.sys.prefs['profile'] = name

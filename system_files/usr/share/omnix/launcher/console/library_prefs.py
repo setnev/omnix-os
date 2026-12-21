@@ -121,16 +121,6 @@ class Favorites:
             self.items.insert(j, self.items.pop(i))
             self.save()
 
-    def cycle_layout(self):
-        keys = list(LAYOUTS)
-        self.layout = keys[(keys.index(self.layout) + 1) % len(keys)]
-        self.save()
-
-    def cycle_sort(self):
-        keys = list(SORTS)
-        self.sort = keys[(keys.index(self.sort) + 1) % len(keys)]
-        self.save()
-
     def played(self, key):
         row = self.history.get(key) or {}
         self.history[key] = dict(row, last=time.time(), count=int(row.get('count', 0)) + 1)

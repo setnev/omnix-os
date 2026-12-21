@@ -1,4 +1,4 @@
-"""The dashboard shell: Home, Library, game pages, Quick Access, Settings, save data, themes, the main menu and the
+"""The dashboard shell: Home, Library, game pages, the Quick Menu, Settings, save data, themes, the Apps menu and the
 on-screen keyboard.
 
 Console owns the overlays; every page in PAGES is driven from here (Shell.action) and drawn by shell_paint."""
@@ -21,6 +21,7 @@ from cards import PLATFORMS
 from console_preferences import assign_binding, effective_bindings, save_mapping, title_bindings
 from controller_layouts import control_labels, host_label
 from console_editor import ConsoleEditor
+from control_center import ControlCenter
 from drive_pages import DrivePages
 from parental import ParentalPages
 from people_pages import PeoplePages
@@ -29,7 +30,7 @@ from idle import span
 from library import compatible_backend
 from library_prefs import MODE_ORDER, MODES, mode_label
 from library_screens import DISK_SORTS
-from shell_data import ALL, SHOW, SORT, Catalog, Query, duration, genres, library, recently, shelves
+from shell_data import ALL, GONE, NEEDS, OFFLINE, SHELF_TITLES, SHOW, SORT, Catalog, Query, duration, genres, library, own_game, recently, shelves
 from storage import human_size, title_id
 from system_settings import FPS_LIMITS, OVERLAY, SCALES, SystemSettings
 import brand
@@ -39,49 +40,49 @@ import sounds
 from theme import (COLOR_FIELDS, COVER_SIZES, FONTS, HERO, PRESETS, STANDARD, STARTS, SWATCHES, Theme, from_hsv, load_theme, preset, to_hsv)
 
 PAGES = {'home', 'library', 'details', 'quick', 'sysset', 'textentry', 'pick', 'display-confirm', 'center', 'padview',
-         'saves', 'color', 'timeedit', 'finder', 'signin', 'lock'}
-BASE_PAGES = ('home', 'library', 'details', 'sysset', 'saves')
-TABS = [('home', 'Home'), ('library', 'Library'), ('favorites', 'Favorites'), ('consoles', 'Consoles')]
+         'saves', 'color', 'timeedit', 'finder', 'signin', 'lock', 'collections', 'consoles'}
+BASE_PAGES = ('home', 'library', 'collections', 'consoles', 'details', 'sysset', 'saves')
+TABS = [('home', 'Home'), ('library', 'Library'), ('collections', 'Collections'), ('consoles', 'Consoles')]
 TOP_ICONS = ['search', 'activity', 'sysset', 'people']
-CATS_TOP, CATS_VIEW, CAT_ROW = 117, 553, 42  # the Control Panel's list of categories
+CONSOLE_COLS = 6
 CATEGORIES = [('people', 'User profiles'), ('controllers', 'Controllers'), ('consoles', 'Consoles'), ('library', 'Games'),
-              ('storage', 'Storage'), ('display', 'Display'), ('sound', 'Sound'), ('network', 'Network'), ('bluetooth', 'Bluetooth'),
-              ('performance', 'Performance'), ('personalize', 'Personalize'), ('security', 'Security'), ('power', 'Power'),
-              ('system', 'System')]
+              ('storage', 'Storage'), ('display', 'Display'), ('sound', 'Sound'), ('personalize', 'Personalize'),
+              ('network', 'Network'), ('bluetooth', 'Bluetooth'), ('performance', 'Performance'), ('security', 'Security'),
+              ('power', 'Power'), ('system', 'System')]  # in the order of control_center.GROUPS
 # The pages inside a category that hold settings of their own: search and the list of buttons know them too.
 SUBPAGES = {'sound': (('Menu sounds', 'menu_sounds'),), 'storage': (('Downloads', 'downloads'), ('Network drives', 'drives')), 'personalize': (('Colours', 'colours'), ('Home rows', 'shelves'), ('Saved themes', 'themes')),
             'system': (('Updates', 'updates'), ('Date & time', 'time'), ('Desktop tools', 'tools'))}
 LOADS = {'display': 'display', 'sound': 'audio', 'network': 'network', 'bluetooth': 'bluetooth', 'updates': 'updates',
          'system': 'info', 'time': 'time', 'storage': 'storage'}
-APPS = ('home', 'library', 'favorites', 'activity', 'steam', 'desktop', 'sysset')  # the Menu's icons, in their first order
+APPS = ('home', 'library', 'favorites', 'activity', 'steam', 'desktop', 'sysset')  # the Apps menu's icons, in their first order
 CHANGE, MAJOR, NORMAL = 'risky', 'critical', 'normal'  # security levels: see guard.py
 ADJUSTABLE = ('slider', 'cycle')
 POWER_ACTIONS = {'sleep': 'suspend', 'restart': 'reboot', 'shutdown': 'poweroff'}
-QU, QG, QX = 90, 12, 858  # drawer tile unit and gap, and the left edge of Quick Access
-MX = 26                   # left edge of the main menu's tiles
+QU, QG, QX = 90, 12, 858  # drawer tile unit and gap, and the left edge of the Quick Menu
+MX = 26                   # left edge of the Apps menu's tiles
 FOUND_ROWS = 8             # search results on screen
 DRAWER_OPEN, DRAWER_CLOSE = 13, 17  # spring stiffness (1/s): higher is quicker
 
 # Buttons with a name of their own, the same wherever they show up: id -> (id, name, default level).
 BUTTON_GROUPS = {
-    'Menu and power': [
+    'Apps and power': [
         ('power.sleep', 'Sleep', MAJOR), ('power.restart', 'Restart', MAJOR), ('power.shutdown', 'Shut down', MAJOR),
         ('power.desktop', 'Desktop', MAJOR), ('menu.home', 'Home', NORMAL), ('menu.library', 'Library', NORMAL),
         ('menu.favorites', 'Favorites', NORMAL), ('menu.activity', 'Downloads', NORMAL), ('menu.steam', 'Steam', NORMAL),
-        ('menu.sysset', 'Control Panel', NORMAL), ('menu.search', 'Search', NORMAL), ('menu.move', 'Move an icon', CHANGE)],
-    'Quick Access': [
+        ('menu.sysset', 'Control Center', NORMAL), ('menu.search', 'Search', NORMAL), ('menu.switch', 'Switch user', NORMAL),
+        ('choose.icon.move', 'Move an icon', CHANGE)],
+    'Quick Menu': [
         *(('profile.' + i, profiles.NAMES[i] + ' profile', CHANGE) for i in profiles.IDS),
         ('wifi', 'Wi-Fi', CHANGE), ('bluetooth.off', 'Turn Bluetooth off', MAJOR), ('bluetooth.on', 'Turn Bluetooth on', CHANGE),
         ('overlay', 'Performance overlay', CHANGE), ('fps', 'Frame rate limit', CHANGE), ('sound.volume', 'Volume', NORMAL),
         ('sound.mute', 'Mute', NORMAL), ('sound.output', 'Sound output', NORMAL), ('game.resume', 'Resume the game', NORMAL),
-        ('game.restart', 'Restart the game', CHANGE), ('game.close', 'Close the game', CHANGE)],
+        ('game.restart', 'Restart game', CHANGE), ('game.close', 'Close game', CHANGE)],
     'Games': [
         ('game.play', 'Play', NORMAL), ('game.open', 'Open a game or console', NORMAL), ('game.favorite', 'Favorite', NORMAL),
         ('game.properties', 'Options', NORMAL), ('game.info', 'Game info', NORMAL)],
     'Every page': [
-        ('press.select', 'A on everything else', NORMAL), ('press.back', 'B: back', NORMAL), ('press.x', 'X: shortcut', NORMAL),
-        ('press.y', 'Y: shortcut', NORMAL), ('press.type', 'Typing on the keyboard', NORMAL),
-        ('mapping.clear', 'Clear a mapped button', CHANGE), ('saves.backup', 'Back up every save', NORMAL)]}
+        ('press.select', 'Select on everything else', NORMAL), ('press.back', 'Back', NORMAL), ('press.type', 'Typing on the keyboard', NORMAL),
+        ('choose.mapping.clear', 'Clear a mapped button', CHANGE), ('saves.backup', 'Back up every save', NORMAL)]}
 BUTTONS = {b[0]: b for group in BUTTON_GROUPS.values() for b in group}
 QUICK_IDS = {'mute': 'sound.mute', 'volume': 'sound.volume', 'output': 'sound.output', 'resume': 'game.resume',
              'restart': 'game.restart', 'close': 'game.close'}
@@ -133,7 +134,7 @@ def lib_cols(theme):
     return {'small': 9, 'medium': 8, 'large': 7}.get(theme['cover_size'], 8)
 
 
-class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
+class Shell(ConsoleEditor, ControlCenter, PeoplePages, ParentalPages, DrivePages):
     def __init__(self, ui):
         self.ui = ui
         self.theme = Theme()
@@ -162,14 +163,23 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
         self.top_on = None          # page whose top bar has the focus
         self.top = 0
         # home
-        self.focus = 'shelves'
+        self.focus = 'hero'         # hero | shelves
+        self.hero_col = 0
+        self.latest = None          # the game played last
+        self.hero_game = None       # what the large panel shows: ('game', key) or ('console', key)
+        self.coll_cursor = 0
+        self.con_key = None         # the console under the cursor of the Consoles tab
         self.shelf = 0
         self.cols = {}
-        self.home_cache = None
+        self.home_cache = self.coll_cache = None
+        self.all_shelves = []
         # library
+        self.lib_parent = 'home'
         self.query = Query()
         self.lib_cache = None
         self.lib_cursor = 0
+        self.lib_keep = None
+        self.settle_until = 0
         self.lib_focus = 'grid'     # grid | bar | tabs
         self.lib_bar = 0
         # details
@@ -184,9 +194,8 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
         self.quick_adjust = False
         self.quick_layout = []
         # settings
-        self.cat = self.cat_seen = 0
-        self.cat_top = self.cat_bar_id = 0  # how far the list of categories is scrolled
-        self.cat_bar_at = -9
+        self.cat = 0
+        self.big_at = 0             # the large button last used (Power)
         self.set_row = 0
         self.set_focus = 'cats'
         self.set_adjust = False
@@ -215,15 +224,41 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
 
     # ----- data -----
     def data_changed(self, *_):
-        self.home_cache = None
+        rows = self.lib_cache or []
+        if self.lib_cursor < len(rows):
+            self.lib_keep = title_id(*rows[self.lib_cursor])
+        self.home_cache = self.coll_cache = None
         self.lib_cache = None
         self.ui.area.queue_draw()
         return False
 
     def groups_changed(self):
+        target = self.play_target()
         self.catalog.update(self.ui.groups)
         self.save_names = None
         self.data_changed()
+        if self.page == 'details' and self.subject and self.detail_button == 0 and self.availability(*self.subject)[0] == 'missing':
+            self.detail_button = self.after_missing()
+        if target and self.play_target() != target:  # the press that was on its way was not meant for what is there now
+            self.settle_until = time.monotonic() + .8
+            self.ui.release_hold()
+
+    def play_target(self):
+        """What Select starts on the page that is open: it may change under the player's thumb when files go."""
+        if self.ui.overlay == 'details' and self.subject:
+            return 'details', self.detail_buttons()[min(self.detail_button, len(self.detail_buttons()) - 1)][0]
+        if self.ui.overlay == 'home' and self.focus == 'hero' and self.hero_game:
+            item = self.home_subject()
+            return item and ('home', item[0], title_id(*item[1:]) if item[0] == 'game' else item[1])
+        return None
+
+    def settling(self):
+        return time.monotonic() < self.settle_until
+
+    def after_missing(self):
+        """The button that gets the focus when a game cannot be started: one that changes nothing."""
+        names = [b[0] for b in self.detail_buttons()]
+        return names.index('info' if 'info' in names else 'properties')
 
     def is_local(self, key):
         with self.ui.storage.mutex:
@@ -236,8 +271,17 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
                 local = sorted(ui.storage.entries, key=lambda k: -(ui.favorites.history.get(k) or {}).get('last', 0))
             rows = shelves(self.catalog, ui.groups, ui.favorites.history, ui.favorite_items(), local,
                            ui.console_keys(), ui.console_name)
+            self.all_shelves = rows
+            latest = rows[0][1][0] if rows and rows[0][0] == 'Recently played' else None
+            latest = latest and title_id(*latest[1:])
+            if latest != self.latest:  # something else was played: that is what Home starts with
+                self.latest, self.hero_game = latest, None
+                if self.page != 'home' or self.focus == 'hero':
+                    self.shelf, self.cols = 0, {}
+            self.coll_cache = None
             show = self.theme['shelves']
-            self.home_cache = [r for r in rows if show.get(r[0], True)] or rows[-1:]
+            order = self.theme.shelf_order()  # what is not in it (Jump in) stays first
+            self.home_cache = sorted((r for r in rows if show.get(r[0], True)), key=lambda r: order.index(r[0]) if r[0] in order else -1) or rows[-1:]
             self.shelf = min(self.shelf, max(0, len(self.home_cache) - 1))
         return self.home_cache
 
@@ -246,6 +290,9 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
             ui = self.ui
             self.lib_cache = library(self.catalog, ui.groups, self.query, ui.favorites, ui.favorites.history,
                                      self.is_local, ui.console_name)
+            if self.lib_keep:  # the list was read again, not chosen again: stay on the same game, wherever it is now
+                self.lib_cursor = next((i for i, x in enumerate(self.lib_cache) if title_id(*x) == self.lib_keep), self.lib_cursor)
+                self.lib_keep = None
             self.lib_cursor = min(self.lib_cursor, max(0, len(self.lib_cache) - 1))
         return self.lib_cache
 
@@ -259,26 +306,30 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
         items = rows[self.shelf][1]
         return items[min(self.cols.get(self.shelf, 0), len(items) - 1)] if items else None
 
+    def availability(self, system, game):
+        """Can it start now? ('offline', 'share', 'gone', 'steam', 'missing' or 'checking', and that in words)."""
+        game = self.ui.game_index.get((system, game.get('path')), game)  # a page may have opened before a drive went or came
+        if self.ui.storage.local(title_id(system, game)):  # a copy plays without the share
+            return 'offline', OFFLINE
+        if 'steam' in game.get('spec', {}):
+            return 'steam', 'Steam library'
+        known = self.ui.known_games
+        if game.get('missing') or known and (system, game.get('path')) not in known:  # or it went while its page was open
+            return 'missing', 'Game file not found'
+        if game.get('offline'):
+            return 'gone', GONE
+        if game.get('external'):
+            return 'share', NEEDS
+        return ('offline', OFFLINE) if own_game(game) else ('checking', 'Looking for its files')
+
     def game_facts(self, system, game):
         ui = self.ui
         key = title_id(system, game)
         hist = ui.favorites.history.get(key) or {}
-        saved = ui.storage.get(key)
-        if saved:
-            size = saved[1].get('bytes', 0)
-            where = ('In Cached Games' if saved[0] == 'Installed' else 'In Cached Games (temporary)') + (
-                f' · {human_size(size)}' if size else '')
-        elif game.get('spec', {}).get('steam'):
-            where = 'Steam library'
-        elif game.get('missing'):
-            where = 'Network share offline'
-        elif game.get('offline'):
-            where = 'Drive not connected'
-        elif game.get('external'):
-            where = 'On the network share'
-        else:
-            where = 'On this console'
-        return {'key': key, 'last': recently(hist.get('last')), 'count': hist.get('count', 0),
+        state, where = self.availability(system, game)
+        saved = state == 'offline' and ui.storage.get(key)
+        size = saved[1].get('bytes', 0) if saved else 0
+        return {'key': key, 'state': state, 'size': human_size(size) if size else '', 'last': recently(hist.get('last')), 'count': hist.get('count', 0),
                 'seconds': hist.get('seconds', 0),
                 'time': duration(hist.get('seconds', 0)), 'where': where}
 
@@ -290,6 +341,13 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
         job = ui.transfers.active(key)
         if job and job.action != 'clear':
             return 'Preparing…'
+        state = self.availability(system, game)[0]
+        if state == 'gone':  # pressing it looks for the share at once
+            return 'Checking…' if ui.drives_told else 'Retry connection'
+        if state == 'missing':
+            return 'Not available'
+        if ui.just_back(system, game):  # until it takes a new press
+            return 'Connected'
         last = ui.transfers.jobs.get(key)
         if last and last.error:
             return 'Try again'
@@ -300,41 +358,6 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
         if self.theme['clock24']:
             return now.format(fmt or '%H:%M')
         return now.format(fmt.replace('%H:%M', '%-I:%M %p') if fmt else '%-I:%M %p')
-
-    # ----- the Control Panel's list of categories -----
-    def cats_offset(self):
-        """How far the list is scrolled: only as much as the chosen category needs, with the next one in view too."""
-        most = max(0, len(CATEGORIES) * CAT_ROW - CATS_VIEW)
-        if self.cat != self.cat_seen:
-            self.cat_seen = self.cat
-            y = self.cat * CAT_ROW
-            self.scroll_cats_to(max(y + 2 * CAT_ROW - CATS_VIEW, min(self.cat_top, y - CAT_ROW)))
-        self.cat_top = max(0, min(most, self.cat_top))
-        return self.cat_top
-
-    def scroll_cats_to(self, top):
-        top = max(0, min(len(CATEGORIES) * CAT_ROW - CATS_VIEW, top))
-        if top != self.cat_top:
-            self.cat_top = top
-            self.show_cat_bar()
-
-    def show_cat_bar(self):
-        self.cat_bar_at = time.monotonic()
-        self.ui.area.queue_draw()
-
-    def cat_bar(self):
-        """How visible the list's scrollbar is, 0 to 1: shown while it scrolls and a moment longer, then it fades."""
-        age = time.monotonic() - self.cat_bar_at
-        fade = .3 if self.theme['animations'] else 0
-        if age >= 1.2 + fade:
-            return 0
-        if not self.cat_bar_id:
-            def frame():
-                self.cat_bar_id = 0
-                self.ui.area.queue_draw()
-                return False
-            self.cat_bar_id = GLib.timeout_add(33 if age >= 1.2 else int((1.2 - age) * 1000) + 5, frame)
-        return 1 if age < 1.2 else 1 - (age - 1.2) / fade
 
     # ----- animation -----
     def ease(self, name, target, snap=False):
@@ -360,7 +383,8 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
         """True when the drawer should be out: its own page is up, or a picker opened from it."""
         page = self.ui.overlay
         return page == name or name == 'quick' and page == 'pick' and self.pick_parent == 'quick' \
-            or name in ('center', 'keys') and (page == 'finder' or page == 'pick' and self.pick_parent == 'finder')
+            or name in ('center', 'keys') and (page == 'finder' or page == 'pick' and self.pick_parent == 'finder') \
+            or name == 'center' and page == 'pick' and self.pick_parent == 'center'
 
     def reset_drawers(self):
         """All in, without a slide: the window they were drawn in has changed."""
@@ -369,7 +393,7 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
         self.drawer_tick = 0
 
     def step_drawers(self):
-        """Advance the Menu and Quick Access drawers; called once per paint.
+        """Advance the Apps menu and Quick Menu drawers; called once per paint.
 
         A critically damped spring: it starts with a pull, coasts to a soft stop without overshooting, and can be
         reversed mid-way without a jump."""
@@ -414,18 +438,19 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
         if page in BASE_PAGES:
             self.page = page
         if page == 'sysset':
-            self.clear_stack()
-            self.set_focus = 'cats'
-            self.set_adjust = False
-            self.load_category()
-            self.show_cat_bar()
+            self.open_overview()
         if page == 'saves':
             self.load_saves()
+        if page == 'consoles':
+            keys = [k for some in self.console_rows() for k in some]
+            if self.con_key not in keys:
+                self.con_key = ui.system if ui.system in keys else keys[0] if keys else None
         self.top_on = None
         ui.overlay = page
         ui.area.queue_draw()
 
     def open_library(self, console=None, text=None):
+        self.lib_keep = None
         if console is not None:
             self.query.console = console
             self.lib_cursor = 0
@@ -433,12 +458,13 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
             self.query.text = text
         self.lib_cache = None
         self.lib_focus = 'grid'
+        self.lib_parent = 'home'
         self.go('library')
 
     def open_details(self, system, game, parent=None):
         self.subject = (system, game)
         self.details_parent = parent or (self.page if self.page in ('home', 'library') else 'home')
-        self.detail_button = 0
+        self.detail_button = self.after_missing() if self.availability(system, game)[0] == 'missing' else 0
         self.go('details')
 
     def open_quick(self, from_game=False):
@@ -487,7 +513,7 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
 
         def change(text):
             self.query.text = text
-            self.lib_cache = None
+            self.lib_cache = self.lib_keep = None
             self.lib_cursor = 0
         self.keyboard('Search the library', start, on_change=change, hint='Type a name, genre or year',
                       words=self.words('games'))
@@ -518,7 +544,7 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
 
     def pick(self, title, options, current, done, detail='', hold=(), secs=None, id=None, sound=None):
         """options: [(label, detail, value)]; done(value) is called with the choice. secs: the security level of choosing
-        (in Settings and Quick Access a choice changes a setting). Values in `hold` are MAJOR. id: for titles that vary. sound(value): what is heard when the focus gets there."""
+        (in Settings and the Quick Menu a choice changes a setting). Values in `hold` are MAJOR. id: for titles that vary. sound(value): what is heard when the focus gets there."""
         parent = self.ui.overlay if self.ui.overlay != 'pick' else self.pick_parent
         if secs is None:
             secs = CHANGE if parent in ('sysset', 'quick') else NORMAL
@@ -547,19 +573,12 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
             return None
         if page == 'sysset' and ui.console_settings.capture:
             return None
-        if action == 'consoles':
-            if page == 'sysset' and self.live() == 'mapping' and (self.focused_row() or {}).get('target'):
-                return BUTTONS['mapping.clear']
-            if page == 'center' and not self.menu_moving:
-                items = self.menu_items()
-                if items[min(ui.cursor, len(items) - 1)][1] == 'app':
-                    return BUTTONS['menu.move']
-        if action in ('steam', 'consoles') and page in ('textentry', 'finder'):
-            return BUTTONS['press.type']
+        if action in ('steam', 'consoles'):  # X and Y only type: delete and space
+            return BUTTONS['press.type'] if page in ('textentry', 'finder') else None
         if page in ('signin', 'lock'):
             return BUTTONS['press.select']
         if action != 'play':
-            return BUTTONS[{'back': 'press.back', 'steam': 'press.x', 'consoles': 'press.y'}[action]]
+            return BUTTONS['press.back']
         if page == 'sysset' and (self.set_adjust or self.set_focus != 'rows') or page == 'quick' and self.quick_adjust \
                 or page == 'center' and self.menu_moving or self.top_on and page in BASE_PAGES:
             return BUTTONS['press.select']
@@ -580,6 +599,13 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
             return BUTTONS['game.' + buttons[min(self.detail_button, len(buttons) - 1)][0]]
         if page == 'library' and self.lib_focus != 'grid':
             return BUTTONS['press.select']
+        if page == 'collections':
+            return BUTTONS['press.select']
+        if page == 'consoles':
+            return BUTTONS['game.open']
+        if page == 'home' and self.focus == 'hero':
+            buttons = self.hero_buttons()
+            return BUTTONS['game.play' if buttons[min(self.hero_col, len(buttons) - 1)][0] == 'play' else 'game.open']
         if page in ('home', 'library', 'favorites'):
             return BUTTONS['game.play' if page == 'favorites' else 'game.open']
         if page in ('color', 'timeedit'):
@@ -606,7 +632,7 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
         return rows[self.set_row] if 0 <= self.set_row < len(rows) else None
 
     def row_button(self, r, category=None, title=None):
-        """category: a row of that Control Panel page, or of its sub-page `title`; without it, of the page that is open."""
+        """category: a row of that Control Center page, or of its sub-page `title`; without it, of the page that is open."""
         if r['id']:
             return BUTTONS.get(r['id'], (r['id'], SHEET_NAMES.get(r['id'], r['label']), r['hold']))
         key = category or CATEGORIES[self.cat][0]
@@ -647,7 +673,7 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
         return 'enter.' + find.norm(title), 'Done: ' + title, e.hold
 
     def entry_long(self):
-        """True when Done takes a deliberate hold, so that + only goes there."""
+        """True when Done takes a deliberate hold, so that its shortcut only goes there."""
         b = self.entry_button()
         return self.guard.level(b) != 'normal' and self.guard.seconds(b) > 0
 
@@ -664,7 +690,7 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
     def action(self, action):
         ui = self.ui
         page = ui.overlay
-        if page == 'lock' or self.locked_out() and action in ('quick-access', 'center', 'activity'):
+        if page == 'lock' or self.locked_out() and action in ('quick-access', 'center', 'activity') and not (action == 'activity' and page == 'textentry'):
             return
         if page == 'signin':
             return self.signin_action(action)
@@ -676,7 +702,7 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
             return
         if action == 'properties' and page in ('sysset', 'quick', 'center', 'pick'):
             if (b := self.focused_button()) and not self.menu_moving:
-                self.open_button(b)
+                self.open_options(b)
             return
         if page == 'textentry':
             return self.entry_action(action)
@@ -714,16 +740,18 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
         if action == 'favorites':
             ui.menu('favorites')
             return
-        if action == 'steam' and page in ('home', 'library'):
-            self.search()
+        if action == 'search':  # the slash of a keyboard
+            if page in BASE_PAGES:
+                self.search()
             return
         getattr(self, page + '_action')(action)
 
     # top bar (shared by every full page)
     def focus_top(self, page):
         self.top_on = page
-        names = [t for t, _ in TABS]
-        self.top = names.index(page) if page in names else (len(TABS) + 2 if page == 'sysset' else 0)
+        names = [t for t, _ in TABS] + TOP_ICONS
+        page = 'sysset' if page == 'saves' else page
+        self.top = names.index(page) if page in names else 0
 
     def top_action(self, action):
         count = len(TABS) + len(TOP_ICONS)
@@ -750,27 +778,186 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
         self.top = i
         self.top_on = None
         if name == 'home':
-            self.focus = 'shelves'
+            self.focus, self.hero_col = 'hero', 0
             self.go('home')
         elif name == 'library':
             self.open_library()
-        elif name == 'favorites':
-            ui.menu('favorites')
+        elif name == 'collections':
+            self.go('collections')
         elif name == 'consoles':
-            ui.menu('consoles')
+            self.open_consoles()
         elif name == 'search':
             self.search()
         elif name == 'activity':
             ui.menu('activity')
         elif name == 'sysset':
             self.go('sysset')
-        elif name == 'people':
-            self.open_signin()
+        elif name == 'people':  # the profile the picture belongs to
+            self.go_setting(self.category('people'), None, lambda: self.open_person(self.people.current))
 
     # home
     def on_recent(self):
         rows = self.shelves()
         return bool(rows) and rows[min(self.shelf, len(rows) - 1)][0] == 'Recently played'
+
+    def home_subject(self):
+        """What Home's large panel is about: the last thing on the shelves that had the focus, at first the game played last."""
+        item = self.focused_home()
+        if not self.hero_game and self.focus == 'hero' and self.latest in self.catalog.by_key:  # also when another row is first
+            item = ('game', *self.catalog.by_key[self.latest])
+        if self.focus == 'shelves' or not self.hero_game:
+            if item:
+                self.hero_game = ('game', title_id(item[1], item[2])) if item[0] == 'game' else item
+            return item
+        kind, key = self.hero_game
+        if kind == 'console':
+            return self.hero_game if self.ui.groups.get(key, {}).get('games') else item
+        found = self.catalog.by_key.get(key)
+        return ('game', *found) if found else item
+
+    def hero_buttons(self):
+        item = self.home_subject()
+        if not item:
+            return [('drives', 'Add a network drive')]
+        if item[0] == 'console':
+            return [('browse', 'Browse games'), ('console', 'Console settings')]
+        label = self.play_label(item[1], item[2])
+        played = (self.ui.favorites.history.get(title_id(item[1], item[2])) or {}).get('count')
+        return [('play', 'Continue' if label == 'Play' and played else label), ('details', 'Game details')]
+
+    def hero_choose(self, name):
+        item = self.home_subject()
+        if name == 'drives':
+            self.go_setting(self.category('storage'))
+            self.open_sub('drives')
+        elif name == 'play':
+            self.ui.request_play(item[1], item[2])
+        elif name == 'details':
+            self.open_details(item[1], item[2], 'home')
+        elif name == 'browse':
+            self.query.clear()
+            self.open_library(console=item[1], text='')
+        elif name == 'console':
+            self.console_page(item[1])
+
+    def hero_action(self, action):
+        buttons = self.hero_buttons()
+        self.hero_col = min(self.hero_col, len(buttons) - 1)
+        if action in ('left', 'right'):
+            self.hero_col = max(0, min(len(buttons) - 1, self.hero_col + (1 if action == 'right' else -1)))
+        elif action == 'up':
+            self.focus_top('home')
+        elif action == 'down' and self.shelves():
+            self.focus = 'shelves'
+        elif action == 'play' and not self.settling():
+            self.hero_choose(buttons[self.hero_col][0])
+        elif action == 'properties':
+            item = self.home_subject()
+            if item and item[0] == 'game':
+                self.ui.open_properties(item[1], item[2], parent='home')
+            elif item:
+                self.console_page(item[1], 'home')
+
+    # collections
+    def collections(self):
+        """[(name, title, how many, [(system, game)] to show)]; the order is that of the page."""
+        self.shelves()  # reads the library again after a change
+        if self.coll_cache is None:
+            ui = self.ui
+            shelf = dict(self.all_shelves)
+            games = lambda title: [item[1:] for item in shelf.get(title, ())]
+
+            def many(query):
+                q = Query()
+                for k, v in query.items():
+                    setattr(q, k, v)
+                return library(self.catalog, ui.groups, q, ui.favorites, ui.favorites.history, self.is_local, ui.console_name)
+            count = lambda n: f'{n:,} game' + ('' if n == 1 else 's')
+            favorites = [x for x in ui.favorite_items() if not x[1].get('missing')]
+            played, local, new = many({'show': 'played', 'sort': 'recent'}), many({'show': 'local'}), many({'show': 'unplayed'})
+            most = many({'show': 'played', 'sort': 'most'})
+            self.coll_cache = [
+                ('favorites', 'Favorites', count(len(favorites)), favorites), ('played', 'Recently played', count(len(played)), played),
+                ('most', 'Most played', 'By how often', most), ('added', 'Recently added', 'Newest first', games('Recently added')),
+                ('local', OFFLINE, count(len(local)), local), ('unplayed', 'Never played', count(len(new)), new)]
+        return self.coll_cache
+
+    def collections_action(self, action):
+        items = self.collections()
+        cur = self.coll_cursor
+        if action in ('previous', 'next'):
+            self.switch_tab(action)
+        elif action == 'back':
+            self.go('home')
+        elif action == 'up' and cur < 3:
+            self.focus_top('collections')
+        elif action in ('left', 'right', 'up', 'down'):
+            to = cur + {'left': -1, 'right': 1, 'up': -3, 'down': 3}[action]
+            if 0 <= to < len(items):
+                self.coll_cursor = to
+        elif action == 'play':
+            name = items[cur][0]
+            if name == 'favorites':
+                self.ui.menu(name)
+                return
+            q = self.query
+            q.clear()
+            q.show = {'played': 'played', 'most': 'played', 'local': 'local', 'unplayed': 'unplayed'}.get(name, 'all')
+            q.sort = {'played': 'recent', 'most': 'most', 'added': 'added'}.get(name, 'name')
+            self.open_library(console=ALL)
+            self.lib_parent = 'collections'
+
+    # consoles
+    def console_sections(self):
+        """[(title, [console])]: those with games first."""
+        ui = self.ui
+        mine = [k for k in ui.console_keys() if ui.groups.get(k, {}).get('games')]
+        rest = [k for k in ui.console_keys() if k not in mine]
+        return [(title, keys) for title, keys in (('Your consoles', mine), ('No games yet' if mine else 'Consoles', rest)) if keys]
+
+    def console_rows(self):
+        return [keys[i:i + CONSOLE_COLS] for _, keys in self.console_sections() for i in range(0, len(keys), CONSOLE_COLS)]
+
+    def open_consoles(self):
+        self.con_key = None  # starts at the console used last
+        self.go('consoles')
+
+    def open_console_games(self, key):
+        ui = self.ui
+        if not ui.groups.get(key, {}).get('games'):
+            return self.console_page(key, 'consoles')
+        ui.remember()
+        ui.select(key)
+        ui.save_later()
+        self.query.clear()
+        self.open_library(console=key)
+        self.lib_parent = 'consoles'
+
+    def consoles_action(self, action):
+        rows = self.console_rows()
+        at = next(((r, keys.index(self.con_key)) for r, keys in enumerate(rows) if self.con_key in keys), (0, 0))
+        if action in ('previous', 'next'):
+            self.switch_tab(action)
+        elif action == 'back':
+            self.go('home')
+        elif not rows or action == 'up' and at[0] == 0:
+            if action == 'up':
+                self.focus_top('consoles')
+        elif action in ('left', 'right'):
+            self.con_key = rows[at[0]][max(0, min(len(rows[at[0]]) - 1, at[1] + (1 if action == 'right' else -1)))]
+        elif action in ('up', 'down', 'pageup', 'pagedown'):
+            keys = rows[max(0, min(len(rows) - 1, at[0] + {'up': -1, 'down': 1, 'pageup': -2, 'pagedown': 2}[action]))]
+            self.con_key = keys[min(at[1], len(keys) - 1)]
+        elif action == 'play':
+            self.open_console_games(self.con_key)
+        elif action == 'properties':
+            self.console_options(self.con_key)
+
+    def console_options(self, key):
+        go = {'settings': lambda: self.console_page(key, 'consoles'), 'picture': lambda: self.console_edit(key, 'consoles')}
+        self.pick(self.ui.console_name(key), [('Console settings', 'Players, buttons, emulator', 'settings'), ('Picture and details', '', 'picture')],
+                  None, lambda v: go[v](), secs=NORMAL, id='console options')
+
 
     def home_action(self, action):
         ui = self.ui
@@ -778,12 +965,8 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
         if action in ('previous', 'next'):
             self.switch_tab(action)
             return
-        if action == 'consoles':
-            ui.menu('consoles')
-            return
-        if not rows:
-            if action == 'up':
-                self.focus_top('home')
+        if self.focus == 'hero' or not rows:
+            self.hero_action(action)
             return
         items = rows[self.shelf][1]
         col = min(self.cols.get(self.shelf, 0), len(items) - 1)
@@ -793,7 +976,7 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
             self.cols[self.shelf] = max(0, min(len(items) - 1, col + (6 if action == 'pagedown' else -6)))
         elif action == 'up':
             if self.shelf == 0:
-                self.focus_top('home')
+                self.focus, self.hero_col = 'hero', 0
             else:
                 self.shelf -= 1
         elif action == 'down':
@@ -802,7 +985,7 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
             item = items[col]
             if item[0] == 'console':
                 if action == 'properties':
-                    self.console_page(item[1])
+                    self.console_page(item[1], 'home')
                 else:
                     self.query.clear()
                     self.open_library(console=item[1], text='')
@@ -825,7 +1008,7 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
         q.console = consoles[(i + step) % len(consoles)]
         if q.genre and q.genre not in genres(self.catalog, self.ui.groups, q.console):
             q.genre = None
-        self.lib_cache = None
+        self.lib_cache = self.lib_keep = None
         self.lib_cursor = 0
 
     def library_action(self, action):
@@ -834,14 +1017,13 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
         if action in ('previous', 'next'):
             self.step_console(1 if action == 'next' else -1)
             return
-        if action == 'consoles':
-            keys = list(SORT)
-            q.sort = keys[(keys.index(q.sort) + 1) % len(keys)]
-            self.lib_cache = None
-            return
         if action == 'back':
             if self.lib_focus != 'grid':
                 self.lib_focus = 'grid'
+            elif self.lib_parent != 'home':
+                q.clear()
+                q.sort = 'name'
+                self.go(self.lib_parent)
             elif q.text or q.show != 'all' or q.genre:
                 q.clear()
                 self.lib_cache = None
@@ -901,7 +1083,7 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
     def set_query(self, **kw):
         for k, v in kw.items():
             setattr(self.query, k, v)
-        self.lib_cache = None
+        self.lib_cache = self.lib_keep = None
         self.lib_cursor = 0
 
     # details
@@ -932,7 +1114,7 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
             self.go(self.details_parent if self.details_parent in BASE_PAGES else 'home')
         elif action == 'properties':
             ui.open_properties(system, game, parent='details')
-        elif action == 'play':
+        elif action == 'play' and not self.settling():
             name = buttons[self.detail_button][0]
             if name == 'play':
                 ui.request_play(system, game)
@@ -946,7 +1128,7 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
                 ui.property_game = (system, game)
                 ui.menu('card-details')
 
-    # main menu (guide)
+    # the Apps menu (guide)
     def menu_items(self):
         """[(id, kind, x, y, w, h)]: the search box, the app icons in the user's order, the power buttons at the bottom."""
         G, x0 = QG, MX
@@ -954,8 +1136,8 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
         third = (full - 2 * G) / 3
         items = [(name, 'app', x0 + i % 3 * (third + G), 92 + i // 3 * 136, third, 124)
                  for i, name in enumerate(self.menu_order())]
-        for i, name in enumerate(('sleep', 'restart', 'shutdown')):
-            items.append((name, 'power', x0 + i * (third + G), 566, third, QU))
+        for i, name in enumerate(('switch', *POWER_ACTIONS)):
+            items.append((name, 'power', x0 + i * (QU + G), 566, QU, QU))
         # last, so that the menu opens on the first app
         items.append(('search', 'search', x0, 26, full, 52))
         return items
@@ -1024,7 +1206,7 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
         if self.menu_moving:
             if action in ('up', 'down', 'left', 'right'):
                 self.move_app(action)
-            elif action in ('play', 'back', 'consoles'):
+            elif action in ('play', 'back'):
                 self.menu_moving = False
             elif action == 'center':
                 self.menu_moving = False
@@ -1036,15 +1218,14 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
             ui.back()
         elif action in ('quick-access', 'activity'):
             self.open_quick(from_game=ui.center_from_game)
-        elif action == 'steam':
+        elif action == 'search':
             self.open_finder()
-        elif action == 'consoles':
-            if items[ui.cursor][1] == 'app':
-                self.start_moving()
         elif action == 'play':
             name = items[ui.cursor][0]
             if name == 'search':
                 return self.open_finder()
+            if name == 'switch':
+                return self.open_signin()
             ui.center_from_game = False
             if name == 'library':
                 self.open_library()
@@ -1081,14 +1262,16 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
         for name, caption, icon, go, words in (
                 ('Home', 'Page', 'home', lambda: self.go('home'), ''),
                 ('Library', 'All games', 'library', lambda: self.open_library(), 'games'),
+                ('Collections', 'Page', 'library', menu('collections'), 'groups lists recently played added cached'),
                 ('Favorites', 'Page', 'favorites', menu('favorites'), 'starred'),
                 ('Consoles', 'Page', 'consoles', menu('consoles'), 'systems'),
                 ('Downloads', 'Page', 'activity', menu('activity'), 'transfers'),
-                ('Cached Games', 'Page', 'local-disk', menu('local-disk'), 'storage local disk copies'),
+                ('Cached Games', 'Page', 'local-disk', menu('local-disk'), 'storage local disk copies available offline'),
                 ('Save data', 'Page', 'saves', lambda: self.go('saves'), 'saves backup restore'),
                 ('Game cards', 'Page', 'game-cards', menu('game-cards'), 'artwork covers info'),
-                ('Control Panel', 'All settings', 'sysset', menu('sysset'), 'settings preferences options'),
-                ('Quick Access', 'Panel', 'quick', self.open_quick, 'volume overlay'),
+                ('Control Center', 'All settings', 'sysset', menu('sysset'), 'settings preferences options control panel'),
+                ('Quick Menu', 'Panel', 'quick', self.open_quick, 'quick access volume overlay'),
+                ('Switch user', 'Who is playing', 'people', self.open_signin, 'profile sign in out change person'),
                 ('Steam', 'Big Picture', 'steam', ui.steam, 'store valve'),
                 ('Desktop', 'KDE desktop mode', 'desktop', ui.desktop, 'plasma'),
                 ('Power', 'Sleep, restart or shut down', 'power', menu('power'), 'off reboot')):
@@ -1096,7 +1279,7 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
         out[next(i for i, it in enumerate(out) if it['name'] == 'Desktop')]['button'] = BUTTONS['power.desktop']
         for i, (key, label) in enumerate(CATEGORIES):
             words = find.KEYWORDS.get(key, '')
-            out.append(item('setting', label, 'Control Panel', lambda i=i: self.go_setting(i), key, words + ' settings'))
+            out.append(item('setting', label, 'Control Center', lambda i=i: self.go_setting(i), key, words + ' settings'))
             for title, page in ((None, key), *SUBPAGES.get(key, ())):
                 if page in ('consoles', 'downloads', 'tools'):  # listed below, or not settings
                     continue
@@ -1109,7 +1292,7 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
                           and not (r['kind'] == 'info' and not r['value'])]
                 opener = (lambda page=page: self.open_sub(page)) if title else None
                 for name in dict.fromkeys([*labels, *find.EXPECTED.get(page, ())]):
-                    out.append(item('setting', name, '  ›  '.join(filter(None, ('Control Panel', label, title))),
+                    out.append(item('setting', name, '  ›  '.join(filter(None, ('Control Center', label, title))),
                                     lambda i=i, name=name, opener=opener: self.go_setting(i, name, opener), key,
                                     ' '.join((words if not title else '', find.KEYWORDS.get(page, '')))))
         for key, (name, detail, _) in ui.os_controls.panels():
@@ -1121,7 +1304,7 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
         ps5 = ui.controllers.is_ps5(ui.active_pad)
         for name in find.HUB_PS5 if ps5 else find.HUB:
             out.append(item('setting', name + (' button' if len(name) == 2 else ''),
-                            'Control Panel  ›  Controllers  ›  Your controller',
+                            'Control Center  ›  Controllers  ›  Your controller',
                             lambda name=name: self.go_setting(pads, name, self.open_hub), 'controllers',
                             find.KEYWORDS['controllers'] + ' rumble haptics' + (' led rgb adaptive speaker' if ps5 else '')))
         for key in self.controller_systems():
@@ -1170,7 +1353,7 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
             return self.ui.favorites.has(system, game)
         if show in ('played', 'unplayed'):
             return bool((self.ui.favorites.history.get(key) or {}).get('count')) == (show == 'played')
-        local = bool(self.ui.storage.local(key))
+        local = bool(self.ui.storage.local(key)) or own_game(game)
         return local if show == 'local' else not local and bool(game.get('external'))
 
     def game_stats(self, it):
@@ -1269,9 +1452,7 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
             elif action in ('down', 'back'):
                 f['focus'] = 'keys'
             elif action == 'properties':
-                f['focus'] = 'list' if f['results'] else 'filters'
-            elif action == 'consoles' and tiles[at][0] in find.Filters.EMPTY:
-                self.finder_set(tiles[at][0], find.Filters.EMPTY[tiles[at][0]])
+                f['focus'] = 'keys'
             elif action == 'play':
                 self.finder_choose(tiles[at][0])
         elif f['focus'] == 'list':
@@ -1286,7 +1467,9 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
         elif action == 'back':
             ui.overlay = 'center'
             ui.cursor = len(self.menu_items()) - 1
-        elif action == 'properties' or action == 'left' and e.where()[1] == 0:
+        elif action == 'properties':
+            f['focus'] = 'filters'
+        elif action == 'left' and e.where()[1] == 0:
             if f['results']:
                 f['focus'] = 'list'
         elif action == 'up' and e.where()[0] == 0:  # out of the keyboard's top row: the filters
@@ -1335,7 +1518,7 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
         if time.monotonic() > self.seek[1]:
             self.seek = None
 
-    # ----- quick access (control-centre style tiles) -----
+    # ----- the Quick Menu (control-centre style tiles) -----
     def quick_items(self):
         """[(id, kind, x, y, w, h)] in screen coordinates; the painter and navigation share this layout."""
         ui = self.ui
@@ -1343,31 +1526,34 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
         full = 4 * U + 3 * G
         game = bool(ui.running)  # with one, its own tiles need the room
         x0, y = QX, 98 if game else 108  # below the date and time
-        stats, h = (62, 44) if game else (76, 66)
+        stats, h, about = (54, 42, 36) if game else (76, 66, 42)
+        low, gap = (50, 8) if game else (58, G)
         items = [('perf', 'info', x0, y, full, stats)]
         y += stats + 8
         w = (full - 3 * 8) / 4
         for i, name in enumerate(profiles.IDS):
             items.append(('p-' + name, 'profile', x0 + i * (w + 8), y, w, h))
-        y += h + G
+        y += h + 8
+        items.append(('about', 'about', x0, y, full, about))
+        y += about + gap
         if game:
             items.append(('resume', 'round', x0 + full - 70, y + 17, 52, 52))
-            y += 86 + G
+            y += 86 + gap
             for i, name in enumerate(('restart', 'close')):
-                items.append((name, 'game', x0 + i * (2 * (U + G)), y, 2 * U + G, 58))
-            y += 58 + G
+                items.append((name, 'game', x0 + i * (2 * (U + G)), y, 2 * U + G, low))
+            y += low + gap
         tile = (2 * U + G - 3 * G) / 2
         for i, name in enumerate(('wifi', 'bluetooth', 'mute', 'overlay')):
             items.append((name, 'toggle', x0 + G + (i % 2) * (tile + G), y + G + (i // 2) * (tile + G), tile, tile))
         items.append(('volume', 'vslider', x0 + 2 * (U + G), y, U, 2 * U + G))
         items.append(('fps', 'vslider', x0 + 3 * (U + G), y, U, 2 * U + G))
-        y += 2 * U + 2 * G
-        items.append(('output', 'wide', x0, y, full, 58))
+        y += 2 * U + G + gap
+        items.append(('output', 'wide', x0, y, full, low))
         self.quick_layout = items
         return items
 
     def quick_focus(self):
-        items = [i for i in self.quick_items() if i[1] != 'info']
+        items = [i for i in self.quick_items() if i[1] not in ('info', 'about')]
         ids = [i[0] for i in items]
         if self.quick_item not in ids:
             self.quick_item = 'resume' if 'resume' in ids else 'p-' + self.profiles.current
@@ -1403,10 +1589,8 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
         elif name == 'resume':
             self.quick_from_game = False
             ui.resume_game()
-        elif name == 'restart':  # both were already held to confirm
-            ui.restart_game()
-        elif name == 'close':
-            ui.close_game()
+        elif name in ('restart', 'close'):
+            self.ask_end(name)
         elif name == 'wifi':
             if s.network['wifi_device']:
                 s.toggle_wifi()
@@ -1438,6 +1622,7 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
     # ----- settings -----
     # settings sub-pages
     def push(self, title, rows, live=None, leave=None, paint=None, height=0):
+        self.overview = False
         self.stack.append({'title': title, 'rows': rows, 'back_row': self.set_row, 'live': live, 'leave': leave,
                            'paint': paint, 'height': height})
         live_rows = [i for i, r in enumerate(rows()) if r['kind'] != 'header']
@@ -1476,6 +1661,10 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
             self.sys.refresh('updates')
         if name == 'storage' and self.saves is None:
             self.load_saves()
+        if name in ('network', 'storage'):
+            self.check_drives()
+        if name == 'network' and not self.network_timer:
+            self.network_timer = GLib.timeout_add_seconds(8, self.watch_network)
 
     def sound_rows(self):
         s = self.sys
@@ -1584,8 +1773,7 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
             return [row('Reading the display…' if 'display' in s.busy else 'No display information', '', 'info')]
         cur = out['current']
         modes = [(f"{m['w']} × {m['h']}", f"{m['hz']} Hz", m['id']) for m in out['modes']]
-        return [row('Screen', out['name'], 'info'),
-                row('Resolution and refresh rate', f"{cur['w']} × {cur['h']} · {cur['hz']} Hz",
+        return [row('Resolution and refresh rate', f"{cur['w']} × {cur['h']} · {cur['hz']} Hz",
                     act=lambda: self.pick('Resolution and refresh rate', modes, cur['id'], s.set_mode, secs=MAJOR,
                                           detail='You can keep or undo the change for 15 seconds')),
                 row('Interface scale', f"{round(out['scale'] * 100)} %",
@@ -1768,7 +1956,9 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
                 rows.append(row('Your devices', '', 'header'))
             for d in saved:
                 state = 'Connected' if d['connected'] else 'Not connected' if d['paired'] else 'Pairing was not finished'
-                r = row(d['name'], ' · '.join(x for x in (d['kind'], state, f"{d['battery']} %" if d['battery'] else '') if x),
+                name = self.given_name(d)
+                facts = [state, f"{d['battery']} %" if d['battery'] else ''] + ([d['name']] if name != d['name'] else [])
+                r = row(name, ' · '.join(x for x in ([d['kind']] if name == d['name'] else []) + facts if x),
                         act=lambda mac=d['mac']: self.bluetooth_choose(mac))
                 rows.append({**r, 'mac': d['mac']})
         return rows
@@ -1970,23 +2160,25 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
         r['ps5'] = 'DualSense' in record.get('model', '')
         return r
 
-    def console_page(self, system):
-        """Control Panel › Consoles › <console>, from anywhere."""
-        self.cat = self.category('consoles')
+    def console_page(self, system, parent=None):
+        """Control Center › Consoles › <console>, from anywhere. parent: the page that Back returns to."""
         self.go('sysset')
+        self.cat = self.category('consoles')
         self.ui.controllers.refresh()
         self.open_console(system)
+        self.stack[-1]['parent'] = parent
+        self.set_focus = 'rows'
 
     # the live controller hub
     def open_hub(self, key=None):
-        from gamepad import PADDLE_ACTIONS, PADDLE_DEFAULTS
+        from gamepad import action_name
         ui = self.ui
         prefs = self.sys.prefs
         self.anim['trail'] = {'l': [], 'r': []}
 
         def cycle(key, names, default):
             names = list(names)
-            cur = prefs.get(key, default)
+            cur = action_name(prefs.get(key, default))
             i = names.index(cur) if cur in names else names.index(default)
 
             def step(d):
@@ -2048,7 +2240,7 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
         sounds."""
         import dualsense
         import padps
-        from gamepad import PADDLE_ACTIONS, PADDLE_DEFAULTS, PS5_ACTIONS
+        from gamepad import PADDLE_ACTIONS, PADDLE_DEFAULTS, PS5_ACTIONS, action_name
         ui, prefs = self.ui, self.sys.prefs
         c = ui.controllers
         path = ui.active_pad
@@ -2084,7 +2276,7 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
             if edge:
                 rows += [choose('Left Fn', 'fn1', PS5_ACTIONS['fn1']), choose('Right Fn', 'fn2', PS5_ACTIONS['fn2'])]
         if edge:
-            rows += [row({'L4': 'Left back button', 'R4': 'Right back button'}[side], prefs.get('paddle_' + side, default),
+            rows += [row({'L4': 'Left back button', 'R4': 'Right back button'}[side], action_name(prefs.get('paddle_' + side, default)),
                          'cycle', adjust=cycle('paddle_' + side, PADDLE_ACTIONS, default))
                      for side, default in PADDLE_DEFAULTS.items()]
         if pad:
@@ -2297,10 +2489,13 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
         p = PROFILES[ui.profile]
         south, east = (p['back'], p['accept']) if ui.profile == 'Nintendo' else (p['accept'], p['back'])
         both = p['view'] + ' and ' + p['more']
-        parts = [('', [('Select / back', p['accept'] + ' / ' + p['back']), ('Options', p['more']), ('Quick Access', p['view']),
-                       ('Menu / Home', 'Tap / hold ' + p['guide']), ('Switch tabs or consoles', p['shoulder']),
-                       ('Consoles / Search', p['consoles'] + ' / ' + p['alt']), ('Leave the game', 'Hold ' + both)]),
-                 ('Hold ' + p['guide'] + ' and press', [('Quick Access', south), ('Mute', east), ('Volume', '▲ / ▼'),
+        twin = lambda name: ''.join(' / ' + side for side in self.twins(name))
+        parts = [('', [('Select', p['accept']), ('Back', p['back']), ('Options', p['view'] + twin('Options')),
+                       ('Quick Menu', p['more'] + twin('Quick Menu')), ('Apps', p['guide'] + twin('Apps')), ('Home', 'Hold ' + p['guide']),
+                       ('Tabs', p['shoulder']), ('A page up or down', p['page']), ('Leave the game', 'Hold ' + both)]),
+                 ('While typing', [('Delete', p['alt']), ('Space', p['consoles']), ('Done', p['more']), ('Move the cursor', p['page']),
+                                   ('Choose a word', p['shoulder'])]),
+                 ('Hold ' + p['guide'] + ' and press', [('Quick Menu', south), ('Mute', east), ('Volume', '▲ / ▼'),
                                                         ('Screenshot', p['alt']), ('Performance overlay', p['consoles'])]),
                  ('In desktop programs', [('Pointer', 'Left stick (press to drag)'), ('Scroll', 'Right stick'),
                                           ('Click / right click', p['accept'] + ' / left trigger'),
@@ -2482,6 +2677,8 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
                     act=lambda g=g: self.open_cached_game(g))
             r['mark'] = g['key'] in ui.disk_marked
             r['toggle'] = lambda g=g: ui.disk_marked.symmetric_difference_update({g['key']})
+            if marked:  # selecting several: A goes on with it
+                r['act'], r['do'] = r['toggle'], 'Unselect' if r['mark'] else 'Select'
             rows.append(r)
         return rows
 
@@ -2554,16 +2751,13 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
         ui, s = self.ui, self.sys
         st = s.storage
         rows = []
-        if st:
-            rows.append(row('Console storage', f"{human_size(st['free'])} free of {human_size(st['total'])}",
-                            'meter', on=st['used'] / max(1, st['total'])))
         rows.append(row('Network drives', self.drives_label(), act=lambda: self.open_sub('drives')))
         rows.append(row('Downloads', self.transfers_label(), act=lambda: self.open_sub('downloads')))
         rows.append(row('Cached Games', ui.disk_summary(), act=self.open_cached))
         if self.saves is None:
             label = 'Looking for saves…'
         else:
-            label = f"{len(self.saves)} saves · {human_size(sum(x['size'] for x in self.saves))}"
+            label = f"{len(self.saves)} save{'' if len(self.saves) == 1 else 's'} · {human_size(sum(x['size'] for x in self.saves))}"
         rows.append(row('Save data', label, act=lambda: self.go('saves')))
         count, size = save_data.total_backups()
         rows.append(row('Back up every save now', f'{count} backups · {human_size(size)}' if count else
@@ -2586,7 +2780,7 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
         def step(d):
             self.sys.prefs['profile_match'] = modes[(modes.index(p.match) + d) % len(modes)]
             self.sys.save_prefs()
-        rows = [row('Performance profile', '', 'header'), strip, row('Graphics now', now, 'info'),
+        rows = [row('Performance profile', '', 'header'), strip, row('Graphics now', now, 'info'), *self.units_row(),
                 row('When a game needs another profile', profiles.MATCH[p.match], 'cycle', adjust=step,
                     detail='What its console needs is set under Consoles'),
                 row('Customize', '', 'header')]
@@ -2612,6 +2806,8 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
             return [cycle('Fastest graphics speed', 'max', speeds, mhz),
                     cycle('Slowest speed in a game', 'min', [x for x in speeds if x <= v['max']], mhz),
                     cycle('Graphics speed up', 'ramp', list(profiles.RAMP), lambda x: profiles.RAMP[x][0]),
+                    *([{**cycle('Graphics units in a game', 'units', list(units.CHOICES), lambda x: f'{x} of 40'),
+                        'detail': 'Fewer is much slower and only a little cooler. Counts from the next game you start in Omnix'}] if p.has_units() else []),
                     cycle('Processor in a game', 'cpu', list(profiles.CPU), profiles.CPU.get),
                     row('', '', 'header'),
                     row('Use this profile', 'In use' if p.current == name else '', 'info') if p.current == name else
@@ -2711,13 +2907,36 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
 
     def rows_shelves(self):
         rows = []
-        for shelf, on in self.theme['shelves'].items():
-            def flip(shelf=shelf):
-                self.theme.data['shelves'][shelf] = not self.theme['shelves'].get(shelf, True)
-                self.theme.save()
-                self.home_cache = None
-            rows.append(row(shelf, 'Shown' if on else 'Hidden', 'toggle', act=flip, on=on))
+        for shelf in self.theme.shelf_order():
+            rows.append(row(SHELF_TITLES.get(shelf, shelf), 'Shown' if self.theme['shelves'].get(shelf, True) else 'Hidden',
+                            act=lambda shelf=shelf: self.push(SHELF_TITLES.get(shelf, shelf), lambda: self.rows_shelf(shelf))))
         return rows
+
+    def rows_shelf(self, shelf):
+        """One row of Home: whether it shows, and its place."""
+        order, on = self.theme.shelf_order(), self.theme['shelves'].get(shelf, True)
+        at = order.index(shelf)
+
+        def flip():
+            self.theme.set('shelves', {**self.theme['shelves'], shelf: not on})
+            self.home_cache = None
+
+        def move(step):
+            if self.theme.move_shelf(shelf, step):
+                self.stack[-1]['back_row'] = at + step  # Back returns to this row, where it is now
+                self.home_cache = None
+        return [row('Show on Home', 'On' if on else 'Off', 'toggle', act=flip, on=on),
+                row('Move up', f'Place {at + 1} of {len(order)}', act=lambda: move(-1), do='Move'),
+                row('Move down', f'Place {at + 1} of {len(order)}', act=lambda: move(1), do='Move')]
+
+    def arrange_home(self):
+        """Home rows, from the options of something on Home: at the row it was on, and Back returns to Home."""
+        rows = self.shelves()
+        title = rows[self.shelf][0] if self.focus == 'shelves' and rows else None
+        self.go_setting(self.category('personalize'), None, lambda: self.open_sub('shelves'))
+        self.stack[-1]['parent'] = 'home'
+        order = self.theme.shelf_order()
+        self.set_row = order.index(title) if title in order else 0
 
     def rows_themes(self):
         th = self.theme
@@ -2729,9 +2948,14 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
 
     UNITS_LOST = '24 of 40 graphics units run until its driver is built.'
 
-    def power(self, what):
+    def power(self, what, sure=False):
         """Sleep, restart or shut down; first a warning when the start after it costs graphics units."""
         ui = self.ui
+        if what != 'suspend' and ui.running and not sure:
+            word = 'Restart' if what == 'reboot' else 'Shut down'
+            return self.pick(f"{ui.running['game']['name']} is still open", [('Cancel', '', None), (word + ' anyway', '', what)], '',
+                             lambda v: v and self.power(v, True), detail='Progress that the game has not saved is lost', secs='normal',
+                             id='power with a game')
         if what == 'suspend' or not units.wanted():
             return ui.power_now(what)
 
@@ -2762,7 +2986,10 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
         u = self.sys.update['units']
         if not u:
             return []
-        rows = [row('Graphics units', '40 of 40' if u['on'] else f"24 of 40 · No driver for Linux {units.short(u['kernel'])}", 'info')]
+        use = self.profiles.values(self.profiles.current)['units']
+        game = self.ui.running and self.ui.running.get('units')
+        now = f"This game uses {game} of 40" + (f', the next one {use}' if use != game else '') if game else f'Games use {use} of 40'
+        rows = [row('Graphics units', now if u['on'] else f"24 of 40 · No driver for Linux {units.short(u['kernel'])}", 'info')]
         if u['next']:
             rows.append(row('After a restart', f"Linux {units.short(u['next'])} · " + ('24 of 40 graphics units' if u['lost'] else
                                                                                            '40 of 40 graphics units'), 'info'))
@@ -2772,13 +2999,14 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
         ui = self.ui
         g = self.guard
         times = {g.seconds(BUTTONS['power.' + name]) for name in POWER_ACTIONS}
-        return [row('Sleep', act=lambda: self.power('suspend'), do='Sleep', hold=MAJOR, id='power.sleep'),
-                row('Restart', act=lambda: self.power('reboot'), do='Restart', hold=MAJOR, id='power.restart'),
-                row('Shut down', act=lambda: self.power('poweroff'), do='Shut down', hold=MAJOR, id='power.shutdown'),
-                row('Switch to desktop', 'KDE Plasma desktop', act=ui.desktop, do='Switch', hold=MAJOR, id='power.desktop'),
+        big = lambda icon, col, r: {**r, 'big': (icon, col)}  # side by side, as large buttons
+        return [big('moon', (.48, .46, .95, 1), row('Sleep', act=lambda: self.power('suspend'), do='Sleep', hold=MAJOR, id='power.sleep')),
+                big('refresh', (.98, .62, .16, 1), row('Restart', act=lambda: self.power('reboot'), do='Restart', hold=MAJOR, id='power.restart')),
+                big('power', (.95, .31, .30, 1), row('Shut down', act=lambda: self.power('poweroff'), do='Shut down', hold=MAJOR, id='power.shutdown')),
+                big('desktop', (.25, .52, .96, 1), row('Switch to desktop', 'KDE Plasma desktop', act=ui.desktop, do='Switch', hold=MAJOR, id='power.desktop')),
                 row('Power button hold time', guard.span(times.pop()) if len(times) == 1 else 'Different for each',
-                    act=lambda: self.open_group('Menu and power'),
-                    detail='For Sleep, Restart and Shut down, here and in the Menu')]
+                    act=lambda: self.open_group('Apps and power'),
+                    detail='For Sleep, Restart and Shut down, here and in Apps')]
 
     # ----- security: levels, buttons and the PIN -----
     def rows_security(self):
@@ -2805,7 +3033,7 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
             g.halos = names[(names.index(g.halos) + d) % len(names)]
             g.save()
         rows += [row('Coloured halos', guard.HALOS[g.halos], 'cycle', adjust=step), row('Buttons', '', 'header'),
-                 row('Tip: press + on any button in the Menu, Quick Access or the Control Panel to open its controls.', '', 'info')]
+                 row('Tip: press Options on any button in Apps, the Quick Menu or the Control Center to open its controls.', '', 'info')]
         for group, buttons in self.all_buttons().items():
             changed = sum(b[0] in g.buttons for b in buttons)
             rows.append(row(group, f'{len(buttons)} buttons' + (f' · {changed} changed' if changed else ''),
@@ -2858,8 +3086,36 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
             return out or [row('No buttons changed.', '', 'info')]
         self.push(group or 'Buttons you changed', rows)
 
+    def open_options(self, b):
+        """The Options button on a button: what else can be done with it, and its own controls."""
+        page, r = self.ui.overlay, self.focused_row() if self.ui.overlay == 'sysset' else None
+        items = self.menu_items() if page == 'center' else []
+        more, name = [], 'button options'
+        if items and items[min(self.ui.cursor, len(items) - 1)][1] == 'app':
+            more, name = [('Move this icon', '', 'move', self.start_moving)], 'icon'
+        elif r and self.live() == 'mapping' and r.get('target'):
+            more, name = [('Clear this button', '', 'clear', r.get('clear') or (
+                lambda: self.ui.console_settings.change_binding(r['target'], None)))], 'mapping'
+        elif r and r.get('toggle'):
+            more, name = [('Unselect' if r['mark'] else 'Select', 'To remove several at once', 'mark', r['toggle'])], 'select'
+        if not more:
+            return self.open_button(b)
+        go = {value: act for _, _, value, act in more} | {'button': lambda: self.open_button(b)}
+        self.pick(b[1], [o[:3] for o in more] + [('Button controls', 'Its Security Level and hold time', 'button')], None, lambda v: go[v](),
+                  secs={'move': CHANGE, 'clear': CHANGE}, id=name)
+
+    def twins(self, name):
+        """The back buttons that do the same as the button called `name`, on the controller in use."""
+        from gamepad import PADDLE_DEFAULTS
+        c = self.ui.controllers
+        path = self.ui.active_pad or next((pad.path for pad in c.connected), None)
+        if not c.has_back_buttons(path):
+            return []
+        now = c.options(c.key_for(path))
+        return [side for side in PADDLE_DEFAULTS if now[side] == name]
+
     def open_button(self, b):
-        """One button's own controls. Also what + opens on a button."""
+        """One button's own controls."""
         g = self.guard
         page, ui = self.ui.overlay, self.ui
         back = None
@@ -2999,7 +3255,7 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
     def rows_updates(self):
         ui, s = self.ui, self.sys
         u = s.update
-        rows = [row('Installed version', u['version'] or '…', 'info'), *self.units_row()]
+        rows = [row('Installed version', u['version'] or '…', 'info'), ]
         if u['staged']:
             rows.append(row('Ready to install', f"{u['staged']} · Restart to finish", 'info'))
             rows.append(row('Restart now', act=lambda: self.power('reboot'), do='Restart', hold=MAJOR, id='power.restart'))
@@ -3022,7 +3278,7 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
     def open_about(self):
         def rows():
             return [row('Model', f'OMNIX {brand.MODEL}', 'info'), row('System name', self.sys.hostname(), 'info')] + [
-                row(a, b, 'info') for a, b in self.sys.info] + self.units_row() + [
+                row(a, b, 'info') for a, b in self.sys.info] + [
                 row('Built on', 'Bazzite and Fedora Linux, by Universal Blue and the Fedora Project', 'info')]
         self.push('About Omnix', rows, paint='about', height=190)
 
@@ -3055,11 +3311,13 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
                 blue.remove(mac)
             else:
                 self.pair_device(d, what == 'again')
-        self.pick(d['name'], first + ([('Pair again', '', 'again')] if d['paired'] and not d['connected'] else []) +
+        self.pick(self.given_name(d), first + ([('Pair again', '', 'again')] if d['paired'] and not d['connected'] else []) +
                   [('Remove this device', '', 'remove')], None, chosen, id='bluetooth device')
 
     def settings_action(self, action):
         self.seek = None
+        if self.overview:
+            return self.overview_action(action)
         if action in ('previous', 'next') and not self.set_adjust:
             self.cat = (self.cat + (1 if action == 'next' else -1)) % len(CATEGORIES)
             self.set_row = 0
@@ -3068,7 +3326,8 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
             return
         if self.set_focus == 'cats':
             if action == 'up' and self.cat == 0:
-                self.focus_top('sysset')
+                self.open_overview()
+                self.set_focus = 'cats'
             elif action in ('up', 'down'):
                 self.cat = max(0, min(len(CATEGORIES) - 1, self.cat + (1 if action == 'down' else -1)))
                 self.set_row = 0
@@ -3080,21 +3339,13 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
                     self.set_focus = 'rows'
                     self.set_row = live[0]
             elif action == 'back':
-                self.go('home')
+                self.open_overview(CATEGORIES[self.cat][0])
             return
         if self.live() == 'mapping':
             cs = self.ui.console_settings
             if cs.capture or cs.testing:
                 if action in ('back', 'mapping-back'):
                     cs.stop_input()
-                return
-            if action == 'steam':
-                cs.testing = not self.stack[-1].get('game')
-                return
-            if action == 'consoles':
-                r = self.settings_rows()[self.set_row]
-                if r.get('target'):
-                    r['clear']() if r.get('clear') else cs.change_binding(r['target'], None)
                 return
         if action == 'mapping-back':
             return
@@ -3121,9 +3372,14 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
         if r['kind'] == 'profiles' and (action == 'right' or action == 'left' and self.profile_col):
             self.profile_col = max(0, min(3, self.profile_col + (1 if action == 'right' else -1)))
             return
-        if action == 'steam' and r.get('toggle'):
-            r['toggle']()
-            return
+        if r.get('big') and action in ('left', 'right', 'up', 'down'):
+            group = [i for i, x in enumerate(rows) if x.get('big')]
+            to = {'left': self.set_row - 1, 'right': self.set_row + 1, 'up': group[0] - 1, 'down': group[-1] + 1}[action]
+            if action in ('left', 'right') and to in group or action in ('up', 'down') and 0 <= to < len(rows):
+                self.big_at = self.set_row  # where Up from the rows below returns to
+                self.set_row = to
+            if action != 'left' or to in group:
+                return
         if action in ('back', 'left'):
             if self.stack:
                 parent, back = self.stack[-1].get('parent'), self.stack[-1].get('return')
@@ -3132,6 +3388,8 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
                     back()
                 elif parent:
                     self.ui.menu(parent)
+            elif action == 'back' and self.from_overview:
+                self.open_overview(CATEGORIES[self.cat][0])
             else:
                 self.set_focus = 'cats'
             return
@@ -3139,6 +3397,8 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
             live = [i for i, x in enumerate(rows) if x['kind'] != 'header']
             i = live.index(self.set_row) if self.set_row in live else 0
             self.set_row = live[max(0, min(len(live) - 1, i + (1 if action == 'down' else -1)))]
+            if rows[self.set_row].get('big') and rows[min(self.big_at, len(rows) - 1)].get('big'):
+                self.set_row = self.big_at
         elif action == 'play':
             if r['kind'] in ADJUSTABLE and r['adjust']:
                 self.set_adjust = True
@@ -3206,7 +3466,7 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
         ui = self.ui
         rows = self.save_rows()
         if action == 'back':
-            self.go('sysset')
+            self.go_setting(self.category('storage'), 'Save data')
             return
         if action == 'up' and self.saves_cursor == 0:
             self.focus_top('saves')
@@ -3216,9 +3476,6 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
             i = consoles.index(self.saves_console) if self.saves_console in consoles else 0
             self.saves_console = consoles[(i + (1 if action == 'next' else -1)) % len(consoles)]
             self.saves_cursor = 0
-            return
-        if action == 'steam':
-            self.back_up_all(rows)
             return
         if not rows:
             return
@@ -3234,12 +3491,17 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
         if count:
             options.append(('Restore a backup', f'{count} backup' + ('' if count == 1 else 's'), 'restore'))
         options.append(('Delete this save', 'A backup is kept first', 'delete'))
+        shown = self.save_rows()
+        if len(shown) > 1:
+            options.append(('Back up all shown', f'{len(shown)} saves', 'all'))
         self.pick(save['name'], options, None, lambda v: self.save_choice(save, v),
                   id='save', detail=f"{save['console']} · {save['emulator']} · {human_size(save['size'])}")
 
     def save_choice(self, save, choice):
         ui = self.ui
-        if choice == 'backup':
+        if choice == 'all':
+            self.back_up_all(self.save_rows())
+        elif choice == 'backup':
             self.save_job(lambda: save_data.back_up(save), f'Backed up {save["name"]}.')
         elif choice == 'restore':
             files = save_data.backups(save)
@@ -3399,6 +3661,21 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
             self.ui.overlay = t['parent']
 
     # ----- pickers and keyboard -----
+    def ask_end(self, name):
+        """After the hold, a question too: both end what is being played. The focus starts on Cancel."""
+        ui = self.ui
+        run = ui.running
+        if not run or run['closing']:
+            return
+        label = {'restart': 'Restart game', 'close': 'Close game'}[name]
+
+        def done(choice):
+            if choice and ui.running is run:  # not a game that came up meanwhile
+                (ui.restart_game if name == 'restart' else ui.close_game)()
+        self.pick(f"{label[:-5]} {run['game'].get('name', 'the game')}?", [('Cancel', '', False), (label, '', True)], False, done,
+                  'Progress you have not saved is lost.', secs=NORMAL, id='end.' + name)
+        self.picker['current'] = None  # no check mark: nothing is set here
+
     def pick_action(self, action):
         p = self.picker
         n = len(p['options'])
@@ -3438,7 +3715,7 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
             e.backspace()
         elif action == 'consoles':
             e.type(' ')
-        elif action == 'properties':
+        elif action == 'activity':  # the shortcut that the Done key shows
             if not self.entry_long():
                 self.finish_entry()
             elif not e.on_key_done():
@@ -3483,7 +3760,14 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
         elif kind == 'shelf':
             self.shelf, col = value
             self.cols[self.shelf] = col
+            self.focus = 'shelves'
             self.top_on = None
+            ui.press()
+        elif kind == 'hero':
+            self.focus, self.hero_col, self.top_on = 'hero', value, None
+            ui.press()
+        elif kind == 'collection':
+            self.coll_cursor, self.top_on = value, None
             ui.press()
         elif kind == 'top':
             self.top_choose(value)
@@ -3505,6 +3789,9 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
         elif kind == 'choice':
             ui.cursor = value
             ui.press()
+        elif kind == 'console':
+            self.con_key, self.top_on = value, None
+            ui.press()
         elif kind == 'found':
             self.finder['focus'] = 'list'
             self.finder['cursor'] = value
@@ -3522,6 +3809,11 @@ class Shell(ConsoleEditor, PeoplePages, ParentalPages, DrivePages):
         elif kind == 'quick':
             self.quick_item = value
             self.quick_adjust = False
+            ui.press()
+        elif kind == 'overview':
+            self.open_overview()
+        elif kind == 'overitem':
+            self.over_at, self.set_focus = value, 'over'
             ui.press()
         elif kind == 'cat':
             self.cat = value

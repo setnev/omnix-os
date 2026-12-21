@@ -93,7 +93,7 @@ class ParentalPages:
         self.people.save()
         self.rules_changed()
 
-    # ----- Control Panel › User profiles › <name> › Parental controls -----
+    # ----- Control Center › User profiles › <name> › Parental controls -----
     @staticmethod
     def parental_label(p):
         return f"Up to {NAMES[p['limit']]}" if p['limit'] else 'Only blocked games' if any(

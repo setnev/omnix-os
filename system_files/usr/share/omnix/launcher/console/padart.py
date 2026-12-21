@@ -331,6 +331,31 @@ def dpad(c, x, y, k, pressed, base, accent):
     c.fill()
 
 
+def guide_mark(c, token, x, y, r, col):
+    """What is on the middle button of the other makes: crossing curves on an Xbox pad, else a house."""
+    c.save()
+    c.set_source_rgba(*col)
+    c.set_line_width(r * .42)
+    c.set_line_cap(cairo.LINE_CAP_ROUND)
+    c.new_path()
+    if token == 'Xbox':
+        for side in (-1, 1):
+            c.move_to(x - side * r * .75, y - r * .85)
+            c.curve_to(x + side * r * .1, y - r * .45, x + side * r * .6, y + r * .2, x + side * r * .8, y + r * .95)
+        c.stroke()
+    else:
+        c.move_to(x - r * 1.15, y - r * .05)
+        c.line_to(x, y - r * 1.1)
+        c.line_to(x + r * 1.15, y - r * .05)
+        c.line_to(x + r * .75, y - r * .05)
+        c.line_to(x + r * .75, y + r)
+        c.line_to(x - r * .75, y + r)
+        c.line_to(x - r * .75, y - r * .05)
+        c.close_path()
+        c.fill()
+    c.restore()
+
+
 def heart(c, x, y, size, col):
     px = size / 7
     for row, line in enumerate(HEART):
@@ -658,7 +683,7 @@ TRIGGERS = {'LT', 'RT', 'ZL', 'ZR', 'L2', 'R2'}
 PILLS = {'View': 'view', 'Menu': 'menu', 'Options': 'menu', 'Start': 'menu', 'Select': 'view', 'Create': 'create',
          'Share': 'view', '−': 'minus', '+': 'plus', 'Back': 'view'}
 ROUND = {'−', '+'}  # small round buttons, as on the 8BitDo 2C and Switch pads
-HOMES = {'Xbox', 'PS', 'Home', 'Guide'}
+HOMES = {'Xbox', 'PS', 'Home', 'Guide', 'Heart'}
 PADDLES = {'L4', 'R4'}
 DPAD_TOKENS = {'▲ ▼': (11, 12), '◀ ▶': (13, 14), '▲': (11,), '▼': (12,), '◀': (13,), '▶': (14,)}
 POSITION = {'South': 0, 'East': 1, 'West': 2, 'North': 3}
@@ -752,8 +777,10 @@ def draw_glyph(c, token, x, y, h, fill, ink, accent, progress=None, active=False
         symbol(c, token, cx, cy + (h * .03 if token == '△' else 0), h * .23, ink, max(1.4, h * .085))
     elif token == 'PS':
         text_center(c, 'PS', cx, cy, h * .42, ink)
-    elif token in HOMES:
+    elif token == 'Heart':
         heart(c, cx, cy + h * .04, h * .56, ink)
+    elif token in HOMES:
+        guide_mark(c, token, cx, cy, h * .24, ink)
     elif token in PILLS:
         icon(c, PILLS[token], cx, cy, h * .42, ink)
     else:

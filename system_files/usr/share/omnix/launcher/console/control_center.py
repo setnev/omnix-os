@@ -1,0 +1,291 @@
+"""The Control Center's first page, Overview, and its four groups of settings. Pages of Shell; control_paint.py draws them."""
+
+GROUPS = (('play', 'Play & library', 'controllers', ('people', 'controllers', 'consoles', 'library', 'storage')),
+          ('experience', 'Experience', 'layers', ('display', 'sound', 'personalize')),
+          ('connect', 'Connections', 'network', ('network', 'bluetooth')),
+          ('system', 'System & access', 'security', ('performance', 'security', 'power', 'system')))
+CARDS = ('storage', 'controllers', 'display')  # the three at the right of the large panel
+X, TOP, WIDE, GAP = 352, 134, 890, 12
+HERO = (X, TOP, 566, 188)
+HERO_BUTTON = (X + 26, TOP + 130, 200, 42)
+COLUMNS, ROW = 334, 56
+
+
+def spots():
+    """Everything on Overview that can have the focus: name -> (x, y, w, h). A card is called 'card.' and its category."""
+    out = {'hero': HERO_BUTTON}
+    for i, key in enumerate(CARDS):
+        out['card.' + key] = (X + 578, TOP + i * 64, WIDE - 578, 60)
+    each = (WIDE - 3 * GAP) / 4
+    for i, (_, _, _, keys) in enumerate(GROUPS):
+        for j, key in enumerate(keys):
+            out[key] = (X + i * (each + GAP) + 6, COLUMNS + 48 + j * ROW, each - 12, ROW - 4)
+    return out
+
+
+def step(at, action):
+    """The spot next to `at` in that direction, or None at the edge."""
+    places = spots()
+    upper = lambda key: key == 'hero' or key.startswith('card.')
+    middle = lambda key: (places[key][0] + places[key][2] / 2, places[key][1] + places[key][3] / 2)
+    wide = lambda key: HERO if key == 'hero' else places[key]  # the whole panel is above the columns, not only its button
+    x, y = middle(at)
+    found = []
+    for key in places:
+        dx, dy = middle(key)[0] - x, middle(key)[1] - y
+        if action in ('up', 'down'):
+            a, b = wide(at), wide(key)
+            if dy * (1 if action == 'down' else -1) > 8 and a[0] < b[0] + b[2] and b[0] < a[0] + a[2]:
+                found.append((abs(dy) + 2 * abs(dx) * (upper(at) != upper(key)), key))
+        elif dx * (1 if action == 'right' else -1) > 8 and upper(at) == upper(key):
+            found.append((abs(dx) + 2 * abs(dy), key))
+    return min(found)[1] if found else None
+
+
+class ControlCenter:
+    overview = False      # Overview is showing, not a category
+    from_overview = False  # Back in this category leads to Overview
+    over_at = 'hero'
+    perf_timer = 0
+    network_timer = 0
+    counted = (-9, None)  # when the games were counted, and what came out
+    _cat = 0
+
+    @property
+    def cat(self):
+        return self._cat
+
+    @cat.setter
+    def cat(self, i):
+        self._cat = i
+        self.overview = self.from_overview = False
+        if getattr(self, 'set_focus', '') == 'over':
+            self.set_focus = 'cats'
+
+    def open_overview(self, at='hero'):
+        self.clear_stack()
+        self.set_adjust = False
+        self.set_row = 0
+        self.over_at = at
+        self.set_focus = 'over'
+        self.overview = True
+        self.ui.controllers.refresh()
+        for section in ('storage', 'display', 'audio', 'network', 'bluetooth') + (() if self.sys.update['version'] else ('updates',)):
+            self.sys.refresh(section)
+
+    def open_category(self, key):
+        """From Overview: straight to the settings of that category."""
+        self.cat = self.category(key)
+        self.set_row = 0
+        self.load_category()
+        live = [i for i, r in enumerate(self.settings_rows()) if r['kind'] != 'header']
+        self.set_focus = 'rows' if live else 'cats'
+        self.set_row = live[0] if live else 0
+        self.from_overview = True
+
+    def overview_action(self, action):
+        if action in ('previous', 'next'):
+            self.cat = 0 if action == 'next' else sum(len(keys) for *_, keys in GROUPS) - 1
+            self.set_row = 0
+            self.set_focus = 'cats'
+            self.load_category()
+        elif action == 'back':
+            self.go('home')
+        elif self.set_focus == 'cats':  # on the word Overview, in the list at the left
+            if action == 'up':
+                self.focus_top('sysset')
+            elif action == 'down':
+                self.cat, self.set_row = 0, 0
+                self.load_category()
+            elif action in ('right', 'play'):
+                self.set_focus = 'over'
+        elif action == 'play':
+            self.open_category('performance' if self.over_at == 'hero' else self.over_at.removeprefix('card.'))
+        elif action in ('up', 'down', 'left', 'right'):
+            to = step(self.over_at, action)
+            if to:
+                self.over_at = to
+            elif action == 'left':
+                self.set_focus = 'cats'
+            elif action == 'up':
+                self.focus_top('sysset')
+
+    # ----- what is true right now, in a few words -----
+    def overview_state(self, key):
+        ui, s = self.ui, self.sys
+        many = lambda n, one: f'{n:,} {one}' + ('' if n == 1 else 's')
+        if key == 'people':
+            return many(len(self.people.list), 'profile')
+        if key == 'controllers':
+            n = len(ui.controllers.connected)
+            return f'{n} connected' if n else 'None connected'
+        if key == 'consoles':
+            return f"{sum(bool(g.get('games')) for g in ui.groups.values())} with games"
+        if key == 'library':
+            return many(sum(len(g.get('games', [])) for g in ui.groups.values()), 'game')
+        if key == 'storage':
+            from storage import human_size
+            return human_size(s.storage['free']) + ' free' if s.storage else 'Reading…'
+        if key == 'display':
+            return self.screen_words()
+        if key == 'sound':
+            a = s.audio
+            return 'Muted' if a.get('muted') else f"Volume {a['volume']} %" if a.get('volume') is not None else 'Reading…'
+        if key == 'personalize':
+            return self.theme['name']
+        if key == 'network':
+            n = s.network
+            if any(w['state'].startswith('connected') for w in n['wired']):
+                return 'Wired, connected'
+            if (n.get('wifi') or {}).get('connection'):
+                return 'Wi-Fi, connected'
+            return 'Reading…' if 'network' in s.busy else 'Not connected'
+        if key == 'bluetooth':
+            b = s.bluetooth
+            if not b['present']:
+                return 'Reading…' if b['present'] is None else 'No adapter'
+            n = sum(bool(d['connected']) for d in b['devices'])
+            return 'Off' if not b['powered'] else f'{n} connected' if n else 'On'
+        if key == 'performance':
+            import profiles
+            return profiles.NAMES[self.profiles.current] + ' profile'
+        if key == 'security':
+            return 'Administrator lock on' if all(self.people.lock(p['id']).is_set for p in self.people.admins()) else 'No administrator lock'
+        if key == 'power':
+            return 'Sleep or shut down'
+        return 'Update ready' if s.update['staged'] else s.update['version'] or 'Reading…'
+
+    def screen_words(self):
+        out = self.sys.output()
+        if not out:
+            return 'Reading…' if 'display' in self.sys.busy else 'Not available'
+        now = out['current']
+        size = {3840: '4K', 2560: '1440p', 1920: '1080p', 1280: '720p'}.get(now['w'], f"{now['w']} × {now['h']}")
+        return f"{size} · {now['hz']} Hz"
+
+    def readiness(self):
+        """(icon, words, is it fine) for the large panel."""
+        ui = self.ui
+        if ui.running:
+            return 'resume', 'A game is open', True
+        if ui.drive_notice:
+            return 'warning', 'Some games are offline', False
+        if (self.sys.update.get('units') or {}).get('lost'):
+            return 'warning', 'The graphics driver needs attention', False
+        return 'check', 'Ready to play', True
+
+    def network_path(self):
+        """[(icon, label, words, 'ok', 'bad', 'wait' or 'none')] from this console to the internet, and the share with games."""
+        n = self.sys.network
+        reading = 'network' in self.sys.busy and not n['wired'] and not n.get('wifi')
+        wire = next((w for w in n['wired'] if w['state'].startswith('connected')), None)
+        wifi = n.get('wifi') or {}
+        link = wire or (wifi if wifi.get('connection') else None)
+        if reading:
+            first = 'consoles', 'This console', 'Reading…', 'wait'
+        elif wire:
+            first = 'consoles', 'This console', ' · '.join(x for x in ('Wired', wire.get('speed')) if x), 'ok'
+        elif link:
+            first = 'wifi', 'This console', 'Wi-Fi', 'ok'
+        else:
+            first = 'consoles', 'This console', 'Not connected', 'bad'
+        router = (link or {}).get('live_gateway')
+        second = 'router', 'Router', router or ('Reading…' if reading else 'Not found'), 'ok' if router else 'wait' if reading else 'bad'
+        known = {'full': ('Connected', 'ok'), 'limited': ('Not reachable', 'bad'), 'portal': ('Needs a sign-in', 'bad'),
+                 'none': ('Not connected', 'bad')}
+        third = 'globe', 'Internet', *known.get(n.get('internet'), ('Reading…' if reading else 'Not checked', 'wait'))
+        on = [d for d in self.drive_list if d['on']]
+        states = [self.drive_state.get(d['where'], {}).get('state') for d in on]
+        if not on:
+            last = 'Switched off' if self.drive_list else 'None set up', 'none'
+        elif any(v not in ('ok', None) for v in states):
+            last = 'Connected, but empty' if set(states) <= {'ok', 'empty'} else 'Not connected', 'bad'
+        elif None in states:
+            last = 'Checking…', 'wait'
+        else:
+            last = 'Connected', 'ok'
+        return [first, second, third, ('storage', 'Game share', *last)]
+
+    def watch_network(self):
+        """While the Network page is open: look again every few seconds, so that a pulled cable shows."""
+        from shell import CATEGORIES
+        if self.ui.overlay != 'sysset' or self.overview or CATEGORIES[self.cat][0] != 'network':
+            self.network_timer = 0
+            return False
+        if not self.stack and not self.ui.behind():
+            self.sys.refresh('network')
+        return True
+
+    def power_facts(self):
+        """What matters before switching off: an open game, downloads, and an update that waits for a restart."""
+        ui, u = self.ui, self.sys.update
+        try:
+            with open('/proc/uptime') as f:
+                minutes = int(float(f.read().split()[0]) // 60)
+            days, hours = minutes // 1440, minutes % 1440 // 60
+            on = f'{days} d {hours} h' if days else f'{hours} h {minutes % 60} min' if hours else f'{minutes} min'
+        except (OSError, ValueError):
+            on = 'Not available'
+        game = ui.running and ui.running['game']['name']
+        busy = self.transfers_label()
+        copying = busy != 'Nothing running'
+        return [('controllers', 'Game', game or 'None open', 'Save and close it before you switch off' if game else 'Nothing to save first', not game),
+                ('activity', 'Downloads', busy, 'Let them finish before you switch off' if copying else 'Nothing is being copied', not copying),
+                ('time', 'On since the last start', on, 'An update is installed at the next restart' if u['staged'] else 'No update is waiting for a restart', True)]
+
+    def given_name(self, d):
+        """A Bluetooth device by the name that it has under Controllers, so that two of the same model can be told apart."""
+        names = self.ui.controllers.names().values()
+        return next((r['name'] for r in names if r.get('name') and r.get('address') == d['mac'].upper()), d['name'])
+
+    def count_games(self):
+        """{'games', 'consoles': [(id, how many)], 'covers', 'here'}, counted again after a few seconds at most."""
+        import time
+        when, found = self.counted
+        if found and time.monotonic() - when < 3:
+            return found
+        from shell_data import own_game
+        from storage import title_id
+        ui = self.ui
+        with ui.storage.mutex:
+            copied = set(ui.storage.entries)
+        found = {'games': 0, 'consoles': [], 'covers': 0, 'here': 0}
+        for system, group in ui.groups.items():
+            games = group.get('games', [])
+            if games:
+                found['consoles'].append((system, len(games)))
+            found['games'] += len(games)
+            found['covers'] += sum(bool((g.get('art') or {}).get('covers')) for g in games)
+            found['here'] += sum(own_game(g) or title_id(system, g) in copied for g in games)
+        found['consoles'].sort(key=lambda x: (-x[1], x[0]))
+        self.counted = time.monotonic(), found
+        return found
+
+    def library_facts(self):
+        n = self.count_games()
+        total, covers = n['games'], n['covers']
+        share = min(99, round(100 * covers / total)) if total and covers < total else 100 if total else 0
+        lost = self.ui.drive_notice
+        return [('library', 'In the library', f'{total:,} games' if total != 1 else '1 game',
+                 'Looking for new games now' if self.ui.working else f"On {len(n['consoles'])} consoles", True),
+                ('local-disk', 'Ready without the share', f"{n['here']:,}", 'The share is disconnected: only these can start' if lost
+                 else 'On this console, so they start without the share', not lost),
+                ('game-cards', 'With cover art', f'{share} %', 'Every game has a cover' if covers == total and total else
+                 f'{total - covers:,} without a cover. Game cards below can find them' if total else 'No games yet', True)]
+
+    def system_facts(self):
+        u = self.sys.update
+        version = u['version'] or 'Reading…'
+        if u['staged']:
+            news = 'Ready', f"{u['staged']} starts at the next restart", True
+        elif u['running']:
+            news = 'Installing…', 'Leave the console on until it is done', True
+        elif u['check'].startswith('Update available'):
+            news = 'Available', u['check'].partition(': ')[2] or 'See Updates below', True
+        elif u['check'] == 'The system is up to date':
+            news = 'Up to date', 'Checked since Omnix started', True
+        elif u['check'].startswith('Could not'):
+            news = 'Could not check', 'See Updates below', False
+        else:
+            news = 'Not checked yet' if u['check'] != 'Checking…' else 'Checking…', 'Choose Updates below to look for one', True
+        return [('system', 'System software', version, 'Bazzite, with Omnix on top', True), ('refresh', 'Updates', *news), self.power_facts()[2]]

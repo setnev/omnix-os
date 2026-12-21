@@ -48,10 +48,13 @@ ARTICLES = {
     'pcengine': 'TurboGrafx-16', 'pcenginecd': 'TurboGrafx-16', 'neogeo': 'Neo Geo (system)', 'ngp': 'Neo Geo Pocket',
     'ngpc': 'Neo Geo Pocket Color', 'wswan': 'WonderSwan', 'wswanc': 'WonderSwan Color', '3do': '3DO',
     'intellivision': 'Intellivision', 'colecovision': 'ColecoVision', 'vectrex': 'Vectrex', 'dos': 'MS-DOS',
-    'mame': 'MAME', 'arcade': 'Arcade video game', 'scummvm': 'ScummVM'}
+    'msx1': 'MSX', 'msx2': 'MSX', 'msxturbor': 'MSX', 'mame': 'MAME', 'arcade': 'Arcade video game', 'scummvm': 'ScummVM'}
 # Better than the picture on the page, which shows several models at once.
 PREFERRED = {'ps2': ('PS2-Fat-Console-Set.png', 'Sony-PlayStation-2-30001-wController-L.png', 'PS2-Slim-Console-Set.png'),
              'ps3': ('Sony-PlayStation-3-CECHA01-wController-L.png', 'PS3-Fat-Console-Vert.png')}
+# Where the library's artwork has no colour for a console.
+OWN_COLORS = {'ps5': '3f6fe0', 'ps4': '2f5fb8', 'atarijaguar': 'c23b2c', 'steam': '2f6fb0'}
+WRONG = {'Protein MSX1 PDB 1ig7.png': 'msx'}  # found under a console's name once, but not it: the tile to take instead
 NOT_A_PHOTO = re.compile(r'logo|wordmark|montage|icon|screenshot|versions|diagram|motherboard|pcb|\bmap\b', re.I)
 BRANDS = re.compile(r'\b(?:Nintendo|Sega|Sony|Microsoft|SNK|NEC|Bandai|Commodore|Sinclair|Mattel|Coleco|Atari|Panasonic)\b(?! [A-Z0-9])'
                     r'|\bSony(?= (?:Interactive|Computer))|\bAtari(?=,? (?:Inc|Corp))|\bCommodore(?= (?:Int|Bus))|\bMattel(?= El)|\bNEC(?= Home)')
@@ -272,9 +275,11 @@ def readable(im, plate):
     return flat
 
 
-def draw(source, color, size, cut, logo):
-    """The finished tile. source: a file; color: 'rrggbb' or None for no plate; size: a key of SIZES."""
-    from PIL import Image, ImageDraw
+def draw(source, color, size, cut, logo, scene='plain', seed=''):
+    """The finished tile. source: a file; color: 'rrggbb' or None for no plate; size: a key of SIZES; scene: a key of
+    scenes.KINDS, the generated picture around it. seed: the console, so that its scene is always the same."""
+    import scenes
+    from PIL import Image, ImageChops, ImageDraw
     Image.MAX_IMAGE_PIXELS = 40_000_000
     im = Image.open(source)
     im.thumbnail((960, 960))
@@ -283,6 +288,21 @@ def draw(source, color, size, cut, logo):
         im = cut_out(im)
     if box := im.getchannel('A').point(lambda v: 255 if v > 12 else 0).getbbox():
         im = im.crop(box)
+    corners = Image.new('L', (TILE * 2, TILE * 2))
+    ImageDraw.Draw(corners).rounded_rectangle((0, 0, TILE * 2 - 1, TILE * 2 - 1), 120, 255)
+    corners = corners.resize((TILE, TILE), Image.LANCZOS)
+    share = SIZES[size][1]
+    if color and share and scene != 'plain':
+        if solid(im) > .98:  # a photo or screenshot with its own background
+            edge = Image.new('L', im.size)
+            ImageDraw.Draw(edge).rounded_rectangle((0, 0, im.width - 1, im.height - 1), max(im.size) * .03, 255)
+            im.putalpha(edge)
+        elif logo:
+            im = readable(im, tuple(round(v * 255) for v in scenes.lights(color)[1]))
+        kind = scenes.kind_for(seed) if scene not in scenes.PATTERNS else scene
+        tile = scenes.compose(im, TILE, color, kind, seed, share, floats=logo).convert('RGBA')
+        tile.putalpha(corners)
+        return tile
     tile = Image.new('RGBA', (TILE, TILE), (0, 0, 0, 0))
     if color:
         top = rgb(color)
@@ -292,7 +312,6 @@ def draw(source, color, size, cut, logo):
         tile.paste(plate)
         if logo:
             im = readable(im, tuple(int(c * .76) for c in top))
-    share = SIZES[size][1]
     if share:
         ratio = TILE * share / max(im.size)
     else:
@@ -301,11 +320,8 @@ def draw(source, color, size, cut, logo):
     layer = Image.new('RGBA', tile.size)
     layer.paste(im, ((TILE - im.width) // 2, (TILE - im.height) // 2))
     tile = Image.alpha_composite(tile, layer)
-    corners = Image.new('L', (TILE * 2, TILE * 2))
-    ImageDraw.Draw(corners).rounded_rectangle((0, 0, TILE * 2 - 1, TILE * 2 - 1), 120, 255)
     if color or not share:
-        from PIL import ImageChops
-        tile.putalpha(ImageChops.multiply(tile.getchannel('A'), corners.resize(tile.size, Image.LANCZOS)))
+        tile.putalpha(ImageChops.multiply(tile.getchannel('A'), corners))
     return tile
 
 
@@ -388,7 +404,7 @@ class ConsoleStore:
             found = re.search(r'<systemColor>([0-9a-fA-F]{6})<', (self.theme/'metadata'/(key + '.xml')).read_text())
             return found[1]
         except (OSError, TypeError):
-            return COLORS['graphite'][1]
+            return OWN_COLORS.get(key, COLORS['graphite'][1])
 
     def edit(self, key, field, value):
         with self.lock:
@@ -429,8 +445,8 @@ class ConsoleStore:
         name = f'{key}-{stamp}.png'
         if not (self.root/name).is_file():
             out = io.BytesIO()
-            draw(source, color, shot.get('size', 'large'), shot.get('cut', True),
-                 shot.get('logo', False)).save(out, 'PNG')
+            draw(source, color, shot.get('size', 'large'), shot.get('cut', True), shot.get('logo', False),
+                 shot.get('scene', 'plain'), key).save(out, 'PNG')
             write(self.root/name, out.getvalue())
         with self.lock:
             rec = self.records.setdefault(key, {})
@@ -447,12 +463,28 @@ class ConsoleStore:
         write(self.root/name, data)
         logo = found.get('svg') or bool(NOT_A_PHOTO.search(found['file']))
         self.render(key, source=name, file=found['file'], credit=found['credit'], mine=mine, cut=True, logo=logo,
-                    color=old.get('color', 'console'), size=old.get('size', 'medium' if logo else 'large'))
+                    color=old.get('color', 'console'), size=old.get('size', 'medium' if logo else 'large'),
+                    scene=old.get('scene', 'auto'))
         self.tidy()
 
+    def restage(self, first=(), changed=lambda: None):
+        """Once, on a thread: put the photos that came by themselves on a generated stage. Those on plain plates are from
+        before there were any. What the player chose stays. first: the consoles to begin with."""
+        waiting = [k for k, r in list(self.records.items()) if (shot := r.get('picture')) and 'scene' not in shot and not shot.get('mine')]
+        for key in sorted(waiting, key=lambda k: k not in first):
+            try:
+                other = self.get(WRONG.get((self.get(key).get('picture') or {}).get('file'))).get('picture') or {}
+                self.render(key, **{k: other[k] for k in ('source', 'file', 'credit', 'logo') if k in other}, scene='auto')
+            except Exception as error:  # a damaged file: leave this one as it is
+                print('Console tile:', key, repr(error), flush=True)
+                continue
+            changed()
+            time.sleep(.05)
+        return len(waiting)
+
     def use_built_in(self, key, source):
-        self.render(key, source='theme:' + source, file='', credit='Came with the library', mine=True, cut=False, logo=False,
-                    size='medium', color='console')
+        self.render(key, source='theme:' + source, file='', credit='Came with the library', mine=True, cut=False, logo=True,
+                    size='medium', color='console', scene='auto')
         self.tidy()
 
     def reset_picture(self, key):

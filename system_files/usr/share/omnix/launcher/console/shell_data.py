@@ -1,14 +1,34 @@
 """What the Home shelves and the Library page show: pure functions over the library, history and favorites."""
 import os
+import re
 import threading
 import time
 from pathlib import Path
 
-SHOW = {'all': 'All games', 'local': 'In Cached Games', 'share': 'Network share only',
+# Whether a game can start, in the same words on every page.
+OFFLINE, NEEDS, GONE = 'Available offline', 'Needs the network share', 'Network share not connected'
+SHOW = {'all': 'All games', 'local': OFFLINE, 'share': NEEDS,
         'favorites': 'Favorites', 'unplayed': 'Not played yet', 'played': 'Played'}
 SORT = {'name': 'Name', 'recent': 'Recently played', 'most': 'Most played', 'time': 'Play time',
         'year': 'Release year', 'console': 'Console', 'added': 'Recently added'}
 ALL = '*'
+SHELF_TITLES = {'Recently played': 'Jump back in', 'Consoles': 'Browse by console', 'Cached games': OFFLINE}
+
+
+def versions(paths):
+    """What tells files of the same game apart: {path: 'Rev A'}, from the notes in brackets in their names."""
+    notes = {p: [n for n in re.findall(r'[(\[]([^()\[\]]+)[)\]]', Path(p).name)
+                 if not re.fullmatch(r'[A-Z][a-z](-[A-Z][A-Za-z]+)?([,+][A-Z][a-z](-[A-Z][A-Za-z]+)?)+', n)] for p in paths}
+    same = set.intersection(*(set(n) for n in notes.values())) if notes else set()
+    out = {p: ' · '.join([n for n in found if n not in same] or found) for p, found in notes.items()}
+    if len(set(out.values())) < len(out) or not all(out.values()):
+        out = {p: Path(p).stem for p in paths}
+    return out
+
+
+def own_game(game):
+    """On this console without having been copied, so it needs no network share."""
+    return game.get('external') is False and 'steam' not in game.get('spec', {})
 
 
 def duration(seconds):
@@ -62,10 +82,12 @@ class Catalog:
         self.on_ready = on_ready
         self.by_key = {}
         self.added = {}
+        self.twins = None
         self._reading = False
 
     def update(self, groups):
         self.by_key = {}
+        self.twins = None
         for system, group in groups.items():
             for game in group.get('games', []):
                 self.by_key[self.title_id(system, game)] = (system, game)
@@ -84,6 +106,16 @@ class Catalog:
         self.added = added
         self._reading = False
         self.on_ready()
+
+    def version(self, system, game):
+        """Which one it is, for a game that its console has more than once under the same name; '' for all others."""
+        if self.twins is None:
+            alike = {}
+            for k, g in self.by_key.values():
+                alike.setdefault((k, g.get('name', '').casefold()), []).append(g['path'])
+            self.twins = {(k, p): text for (k, _), paths in alike.items() if len(paths) > 1
+                          for p, text in versions(paths).items()}
+        return self.twins.get((system, game.get('path')), '')
 
     def games(self, console=ALL, groups=None):
         if console == ALL:
@@ -104,7 +136,7 @@ def library(catalog, groups, query, favorites, history, local, console_name):
         key = catalog.title_id(system, game)
         row = history.get(key) or {}
         show = query.show
-        if show == 'local' and not local(key):
+        if show == 'local' and not (local(key) or own_game(game)):
             continue
         if show == 'share' and (local(key) or not game.get('external')):
             continue
@@ -153,12 +185,12 @@ def shelves(catalog, groups, history, favorites_items, local_keys, console_keys,
     local = [('game', *catalog.by_key[key]) for key in local_keys if key in catalog.by_key]
     if local:
         out.append(('Cached games', local[:limit]))
-    if catalog.added:
+    if catalog.added and catalog.by_key:
         newest = sorted(catalog.by_key.values(), key=lambda sg: -catalog.added.get(sg[1]['path'], 0))
         out.append(('Recently added', [('game', system, game) for system, game in newest[:limit]]))
     consoles = [('console', key) for key in console_keys if groups.get(key, {}).get('games')]
     if consoles:
-        out.append(('Consoles', consoles))
+        out.insert(1 if recent else 0, ('Consoles', consoles))
     if not recent and not favorites:
         # Nothing played yet: offer something to start with.
         first = next((key for key in console_keys if groups.get(key, {}).get('games')), None)

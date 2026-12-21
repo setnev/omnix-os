@@ -1,6 +1,6 @@
 # What is tested
 
-Version 0.1.0, December 2026. "Tested" means that somebody saw it work, at the place named.
+Version 0.2.0, December 2026. "Tested" means that somebody saw it work, at the place named.
 
 ## Tested
 

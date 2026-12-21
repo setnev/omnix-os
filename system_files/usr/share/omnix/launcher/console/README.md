@@ -4,24 +4,30 @@ Omnix is the BC-250’s controller-operated home screen. It opens games by conso
 
 ## Home and games
 
-| Action | Xbox | PlayStation | Nintendo |
-| --- | --- | --- | --- |
-| Navigate or choose a title | D-pad or left stick | D-pad or left stick | D-pad or left stick |
-| Select / back | A / B | Cross / Circle | A / B |
-| Title properties | Menu | Options | + |
-| Control center / return home | Tap / hold Xbox | Tap / hold PS | Tap / hold Home |
-| Transfers | View | Create or Share | − |
-| Change console | LB / RB | L1 / R1 | L / R |
-| Choose a console | Y | Triangle | X |
-| Steam | X | Square | Y |
+Every button has one name, the same on each page (`gamepad.NAMES`). The bar at the bottom shows them, with the controller in use at its left.
 
-From the title strip, press Up for the main navigation or Down for **Play game** and **…**. The control center includes the running game, downloads, settings, Steam, desktop and power. Use **Switcher → Resume game** to return to a running emulator. Hold the two small menu buttons together to leave Steam or exit a supported emulator. Steam also has its own controller menus.
+| Name | 8BitDo | Xbox | PlayStation | Nintendo |
+| --- | --- | --- | --- | --- |
+| Select | A | A | Cross | A |
+| Back | B | B | Circle | B |
+| Options | − | View | Create or Share | − |
+| Quick Menu | + or R4 | Menu | Options | + |
+| Apps | Heart or L4 | Xbox | PS | Home |
+| Tabs | LB / RB | LB / RB | L1 / R1 | L / R |
+
+The other two face buttons only type: delete and space on the on-screen keyboard. L4 and R4 can be given something else under Control Center › Controllers.
+
+The tabs are Home, Library, Collections and Consoles. Right of them are search, downloads, the Control Center and the picture of who is playing, which opens their profile. **Apps** opens the side menu with search, the programs, Switch user, Sleep, Restart and Shut down. Hold it to return home. The **Quick Menu** has sound, performance and the running game. Hold the two small menu buttons together to leave Steam or exit a supported emulator. Steam also has its own controller menus.
+
+### Console pictures
+
+Each console's picture is its photo on a generated stage (`scenes.py`): a background that suits the console, in its colour, with light, reflection and shadow. Consoles › Options › Picture and details changes the photo, the background and the colour.
 
 ### Player order
 
 Omnix maps connected controllers automatically when you launch a game. The controller you last used in Omnix becomes Player 1. The other connected controllers fill the original console’s available slots. The **Controller map** on each console’s home screen shows the default buttons and opens a full layout with labels for the current controller.
 
-To set a fixed order, open **Settings** from the console’s home screen and select its controller entry. **Settings → Player controllers** lets you change another console’s assignments. Pick a controller for each slot, or select **Assign in order** and press both shoulder buttons on each controller in sequence before saving. To leave a gap, assign the later player directly. Saved assignments apply the next time a game opens. Use **Use automatic order** to return to the default.
+To set a fixed order, open Consoles, choose the console’s **Options → Console settings** and select its controller entry. Pick a controller for each slot, or select **Assign in order** and press both shoulder buttons on each controller in sequence before saving. To leave a gap, assign the later player directly. Saved assignments apply the next time a game opens. Use **Use automatic order** to return to the default.
 
 A disconnected controller keeps its slot and can reconnect during play. Omnix passes standard buttons, sticks and triggers in assigned slots. **Use emulator controls** restores the emulator’s own setup for accessories that need motion, touch or rumble support.
 
@@ -29,26 +35,20 @@ Some titles require their multiplayer option or a multitap. Assigning Player 3 o
 
 ## Game cards
 
-Open **Title options → Game info → Download card** for one ROM. Use **Choose match** to pick a different result or resolve an ambiguous match. Game info displays the release year, genre, developer, publisher, player count, and community rating when available.
+Open a game’s **Options → Game info → Download card** for one ROM. Use **Choose match** to pick a different result or resolve an ambiguous match. Game info displays the release year, genre, developer, publisher, player count, and community rating when available.
 
-For a batch, open **Control center → Game cards**. Choose the current console or every console, then update missing cards or all cards. Follow progress under **Downloads** and select the game card task to cancel it. Completed cards stay available offline. Omnix refreshes the [LaunchBox Games Database](https://gamesdb.launchbox-app.com/) catalog when needed. Card files live in `~/.local/share/omnix/cards` and stay available when a game's storage cache is cleared.
+For a batch, open **Control Center → Games → Game cards**. Choose the current console or every console, then update missing cards or all cards. Follow progress under **Downloads** and select the game card task to cancel it. Completed cards stay available offline. Omnix refreshes the [LaunchBox Games Database](https://gamesdb.launchbox-app.com/) catalog when needed. Card files live in `~/.local/share/omnix/cards` and stay available when a game's storage cache is cleared.
 
 ## Favorites
 
-Open **Favorites** from the top navigation. To add or remove a game, select it, press the title options button and choose **Add to favorites** or **Remove from favorites**. Favorite games show a star on their cover.
+Open **Favorites** from the top navigation. To add or remove a game, select it, press Options and choose **Add to favorites** or **Remove from favorites**. Favorite games show a star on their cover.
 
-| Action | Button |
-| --- | --- |
-| Play | Select button (A / Cross) |
-| Game options | Title options button |
-| Change layout: cover strip, grid, list, grouped by console | X / Square |
-| Change sort: name, console, recently played, most played, date added, manual order | Y / Triangle |
-| Move the selected game (manual order only) | LB / RB |
+**Layout** and **Sort** are above the list: press Up. The layouts are cover strip, grid, list and grouped by console. The orders are name, console, recently played, most played, date added and manual order. With manual order, **Options → Move in the list** moves a game.
 
 Omnix keeps a play history for recently and most played from this version on. Favorites, the layout, the sort and the history are stored in `~/.config/omnix` (`favorites.json`, `history.json`).
 
 ## Network drives
-Control Panel › Storage › Network drives (`drive_pages.py`, `drives.py`). `system/omnix-drives` runs as root through pkexec, makes systemd
+Control Center › Storage › Network drives (`drive_pages.py`, `drives.py`). `system/omnix-drives` runs as root through pkexec, makes systemd
 mount and automount units, and only ever mounts read-only. Its settings are in `/etc/omnix/drives.json`, its passwords in
 `/etc/omnix/drive-keys`. While a drive is gone its games stay listed (`offline` in the index), and Omnix looks every 30 seconds whether it
 is back. Tests: `python3 test/drivehelper.py` and `test/run.sh drivepages`.
@@ -67,13 +67,13 @@ A game that is only on the network share can start three ways:
 
 Copies live in `~/Emulation/Omnix/Cache` (temporary) and `~/Emulation/Omnix/Installed` (permanent). A game's options show where it is and offer **Copy to Local Disk** or **Keep permanently**, **Make temporary**, **Remove from Local Disk**, cancelling a copy, and whether a copy started by Play should play when it finishes. Removing a game from the Local Disk never touches the original on the share. Steam manages its own installations through **Manage in Steam**.
 
-**Control center → Local Disk** (also in Settings) lists every game stored on the console with its size, how it is kept and when it was last played, plus the drive's free space. A / Cross opens a game's actions (play, keep permanently or make temporary, remove, game options). X / Square selects games, LB / RB select none or all, Y / Triangle changes the sort (size, name, console, recently played), and the title options button removes the selected games after a confirmation.
+**Control Center → Storage → Cached Games** lists every game stored on the console with its size, how it is kept and when it was last played, plus the drive's free space. Select opens a game's actions (play, keep permanently or make temporary, remove, game options). Options selects several games at once to remove them after a confirmation.
 
 ## System settings
 
 If the display goes dark while idle, press the controller's Guide button once. The KDE login session starts `omnix-display-wake.service` so the button also wakes the screen while Steam or an emulator has focus.
 
-Open the gear on the home screen or **Control center → Settings**. **All OS settings** opens KDE System Settings. **Browse all panels** lists the panels installed on this console. Bluetooth pairing, display, sound, networking, system updates, firewall and a terminal are also available from Settings. Administrative operations use the operating system’s normal authentication dialogs.
+Open the gear on the home screen or the **Control Center** in Apps. **All OS settings** opens KDE System Settings. **Browse all panels** lists the panels installed on this console. Bluetooth pairing, display, sound, networking, system updates, firewall and a terminal are also available from Settings. Administrative operations use the operating system’s normal authentication dialogs.
 
 In native settings and on the desktop, the left stick moves the pointer, the right stick scrolls, the confirm button clicks, and pressing the left stick toggles dragging. The left trigger right-clicks. The D-pad moves native keyboard focus where supported, the shoulders send Shift+Tab / Tab, and the top face button sends Enter. The left face button opens a controller-operated keyboard. Choose letters, symbols, modifiers, navigation keys, or function keys with the D-pad and confirm. Press Back to dismiss the keyboard, or Guide to return to the launcher. The launcher uses SDL’s device mappings and updates its prompts when a different pad is used.
 
@@ -84,7 +84,7 @@ The launcher starts automatically in the KDE session. Its installed files are in
 ## User profiles
 
 Up to 12 people, each with their own favorites, play history, theme, avatar, launch choices, player order, button mappings
-and controller feel. Control Panel › User profiles manages them; the avatar in the top bar switches.
+and controller feel. Control Center › User profiles manages them; the avatar in the top bar opens the profile in use, and Switch user in Apps switches.
 
 - **Files.** The first person uses `~/.config/omnix` itself, the others `~/.config/omnix/users/<id>`. `people.json` is the list
   and `locks/` holds PINs and button sequences as salted hashes. `people.py` decides which settings are personal (`OWN`,
@@ -94,9 +94,20 @@ and controller feel. Control Panel › User profiles manages them; the avatar in
   longer every time. A lock is asked for at start, when switching and after sleep.
 - **Controllers.** A controller linked to a person chooses them; their lock is still asked for. A controller is known by its own
   address, or, when it gives none, by its USB port: such a receiver has to stay in the same port. The same controller has
-  another ID over Bluetooth than over its receiver, so link both. Control Panel › User profiles › Controller IDs shows them.
-- **Control Panel.** 14 categories (`shell.CATEGORIES`), some with sub-pages (`SUBPAGES`). All about one console is on its page under
-  Consoles. `units.py` warns before an update or restart that leaves a BC-250 without a 40-unit graphics driver.
+  another ID over Bluetooth than over its receiver, so link both. Control Center › User profiles › Controller IDs shows them.
+- **Control Center.** The gear opens Overview (`control_center.py`, drawn by `control_paint.py`): what is true right now, and the
+  14 categories (`shell.CATEGORIES`) in four `GROUPS`. Some have sub-pages (`SUBPAGES`). `Shell.overview` is on while Overview shows;
+  setting `Shell.cat` leaves it. Every category has a panel
+  above its rows (`control_paint.TOPS`) with what is true right now; a row with `big` is a large button beside the others (Power). All about one console is on its page under
+  Consoles. `units.py` warns before an update or restart that leaves a BC-250 without a 40-unit graphics driver. Each performance profile says how many of the 40 a game gets (24, 32 or 40):
+  Mesa's `AMD_CU_MASK` in the game's environment, so it counts from the next start and needs no restart. Measured at 1500 MHz: 24 units reach 52 % and 32 units 62 % of the full
+  calculation speed, at most 5 °C cooler. So no profile starts with fewer, and all 40 means no mask at all: a mask with every
+  unit in it costs a quarter of the speed.
+- `hwtest.py`, `hwload.py` and the root helper `system/omnix-hwtest`: the base of the hardware test. The helper holds one speed
+  and voltage, within limits that cannot be asked away, writes each step to the disk first, and goes back to normal by heat, a
+  missing sensor, frozen graphics, or the end of the launcher. `hwsearch.py` is the test itself: units, the
+  fastest speed of the chip, a fixed part to compare builds with, and the fastest speed that the cooling holds. Tests:
+  `test/hwhelper.py`, and `test/hwsearch.py` with simulated boards. There are no pages for it yet.
 - **One lock.** Making a Critical button easier to press needs an administrator's lock (`PeoplePages.prove_admin`). The former
   `pin.json` becomes the first administrator's lock when that has none, and is renamed to `pin.json.replaced`.
 - **Bluetooth.** `bluetooth.py` talks to BlueZ over D-Bus, asynchronously; pairing is one job with steps (find, pair, connect).
@@ -111,7 +122,7 @@ and controller feel. Control Panel › User profiles manages them; the avatar in
 
 ## Parental controls
 
-Control Panel › User profiles › (person) › Parental controls, for everybody who is not an administrator. Changing them needs an
+Control Center › User profiles › (person) › Parental controls, for everybody who is not an administrator. Changing them needs an
 administrator.
 
 - **Highest rating**: Everyone, Everyone 10+, Teen or Mature. A game rated above it asks for an administrator's PIN or

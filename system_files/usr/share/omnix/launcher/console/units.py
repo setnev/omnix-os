@@ -5,6 +5,7 @@ from pathlib import Path
 
 CONF = Path('/etc/bc250-40cu')
 LOADED = Path('/sys/module/amdgpu/parameters/bc250_cc_write_mode')
+CHOICES = (24, 32, 40)  # how many a performance profile can give to games
 DEPLOY = '/ostree/deploy/{osname}/deploy/{checksum}.{serial}/usr/lib/modules'
 
 
@@ -20,6 +21,14 @@ def built_for(conf, kernel, modules=None):
     """Whether there is a 40-unit driver for that Linux version. modules: where its system keeps its own modules."""
     return (conf / 'modules' / (kernel + '.ko')).is_file() or any(
         Path(root).joinpath(kernel, 'omnix/amdgpu-40cu.ko.ox01').is_file() for root in (modules, '/usr/lib/modules') if root)
+
+
+def limit(count, loaded=LOADED):
+    """What a game needs in its environment to use only that many of the 40 units: Mesa reads it when the game starts. The
+    chip has four groups of ten; the units of a group work in pairs. Nothing with the standard driver, which has only 24."""
+    if count not in CHOICES or count == CHOICES[-1] or not loaded.exists():
+        return {}
+    return {'AMD_CU_MASK': hex((1 << count // 4) - 1)}
 
 
 def short(kernel):

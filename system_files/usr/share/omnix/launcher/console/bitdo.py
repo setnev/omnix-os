@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 
 import dualsense
-from gamepad import PADDLE_DEFAULTS
+from gamepad import PADDLE_DEFAULTS, action_name
 
 VENDOR, BLUETOOTH = 0x2dc8, 5
 # "Output report 5, four bytes, strengths of 0 to 100" in the controller's own description of itself
@@ -29,9 +29,10 @@ def settings(record, prefs=None):
     """A controller's stored settings. What it has none for follows the person's own choice, as it did before."""
     prefs = prefs or {}
     stored = record.get('options') if isinstance(record, dict) else None
-    return {**DEFAULTS, 'shell': prefs.get('pad_shell', 'Graphite'),
-            **{side: prefs.get('paddle_' + side, default) for side, default in PADDLE_DEFAULTS.items()},
-            **(stored if isinstance(stored, dict) else {})}
+    now = {**DEFAULTS, 'shell': prefs.get('pad_shell', 'Graphite'),
+           **{side: prefs.get('paddle_' + side, default) for side, default in PADDLE_DEFAULTS.items()},
+           **(stored if isinstance(stored, dict) else {})}
+    return {**now, **{side: action_name(now[side]) for side in PADDLE_DEFAULTS}}
 
 
 def add_game_buttons(pressed, options):

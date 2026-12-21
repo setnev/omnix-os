@@ -7,11 +7,13 @@ import cairo
 import brand
 from gi.repository import GLib, Pango, PangoCairo
 
-from gamepad import PROFILES
+from gamepad import NAMES, PROFILES
 from finder import KINDS, genre
 from profiles import NAMES as PROFILE_NAMES
-from shell import BASE_PAGES, BUTTONS, CATEGORIES, FOUND_ROWS, MX, QG, QU, QX, TABS, TOP_ICONS, CAT_ROW, CATS_TOP, CATS_VIEW, lib_cols
-from shell_data import ALL
+from shell import BASE_PAGES, BUTTONS, CATEGORIES, FOUND_ROWS, MX, QG, QU, QX, TABS, TOP_ICONS, \
+    CONSOLE_COLS, lib_cols
+from library_screens import paint_favorites
+from shell_data import ALL, NEEDS, SHELF_TITLES
 from storage import human_size, title_id
 from theme import COVER_SIZES
 
@@ -26,6 +28,7 @@ RAISED = (.13, .17, .24, 1)
 SEL = (.20, .27, .37, 1)
 ACCENT = (.46, .86, 1, 1)
 GOLD = (1, .83, .32, 1)
+WARN = (1, .74, .36, 1)
 WHITE = (.96, .98, 1, 1)
 MUTED = (.72, .79, .88, 1)
 DIM = (.52, .58, .67, 1)
@@ -75,8 +78,13 @@ def clip(s, x, y, w, h):
     s.c.clip()
 
 
-def fill_gradient(s, x, y, w, h, x0, y0, x1, y1, stops):
-    clip(s, x, y, w, h)
+def fill_gradient(s, x, y, w, h, x0, y0, x1, y1, stops, r=0):
+    if r:
+        s.c.save()
+        s.box(x, y, w, h, r, None)
+        s.c.clip()
+    else:
+        clip(s, x, y, w, h)
     s.gradient(x0, y0, x1, y1, stops)
     s.c.restore()
 
@@ -122,19 +130,23 @@ def pressed_color(s, token):
 
 
 def who(s, x, y):
-    """The controllers at work, at the left of the button overlay. Returns the width taken."""
+    """The controllers at work, at the left of the button bar. Returns the width taken. Never empty: before the first
+    press those that are connected, and a grey one when there are none."""
     import padart
     import padps
+    s.tagged = True
     now = GLib.get_monotonic_time() / 1e6
     ui = s.ui
     recent = [p for p, at in sorted(ui.pressed_at.items(), key=lambda i: -i[1])
               if ui.pressed.get(p) or now - at < ui.PRESS_LINGER or p == ui.active_pad]
-    if not recent and ui.active_pad:
-        recent = [ui.active_pad]
+    if not recent:
+        recent = [ui.active_pad] if ui.active_pad else [pad.path for pad in ui.controllers.connected]
     for i, path in enumerate(recent[:4]):
         (padps if ui.controllers.is_ps5(path) else padart).mini(s.c, x + i * 36, y, 28, ui.controllers.color(path), bool(ui.pressed.get(path)))
+    if not recent:
+        padart.mini(s.c, x, y, 28, DIM[:3])
     s.c.new_path()
-    return len(recent[:4]) * 36 + (8 if recent else 0)
+    return max(1, len(recent[:4])) * 36 + 8
 
 
 def halo(s, button, x, y, w, h, r, on):
@@ -192,13 +204,31 @@ def key_glyphs(s, key, x, y, h=24, progress=None, ring=None):
 PROFILE_ICONS = {'retro': 'leaf', 'modern': 'performance', 'nextgen': 'bolt', 'custom': 'expert'}
 
 
-def hint(s, parts, y=684, x=52, force=False):
-    """A line of button prompts. force: drawn even when hints are off (dialogs and drawers)."""
+ALL_BUTTONS = ('accept', 'back', 'view', 'more', 'guide', 'shoulder')
+
+
+def button_bar(s, *buttons, y=684, x=52, force=False):
+    """The button bar. Every button has one name (gamepad.NAMES) and one place in the row, whatever the page; `buttons`
+    are those that do something on it. force: drawn even when hints are off (dialogs and drawers)."""
+    if y == 684 and s.live_hints and s.ui.drive_notice:  # on every full page, whatever is selected on it
+        share_warning(s, y)
+    p = PROFILES[s.ui.profile]
+    keys = {**p, 'move': '▲ ▼' if 'updown' in buttons else '◀ ▶' if 'sideways' in buttons else '◀ ▶ ▲ ▼'}
+    parts = [(keys[name] + ''.join(' / ' + side for side in s.ui.shell.twins(NAMES[name])), NAMES[name])
+             for name in ('accept', 'back', 'view', 'more', 'guide', 'shoulder', 'move') if name in buttons]
     if THEME and not THEME['hints'] and not force and not s.ui.hold:
-        return
-    remap, s.remap = s.remap, False  # these colours already follow the theme
-    _hint(s, parts, y, x)
-    s.remap = remap
+        if s.live_hints and not s.tagged:
+            who(s, x, y - 2)
+    else:
+        _hint(s, parts, y, x)
+
+
+def share_warning(s, y):
+    """At the right end of the button bar, for as long as games wait for a network drive."""
+    words = 'Share disconnected'
+    x = 1228 - measure(s, words, 14, True)
+    s.text(words, x, y, 1236 - x, 14, True, WARN)
+    glyph(s, 'warning', x - 28, y - 2, 22, WARN)
 
 
 def _hint(s, parts, y, x):
@@ -206,13 +236,8 @@ def _hint(s, parts, y, x):
     p = PROFILES[ui.profile]
     acts = {p['accept']: 'play', p['back']: 'back', p['alt']: 'steam', p['consoles']: 'consoles'}
     if s.live_hints and not s.tagged:
-        s.tagged = True
         x += who(s, x, y - 2)
     for key, label in parts:
-        if not key:
-            continue
-        if key.startswith('Hold '):
-            key = key[5:]
         progress = ring = None
         holding = False
         button = ui.shell.button(acts[key]) if s.live_hints and key in acts else None
@@ -328,8 +353,33 @@ def glyph(s, kind, x, y, size, col=None):
             c.arc(xx, yy, 2.2, 0, 2 * math.pi); c.fill()
     elif kind == 'perf':
         line((3, 20), (3, 4)); line((3, 20), (21, 20)); line((6, 15), (11, 10), (14, 13), (20, 6))
+    elif kind == 'notes':
+        line((9, 18), (9, 5), (20, 3), (20, 16)); c.arc(6.2, 18, 2.8, 0, 2 * math.pi); c.fill(); c.arc(17.2, 16, 2.8, 0, 2 * math.pi); c.fill()
+    elif kind == 'router':
+        s.box(2.5, 13, 19, 7, 2, col, 1.8); line((6, 13), (6, 5)); line((18, 13), (18, 5)); c.arc(17, 16.5, 1.1, 0, 2 * math.pi); c.fill()
+    elif kind == 'globe':
+        c.arc(12, 12, 9.5, 0, 2 * math.pi); c.stroke(); line((2.5, 12), (21.5, 12))
+        c.save(); c.translate(12, 12); c.scale(.45, 1); c.arc(0, 0, 9.5, 0, 2 * math.pi); c.restore(); c.stroke()
+    elif kind == 'layers':
+        for yy in (7, 12, 17):
+            c.move_to(2.5, yy)
+            if yy == 7:
+                c.line_to(12, 2); c.line_to(21.5, yy)
+            c.line_to(12, yy + 5); c.line_to(21.5, yy)
+            if yy == 7:
+                c.close_path()
+            c.stroke()
+    elif kind == 'chip':
+        s.box(5.5, 5.5, 13, 13, 2, col, 1.8); s.box(9.5, 9.5, 5, 5, 1, col, 1.5)
+        for at in (9, 15):
+            line((at, 2), (at, 5)); line((at, 19), (at, 22)); line((2, at), (5, at)); line((19, at), (22, at))
     elif kind == 'check':
         line((4, 12), (10, 18), (20, 6))
+    elif kind == 'warning':
+        c.move_to(12, 3.5); c.line_to(21.5, 20); c.line_to(2.5, 20); c.close_path(); c.stroke()
+        line((12, 10), (12, 14.5)); c.arc(12, 17.2, 1.1, 0, 2 * math.pi); c.fill()
+    elif kind == 'unplugged':  # a drive with a line through it
+        s.box(3, 8, 18, 10, 3, col, 1.7); c.arc(17, 13, 1.2, 0, 2 * math.pi); c.fill(); line((4, 3), (20, 22))
     elif kind in ('storage', 'saves'):
         s.box(3, 5, 18, 14, 3, col, 1.7); line((3, 13), (21, 13)); c.arc(17, 16, 1.2, 0, 2 * math.pi); c.fill()
     elif kind == 'time':
@@ -380,6 +430,14 @@ def cover(s, system, game, x, y, w, h, selected=False, label=True):
         if icon:
             s.image(icon, x + w * .2, y + 14, w * .6, w * .45, 6, True)
         s.text(game.get('name', ''), x + 9, y + h * .52, w - 18, 14, True, WHITE, lines=4)
+    cover_badges(s, system, game, x, y, w, h)
+    if selected:
+        s.box(x - 4, y - 4, w + 8, h + 8, 13, FOCUS, 3)
+
+
+def cover_badges(s, system, game, x, y, w, h):
+    """On top of a game's art: favorite, on this console, playing now, not allowed."""
+    ui = s.ui
     if ui.favorites.has(system, game):
         s.box(x + w - 26, y + 5, 21, 21, 10.5, (.02, .04, .08, .8))
         s.glyph('star', x + w - 24, y + 7, 17, GOLD)
@@ -395,21 +453,6 @@ def cover(s, system, game, x, y, w, h, selected=False, label=True):
         s.box(x, y, w, h, 10, (.02, .04, .08, .55))
         s.box(x + w / 2 - 19, y + h / 2 - 19, 38, 38, 19, (.02, .04, .08, .85))
         glyph(s, 'security', x + w / 2 - 10, y + h / 2 - 11, 20, (1, 1, 1, 1))
-    if selected:
-        s.box(x - 4, y - 4, w + 8, h + 8, 13, FOCUS, 3)
-
-
-def console_card(s, key, x, y, w, h, selected):
-    ui = s.ui
-    s.box(x, y, w, h, 10, CARD)
-    fill_gradient(s, x, y, w, h, x, y, x, y + h, [(0, RAISED), (1, CARD)])
-    icon = s.pic(s.ui.consoles.icon(key), False)
-    if icon:
-        s.image(icon, x + 12, y + 18, w - 24, h * .48, 8, True)
-    s.text(ui.console_name(key), x + 10, y + h - 58, w - 20, 15, True, WHITE, lines=2)
-    s.text(f"{len(ui.groups.get(key, {}).get('games', [])):,} games", x + 10, y + h - 22, w - 20, 13, col=MUTED)
-    if selected:
-        s.box(x - 4, y - 4, w + 8, h + 8, 13, FOCUS, 3)
 
 
 def hero(s, system, game, top=0, height=520, cover_fallback=True):
@@ -437,30 +480,45 @@ def hero(s, system, game, top=0, height=520, cover_fallback=True):
     fill_gradient(s, 0, 0, 1280, 120, 0, 0, 0, 120, [(0, bg(.75)), (1, bg(0))])
 
 
+def ring(s, x, y, w, h, r):
+    """The focus on something other than a button: a bright line with a soft glow."""
+    s.box(x - 3, y - 3, w + 6, h + 6, r + 3, (*FOCUS[:3], .22), 8)
+    s.box(x - 2, y - 2, w + 4, h + 4, r + 2, FOCUS, 2.5)
+
+
+def spaced(s, text, x, y, size, gap, col=None, bold=False):
+    """Letters set apart, as in the logo. Returns where they end."""
+    for letter in text:
+        s.text(letter, x, y, 60, size, bold, col)
+        x += measure(s, letter, size, bold) + gap
+    return x - gap
+
+
 def top_bar(s, active):
     ui, sh = s.ui, s.ui.shell
     focus = sh.top_on is not None and sh.top_on == ui.overlay
-    brand.draw(s.c, brand.SYMBOL, 50, 23, 27, THEME.palette()['DARK'])
-    x = 100
+    x = 42 + brand.draw(s.c, brand.WORDMARK, 42, 24, 23, THEME.palette()['DARK'])
+    x = spaced(s, 'VAULT', x + 14, 27, 14, 5, MUTED)
+    s.box(x + 24, 24, 1.5, 24, 0, (*DIM[:3], .5))
+    x += 42
     for i, (name, label) in enumerate(TABS):
-        size = 21
-        w = measure(s, label, size, True) + 28
+        w = measure(s, label, 19, True) + 30
         sel = focus and sh.top == i
         if sel:
-            s.box(x, 16, w, 40, 20, FOCUS)
+            s.box(x, 17, w, 38, 10, FOCUS)
         elif name == active:
-            s.box(x, 16, w, 40, 20, (*WHITE[:3], .14))
-        s.text(label, x + 14, 24, w, size, True, INK if sel else (WHITE if name == active else MUTED))
+            s.box(x + 13, 54, w - 26, 3.5, 1.7, ACCENT)
+        s.text(label, x + 15, 24, w, 19, True, INK if sel else (WHITE if name == active else MUTED))
         hit(s, x, 14, w, 44, 'top', i)
-        x += w + 6
+        x += w + 8
     for j, name in enumerate(TOP_ICONS):
         i = len(TABS) + j
-        ix = 938 + j * 52
+        ix = 926 + j * 52
         sel = focus and sh.top == i
         if sel:
             s.box(ix - 9, 16, 42, 42, 21, FOCUS)
-        elif name == active:
-            s.box(ix - 9, 16, 42, 42, 21, (*WHITE[:3], .14))
+        if name == active and not sel:
+            s.box(ix - 1, 54, 26, 3.5, 1.7, ACCENT)
         if name == 'people':
             people_paint.avatar(s, sh.people.me, ix - 3, 22, 30)
         else:
@@ -469,8 +527,12 @@ def top_bar(s, active):
     busy = any(not j.done for j in ui.transfers.jobs.values()) or (
         ui.card_downloads.job and not ui.card_downloads.job.done)
     if busy:
-        s.box(1012, 22, 8, 8, 4, ACCENT)
-    rtext(s, sh.clock(), 1240, 25, 22, True, WHITE, maxw=120)
+        s.box(1000, 22, 8, 8, 4, ACCENT)
+    s.box(1126, 24, 1.5, 24, 0, (*DIM[:3], .5))
+    size = 21
+    while size > 14 and measure(s, sh.clock(), size, True) > 106:  # only with enlarged text
+        size -= 1
+    rtext(s, sh.clock(), 1240, 25 + (21 - size) / 2, size, True, WHITE, maxw=110)
 
 
 # ----- pages -----
@@ -495,7 +557,7 @@ def paint(s):
         for _ in range(3):
             if base in parents:
                 base = parents[base]
-    if base not in BASE_PAGES:
+    if base not in BASE_PAGES and base != 'favorites':
         base = sh.page
     paint_base(s, base, active=page == base)
 
@@ -522,7 +584,7 @@ def paint_top(s):
 
 def paint_base(s, page=None, active=False):
     page = page or s.ui.shell.page
-    {'home': paint_home, 'library': paint_library, 'details': paint_details, 'sysset': paint_settings,
+    {'home': paint_home, 'favorites': paint_favorites, 'collections': paint_collections, 'consoles': paint_consoles, 'library': paint_library, 'details': paint_details, 'sysset': paint_settings,
      'saves': paint_saves}.get(page, paint_home)(s, active)
 
 
@@ -531,77 +593,298 @@ def cover_size():
     return round(132 * k), round(176 * k)
 
 
+HERO = (40, 72, 1200, 258)  # Home's large panel
+HERO_SMALL = 78  # its height once the rows below need the room
+SHELVES_TOP, SHELVES_VIEW = 342, 316
+SHELVES_MORE = HERO[3] - HERO_SMALL
+
+
+def home_scroll(places, shelf):
+    """(scroll, small panel?) so that the row with the focus shows whole, and no row above it is cut in two."""
+    end = places[shelf][0] + places[shelf][2]
+    if end <= SHELVES_VIEW:
+        return 0, False
+    tops = [top - 32 for top, _, _ in places[:shelf + 1]]
+    return next((t for t in tops if end - t <= SHELVES_VIEW + SHELVES_MORE), tops[-1]), True
+
+
+def text_room():
+    """How much taller text makes what it stands in."""
+    return max(1.0, THEME['text_scale']) if THEME else 1.0
+
+
+def wide_size():
+    k = COVER_SIZES.get(THEME['cover_size'], 1.0) if THEME else 1.0
+    return round(186 * k), round(104 * k + 46 * text_room())
+
+
+def wide_art(s, game, x, y, w, h, r, big=False):
+    """Art that fills a wide space. A cover alone is shown whole, in front of itself out of focus."""
+    pic = s.pic(art_of(game, 'fanart', 'screenshots'), big)
+    if pic:
+        s.image(pic, x, y, w, h, r, rise=.22)
+        return True
+    pic = s.pic(art_of(game, 'covers', 'miximages'), big)
+    if pic:
+        s.image(pic, x, y, w, h, r)
+        s.box(x, y, w, h, r, scrim(.66))
+        s.image(pic, x + 8, y + 6, w - 16, h - 12, 4, contain=True)
+    return bool(pic)
+
+
+def home_panel(s, active, h=HERO[3]):
+    """The large panel on Home: the game or console that has the focus, with what can be done with it."""
+    ui, sh = s.ui, s.ui.shell
+    x, y, w, _ = HERO
+    small = h < 170
+    mode = THEME['hero'] if THEME else 'full'
+    item = sh.home_subject()
+    fill_gradient(s, x, y, w, h, x, y, x + w, y, [(0, PANEL), (1, CARD)], 14)
+    title, over, meta, text = 'Your library is empty', 'WELCOME TO OMNIX VAULT', '', 'Games come from this console or from a network drive.'
+    if item and item[0] == 'game':
+        _, system, game = item
+        facts = sh.game_facts(system, game)
+        if mode != 'off':
+            art = art_of(game, 'fanart', 'screenshots')
+            cover_art = art_of(game, 'covers', 'miximages')
+            pic = s.pic(art or cover_art, True) or s.pic(art or cover_art, False)  # the small one while the large one loads
+            if pic and art:
+                s.image(pic, x + 420, y, w - 420, h, 14, rise=.22)
+            elif pic:
+                s.image(pic, x + 420, y, w - 420, h, 14)
+                s.box(x + 420, y, w - 420, h, 14, scrim(.7))
+                if not small:
+                    s.image(pic, x + w - 300, y + 14, 270, h - 28, 8, contain=True)
+            fill_gradient(s, x, y, w, h, x + 440, y, x + 960, y, [(0, (*PANEL[:3], 1)), (.35, (*PANEL[:3], .88)), (1, (*PANEL[:3], .5 if mode == 'dim' else 0))], 14)
+        title = game.get('name', '')
+        over = ('CONTINUE PLAYING' if facts['count'] else 'READY TO PLAY') + '   ·   ' + ui.console_name(system).upper()
+        meta = [f"Played {facts['last'].lower()}"] if facts['count'] else []
+        if facts['seconds']:
+            meta.append(facts['time'] + ' played')
+        if facts['state'] not in ('gone', 'missing'):  # those are said next to Play
+            meta.append(facts['where'])
+        meta = '   ·   '.join(meta + [v for v in (game.get('genre'), game.get('year')) if v])
+        text = ' '.join(game.get('description', '').split())
+    elif item:
+        key = item[1]
+        icon = s.pic(ui.consoles.icon(key), False)
+        if icon and mode != 'off':
+            s.image(icon, x + w - 346, y, 346, h, 14, rise=.45)
+            fill_gradient(s, x, y, w, h, x + w - 348, y, x + w - 240, y, [(0, (*PANEL[:3], 1)), (1, (*PANEL[:3], .4 if mode == 'dim' else 0))], 14)
+        title, over = ui.console_name(key), 'CONSOLE'
+        meta = '   ·   '.join(filter(None, (games_count(len(ui.groups.get(key, {}).get('games', []))),
+                                           ui.consoles.value(key, 'maker'), ui.consoles.value(key, 'year'))))
+        text = ui.consoles.value(key, 'description')
+    if small:
+        s.text(over, x + 30, y + 12, 620, 12, True, ACCENT)
+        size = 24
+        while size > 18 and measure(s, title, size, True) > 620:
+            size -= 1
+        s.text(title, x + 29, y + 30, 640, size, True)
+        s.box(x, y, w, h, 14, (*ACCENT[:3], .55), 1.5)
+        return
+    size = 38
+    while size > 26 and measure(s, title, size, True) > 620:
+        size -= 2
+    lines = 2 if measure(s, title, size, True) > 620 else 1
+    tx, ty = x + 30, y + (30 if lines == 1 else 20)
+    s.text(over, tx, ty, 620, 13, True, ACCENT)
+    s.text(title, tx - 2, ty + 20, 624, size, True, lines=lines)
+    ty += 24 + round(size * 1.36) * lines
+    if meta:
+        s.text(meta, tx, ty, 640, 15, col=WHITE)
+        ty += 24
+    s.text(text, tx, ty, 560, 15, col=MUTED, lines=1 if lines == 2 or text_room() > 1.1 else 2)
+    s.box(x, y, w, h, 14, (*ACCENT[:3], .55), 1.5)
+    bx, by = tx, y + h - 62
+    on_row = active and sh.focus == 'hero' and sh.top_on != 'home'
+    for i, (name, label) in enumerate(sh.hero_buttons()):
+        on = on_row and i == sh.hero_col
+        first = i == 0
+        button = BUTTONS['game.play' if name == 'play' else 'game.open']
+        if name == 'play' and (facts['state'] in ('gone', 'missing') or label == 'Connected'):
+            bw = no_play(s, label, facts['state'], bx, by, 44, 17, on)
+            hit(s, bx, by, bw, 44, 'hero', i)
+            bx += bw + 14
+            continue
+        bw = measure(s, label, 17, True) + (72 if first else 40)
+        s.box(bx, by, bw, 44, 10, ACCENT if first else (*(FOCUS if on else RAISED)[:3], 1 if on else .92))
+        ink = ON_ACCENT if first else INK if on else WHITE
+        if first:
+            glyph(s, 'play' if name == 'play' else 'library', bx + 20, by + 12, 20, ink)
+        s.text(label, bx + (48 if first else 20), by + 11, bw, 17, True, ink)
+        if on:
+            halo(s, button, bx - 4, by - 4, bw + 8, 52, 13, True)
+        elif not first:
+            s.box(bx, by, bw, 44, 10, (*DIM[:3], .6), 1.2)
+        hit(s, bx, by, bw, 44, 'hero', i)
+        bx += bw + 14
+    if item and item[0] == 'game' and facts['state'] in ('gone', 'missing'):
+        cannot_start(s, facts['where'], bx + 2, by + 4)
+
+
+def no_play(s, label, state, x, y, h, size, on, least=0):
+    """In place of the bright Play: 'Retry connection' in the colours of the warning, or a dead 'Not available'."""
+    back = state not in ('gone', 'missing')  # the share has just come back: not quite ready for a press
+    retry = state == 'gone' or back
+    w = max(least, measure(s, label, size, True) + (54 + size * 1.2 if retry else 44))
+    s.box(x, y, w, h, h * .23, (*RAISED[:3], 1 if retry else .5))
+    col = ACCENT if back else WARN if retry else DIM
+    if retry:
+        glyph(s, 'check' if back else 'refresh', x + 20, y + (h - size * 1.2) / 2, size * 1.2, col)
+    s.text(label, x + (30 + size * 1.2 if retry else 22), y + (h - size * 1.3) / 2, w, size, True, WHITE if retry else DIM)
+    if on:
+        halo(s, BUTTONS['game.play'], x - 4, y - 4, w + 8, h + 8, h * .3, True)
+    else:
+        s.box(x, y, w, h, h * .23, (*col[:3], .7 if retry else .4), 1.4)
+    return w
+
+
+def games_count(n):
+    return f'{n:,} game' + ('' if n == 1 else 's')
+
+
+def cannot_start(s, words, x, y, h=36):
+    """Beside Play: why the game cannot start now."""
+    w = measure(s, words, 15, True) + 54
+    s.box(x, y, w, h, h / 2, (*PANEL[:3], .9))
+    s.box(x, y, w, h, h / 2, (*WARN[:3], .7), 1.2)
+    glyph(s, 'unplugged', x + 14, y + (h - 20) / 2, 20, WARN)
+    s.text(words, x + 42, y + (h - 20) / 2, w, 15, True, WARN)
+
+
+def wide_card(s, system, game, x, y, w, h, selected):
+    ui = s.ui
+    t = text_room()
+    art_h = h - round(46 * t)
+    s.box(x, y, w, h, 10, SEL if selected else CARD)
+    s.c.save()
+    s.box(x, y, w, h, 10, None)
+    s.c.clip()
+    if not wide_art(s, game, x, y, w, art_h, 0):
+        icon = s.pic(ui.consoles.icon(system), False)
+        if icon:
+            s.image(icon, x + 20, y + 8, w - 40, art_h - 16, 0, True)
+    s.c.restore()
+    s.text(game.get('name', ''), x + 10, y + art_h + 5, w - 20, 14, True)
+    s.text(ui.console_name(system), x + 10, y + art_h + 24 * t, w - 20, 12, col=MUTED)
+    cover_badges(s, system, game, x, y, w, art_h)
+    if selected:
+        ring(s, x, y, w, h, 10)
+
+
+def console_tile(s, key, x, y, w, h, selected):
+    ui = s.ui
+    s.box(x, y, w, h, 10, SEL if selected else CARD)
+    icon = s.pic(ui.consoles.icon(key), False)
+    if icon:
+        s.c.save()
+        s.box(x, y, w, h, 10, None)
+        s.c.clip()
+        s.image(icon, x, y, 72, h, 0, rise=.6)
+        s.c.restore()
+    left = x + (82 if icon else 14)
+    name = ui.console_name(key)
+    two = measure(s, name, 14, True) > x + w - left - 8
+    s.text(name, left, y + (8 if two else 16), x + w - left - 8, 14, True, lines=2)
+    s.text(games_count(len(ui.groups.get(key, {}).get('games', []))), left, y + h - (22 if two else 30) * text_room(), x + w - left - 8, 12, col=MUTED)
+    if selected:
+        ring(s, x, y, w, h, 10)
+    else:
+        s.box(x, y, w, h, 10, (*DIM[:3], .35), 1)
+
+
+def home_layout(rows):
+    """[(top, width, height)] of every shelf's cards."""
+    out, y = [], 0
+    for title, items in rows:
+        w, h = (186, round(70 * text_room())) if items and items[0][0] == 'console' else wide_size() if title == 'Recently played' else cover_size()
+        out.append((y + 32, w, h))
+        y += 32 + h + 14
+    return out
+
+
 def paint_home(s, active=True):
     ui, sh = s.ui, s.ui.shell
     backdrop(s)
     rows = sh.shelves()
-    item = sh.focused_home()
-    if item and item[0] == 'game':
-        _, system, game = item
-        hero(s, system, game)
-        facts = sh.game_facts(system, game)
-        s.text(ui.console_name(system).upper(), 54, 128, 600, 15, True, ACCENT)
-        title = game.get('name', '')
-        s.text(title, 50, 150, 760, 46 if len(title) < 30 else 36, True, lines=2)
-        meta = [facts['where']]
-        if facts['count']:
-            played = [f"Played {facts['last'].lower()}"]
-            if facts['seconds']:
-                played.append(facts['time'] + ' played')
-            meta = played + meta
-        meta += [x for x in (game.get('genre'), game.get('year')) if x]
-        s.text('   ·   '.join(meta), 54, 262, 900, 17, col=MUTED)
-        s.text(' '.join(game.get('description', '').split()), 54, 294, 640, 17, col=MUTED, lines=2)
-    elif item:
-        key = item[1]
-        icon = s.pic(s.ui.consoles.icon(key), False)
-        if icon:
-            s.image(icon, 860, 90, 330, 260, 20, True)
-        s.text('CONSOLE', 54, 128, 600, 15, True, ACCENT)
-        s.text(ui.console_name(key), 50, 150, 760, 46, True)
-        s.text('  ·  '.join(filter(None, (f"{len(ui.groups.get(key, {}).get('games', [])):,} games", ui.consoles.value(key, 'maker'),
-                                          ui.consoles.value(key, 'year'), 'Press A to browse'))), 54, 262, 780, 17, col=MUTED)
-        s.text(ui.consoles.value(key, 'description'), 54, 294, 640, 17, col=MUTED, lines=2)
-    elif ui.working:
+    if not rows and ui.working:
         tall = 92
         brand.draw(s.c, brand.WORDMARK, 640 - brand.width(brand.WORDMARK, tall) / 2, 250, tall, THEME.palette()['DARK'])
         ctext(s, brand.TAGLINE, 640, 378, 20, False, MUTED)
         ctext(s, 'Reading your games…', 640, 430, 17, False, MUTED)
-    else:
-        s.text('Your library is empty', 50, 200, 900, 40, True)
+        top_bar(s, 'home')
+        return
     top_bar(s, 'home')
-    cw, ch = cover_size()
-    step_x, step_y = cw + 16, ch + 60
-    focus_shelf = sh.shelf if sh.top_on != 'home' and active else -1
-    oy = sh.ease('home_y', sh.shelf * step_y)
-    clip(s, 0, 352, 1280, 368)
-    for i, (title, items) in enumerate(rows):
-        y = 404 + i * step_y - oy
-        if y < 250 or y > 760:
+    places = home_layout(rows)
+    scroll, small = home_scroll(places, sh.shelf) if rows and sh.focus == 'shelves' else (0, False)
+    tall = sh.ease('home_h', HERO_SMALL if small else HERO[3])
+    home_panel(s, active, tall)
+    shelves_top = SHELVES_TOP - (HERO[3] - tall)
+    focus_shelf = sh.shelf if active and sh.focus == 'shelves' and sh.top_on != 'home' else -1
+    oy = sh.ease('home_y', scroll)
+    clip(s, 0, shelves_top - 6, 1280, 720 - shelves_top + 6)
+    for i, ((title, items), (top, cw, ch)) in enumerate(zip(rows, places)):
+        y = shelves_top + top - oy
+        if y + ch < shelves_top - 20 or y + 24 > 660:  # a heading alone would only fade into the button bar
             continue
-        s.text(title, 54, y - 34, 600, 19, True, WHITE if i == sh.shelf else MUTED)
+        s.box(42, y - 29, 3.5, 19, 1.7, ACCENT)
+        s.text(SHELF_TITLES.get(title, title), 56, y - 31, 600, 18, True, WHITE if i == sh.shelf and sh.focus == 'shelves' else MUTED)
         col = min(sh.cols.get(i, 0), len(items) - 1)
-        visible = max(1, int(1170 // step_x) - 3)
-        ox = sh.ease(f'home_x{i}', max(0, col - visible) * step_x)
+        step = cw + 17
+        fit = max(1, int(1200 // step))
+        ox = sh.ease(f'home_x{i}', max(0, min(col - fit + 2, len(items) - fit)) * step)
         for j, it in enumerate(items):
-            x = 54 + j * step_x - ox
-            if x < -step_x or x > 1290:
+            x = 42 + j * step - ox
+            if x < -step or x > 1290:
                 continue
             sel = i == focus_shelf and j == col
-            if it[0] == 'game':
-                cover(s, it[1], it[2], x, y, cw, ch, sel)
+            if it[0] == 'console':
+                console_tile(s, it[1], x, y, cw, ch, sel)
+            elif title == 'Recently played':
+                wide_card(s, it[1], it[2], x, y, cw, ch, sel)
             else:
-                console_card(s, it[1], x, y, cw, ch, sel)
+                cover(s, it[1], it[2], x, y, cw, ch, sel)
             hit(s, x, y, cw, ch, 'shelf', (i, j))
     s.c.restore()
-    fill_gradient(s, 0, 640, 1280, 80, 0, 640, 0, 700, [(0, bg(0)), (1, bg(.97))])
+    fill_gradient(s, 0, 656, 1280, 64, 0, 656, 0, 676, [(0, bg(0)), (1, bg(1))])
     if active:
-        p = PROFILES[ui.profile]
-        if sh.top_on == 'home':
-            hint(s, [(p['accept'], 'Open'), ('◀ ▶', 'Move'), (p['back'], 'Back to games')])
+        button_bar(s, *ALL_BUTTONS)
+
+
+def paint_collections(s, active=True):
+    """Groups of games that keep themselves up to date."""
+    ui, sh = s.ui, s.ui.shell
+    backdrop(s)
+    top_bar(s, 'collections')
+    focus = active and sh.top_on != 'collections'
+    for i, (name, title, words, games) in enumerate(sh.collections()):
+        x, y = 40 + i % 3 * 405, 80 + i // 3 * 196
+        on = focus and i == sh.coll_cursor
+        s.box(x, y, 390, 180, 14, SEL if on else CARD)
+        s.c.save()
+        s.box(x, y, 390, 180, 14, None)
+        s.c.clip()
+        if name == 'consoles':
+            for j, (key, _) in enumerate(games[:4]):
+                icon = s.pic(ui.consoles.icon(key), False)
+                if icon:
+                    s.image(icon, x + 14 + j * 92, y + 16, 84, 84, 6, True)
         else:
-            hint(s, [(p['accept'], 'Open'), (p['more'], 'Options'), (p['alt'], 'Search'), (p['consoles'], 'Consoles'),
-                     (p['shoulder'], 'Tabs'), (p['view'], 'Quick Access'), (p['guide'], 'Menu')])
+            each = 390 / max(1, min(3, len(games)))
+            for j, (system, game) in enumerate(games[:3]):
+                wide_art(s, game, x + j * each, y, each + 1, 116, 0)
+        fill_gradient(s, x, y, 390, 180, 0, y + 50, 0, y + 118, [(0, (*CARD[:3], 0)), (1, SEL if on else CARD)])
+        s.c.restore()
+        s.text(title, x + 18, y + 118, 350, 20, True)
+        s.text(words, x + 18, y + 147, 350, 14, col=MUTED)
+        if on:
+            ring(s, x, y, 390, 180, 14)
+        else:
+            s.box(x, y, 390, 180, 14, (*DIM[:3], .35), 1)
+        hit(s, x, y, 390, 180, 'collection', i)
+    if active:
+        button_bar(s, 'accept', 'back', 'more', 'guide', 'shoulder')
 
 
 def paint_library(s, active=True):
@@ -667,17 +950,42 @@ def paint_library(s, active=True):
     s.c.restore()
     if not rows:
         s.text('No games match', 56, 260, 800, 30, True)
-        s.text('Press B to clear the search and filters.' if (q.text or q.genre or q.show != 'all')
+        s.text('Press Back to clear the search and filters.' if (q.text or q.genre or q.show != 'all')
                else 'Add games to the network share, then refresh the library.', 58, 304, 900, 18, col=MUTED)
-    fill_gradient(s, 0, 650, 1280, 70, 0, 650, 0, 700, [(0, bg(0)), (1, bg(.97))])
+    if rows and sh.lib_focus == 'grid':
+        fill_gradient(s, 0, 626, 1280, 94, 0, 626, 0, 642, [(0, bg(0)), (1, bg(1))])
+        full_title(s, *rows[cur])
+    else:
+        fill_gradient(s, 0, 640, 1280, 80, 0, 640, 0, 676, [(0, bg(0)), (1, bg(1))])
     if active:
-        p = PROFILES[ui.profile]
-        if sh.lib_focus == 'tabs' or sh.top_on == 'library':
-            hint(s, [(p['accept'], 'Select'), ('◀ ▶', 'Console' if sh.top_on != 'library' else 'Move'),
-                     ('▲ ▼', 'Move'), (p['back'], 'Back to games')])
+        button_bar(s, *ALL_BUTTONS)
+
+
+def full_title(s, system, game, y=646, left=56, right=1228):
+    """One line under the covers for the game in focus: its whole name, its console, which version it is, and whether
+    it can start. The name always fits; the year gives way first."""
+    sh = s.ui.shell
+    state, words = sh.availability(system, game)
+    gone = state in ('gone', 'missing')
+    end = right - measure(s, words, 15, True)
+    s.text(words, end, y + 4, right - end + 8, 15, True, WARN if gone else ACCENT if state == 'offline' else MUTED)
+    if gone:
+        end -= 28
+        glyph(s, 'unplugged', end, y + 4, 20, WARN)
+    name = ' '.join(game.get('name', '').split())
+    facts = [s.ui.console_name(system), sh.catalog.version(system, game), str(game.get('year') or '')]
+    size = 20
+    while True:
+        more = '   ·   '.join(filter(None, facts))
+        wide, rest = measure(s, name, size, True), measure(s, more, 16)
+        if left + wide + 20 + rest <= end - 24 or size <= 13:
+            break
+        if facts[2]:
+            facts[2] = ''
         else:
-            hint(s, [(p['accept'], 'Open'), (p['more'], 'Options'), (p['alt'], 'Search'), (p['consoles'], 'Sort'),
-                     (p['shoulder'], 'Console'), (p['back'], 'Clear / back')])
+            size -= 1
+    s.text(name, left, y + (20 - size) * .6, wide + 12, size, True)
+    s.text(more, left + wide + 20, y + 3, max(40, end - 24 - left - wide - 20), 16, col=MUTED)
 
 
 def paint_details(s, active=True):
@@ -702,7 +1010,8 @@ def paint_details(s, active=True):
            tx + 2, 246, 900, 17, col=MUTED)
     x = tx + 2
     for label, value in (('LAST PLAYED', facts['last']), ('PLAY TIME', facts['time']),
-                         ('TIMES PLAYED', str(facts['count'])), ('STORAGE', facts['where'])):
+                         ('TIMES PLAYED', str(facts['count'])),
+                         ('AVAILABILITY', NEEDS if facts['state'] == 'gone' else ' · '.join(filter(None, (facts['where'], facts['size']))))):
         width = max(60, 1230 - x)
         s.text(label, x, 290, width, 12, True, DIM)
         s.text(value, x, 308, width, 17, True)
@@ -713,7 +1022,9 @@ def paint_details(s, active=True):
     x = 54
     for i, (name, label) in enumerate(buttons):
         on = i == cur and focus
-        if name == 'play':
+        if name == 'play' and (facts['state'] in ('gone', 'missing') or label == 'Connected'):
+            w = no_play(s, label, facts['state'], x, 392, 60, 22, on, 200)
+        elif name == 'play':
             w = max(200, measure(s, label, 22, True) + 80)
             s.box(x, 392, w, 60, 14, ACCENT)
             glyph(s, 'play', x + 22, 410, 24, ON_ACCENT)
@@ -732,6 +1043,8 @@ def paint_details(s, active=True):
             s.text(label, x + (46 if icon else 20), 410, w, 17, True, INK if on else WHITE)
         hit(s, x, 390, w, 64, 'detail', i)
         x += w + 12
+    if facts['state'] in ('gone', 'missing'):
+        cannot_start(s, facts['where'], x + 4, 404)
     job = ui.transfers.active(facts['key'])
     last = ui.transfers.jobs.get(facts['key'])
     status = job.label() if job else (last.error if last and last.error else '')
@@ -751,9 +1064,7 @@ def paint_details(s, active=True):
         s.text(value, 960, y, 250, 15, True)
         y += 28
     if active:
-        p = PROFILES[ui.profile]
-        hint(s, [(p['accept'], 'Select'), (p['more'], 'All options'), (p['back'], 'Back'),
-                 (p['view'], 'Quick Access')])
+        button_bar(s, 'accept', 'back', 'view', 'more', 'guide')
 
 
 def step_mark(s, how, x, y):
@@ -799,29 +1110,12 @@ def paint_settings(s, active=True):
     backdrop(s)
     top_bar(s, 'sysset')
     focus_here = active and sh.top_on != 'sysset'
-    s.text('Control Panel', 52, 76, 400, 28, True)
-    top, view, total = CATS_TOP, CATS_VIEW, len(CATEGORIES) * CAT_ROW
-    oy = sh.ease('cat_y', sh.cats_offset())
-    clip(s, 34, top, 302, view)
-    for i, (key, label) in enumerate(CATEGORIES):
-        y = top + 5 + i * CAT_ROW - oy
-        if not top - CAT_ROW < y < top + view:
-            continue
-        on = i == sh.cat
-        lit = on and sh.set_focus == 'cats' and focus_here
-        if on:
-            s.box(40, y - 5, 290, 38, 10, FOCUS if lit else SEL)
-        col = INK if lit else (WHITE if on else MUTED)
-        glyph(s, key, 56, y + 3, 20, col)
-        s.text(label, 90, y + 3, 230, 17, True, col)
-        upper, lower = max(top, y - 5), min(top + view, y - 5 + CAT_ROW)
-        if lower > upper:
-            hit(s, 40, upper, 290, lower - upper, 'cat', i)
-    s.c.restore()
-    shown = sh.cat_bar()
-    if shown and total > view:
-        size = view * view / total
-        s.box(336, top + (view - size) * min(1, oy / (total - view)), 4, size, 2, (*MUTED[:3], .7 * shown))
+    control_paint.rail(s, focus_here)
+    if sh.overview:
+        control_paint.overview(s, focus_here)
+        if active:
+            button_bar(s, *[b for b in ALL_BUTTONS if b != 'view'])
+        return
     s.box(352, 78, 890, 596, 18, (*PANEL[:3], .9))
     if sh.stack:
         crumbs = [CATEGORIES[sh.cat][1]] + [page['title'] for page in sh.stack[:-1]]
@@ -834,12 +1128,15 @@ def paint_settings(s, active=True):
     if rows:  # a row can go away under the cursor, like Cancel when a download ends
         sh.set_row = min(sh.set_row, len(rows) - 1)
     cur = sh.set_row if sh.set_focus == 'rows' and focus_here else -1
-    page = sh.stack[-1] if sh.stack else {}
+    live = None if sh.stack else control_paint.TOPS.get(CATEGORIES[sh.cat][0])
+    page = sh.stack[-1] if sh.stack else {'paint': 'top', 'height': control_paint.TALL} if live else {}
     top = page.get('height', 0)
     if page.get('paint') == 'hub':
         paint_hub(s, 364, 142, 866, top - 10)
     elif page.get('paint') == 'console':
         paint_console(s, page['console'], 364, 142, 866, top - 10)
+    elif live:
+        live(s, 384, 142, 834, top - 10)
     elif page.get('paint') == 'about':
         paint_about(s, 364, 142, 866, top - 10)
     elif page.get('paint') == 'person' and (person := sh.people.get(page['person'])):
@@ -847,13 +1144,20 @@ def paint_settings(s, active=True):
     elif page.get('paint') == 'pair':
         paint_pair(s, 364, 142, 866, top - 10)
     view = 500 - top
-    focus_y = sum(row_height(r) for r in rows[:max(0, cur)])
-    total = sum(row_height(r) for r in rows)
+    tall = [(0 if i + 1 < len(rows) and rows[i + 1].get('big') else control_paint.BIG) if r.get('big') else row_height(r) for i, r in enumerate(rows)]
+    focus_y = sum(tall[:max(0, cur)])
+    total = sum(tall)
     oy = sh.ease('set_y', max(0, min(focus_y - view * .45, total - view)))
     clip(s, 352, 142 + top, 890, 528 - top)
     y = 150 + top - oy
     for i, r in enumerate(rows):
         h = row_height(r)
+        if r.get('big'):  # side by side: only the last one of them takes up height
+            side = [j for j, x in enumerate(rows) if x.get('big')]
+            each = (834 - 12 * (len(side) - 1)) / len(side)
+            control_paint.big_button(s, r, 384 + side.index(i) * (each + 12), y + 6, each, control_paint.BIG - 22, i == cur, ('setrow', i))
+            y += control_paint.BIG if i == side[-1] else 0
+            continue
         if -70 < y < 720:
             paint_row(s, r, 372, y, 850, h, i == cur, ('setrow', i), adjusting=sh.set_adjust and i == cur)
         y += h
@@ -864,29 +1168,13 @@ def paint_settings(s, active=True):
         pos = (track - size) * min(1, oy / max(1, total - track))
         s.box(1232, 156 + top + pos, 4, size, 2, (*MUTED[:3], .5))
     if active:
-        p = PROFILES[ui.profile]
-        live = sh.live()
         cs = ui.console_settings
-        if live == 'mapping' and (cs.capture or cs.testing):
-            hint(s, [('', ''), ('Hold ' + p['back'], 'Stop' if cs.testing else 'Cancel')] if cs.testing else
-                 [(p['back'], 'Cancel')])
-        elif live == 'mapping':
-            r = rows[sh.set_row]
-            hint(s, [(p['accept'], r['do'] or 'Select')] + ([(p['consoles'], 'Clear')] if r.get('target') else []) + (
-                [] if page.get('game') else [(p['alt'], 'Test buttons')]) + [(p['back'], 'Back')])
-        elif live == 'order':
-            hint(s, [(p['shoulder'].replace(' / ', ' + '), 'Join (each controller)'), (p['accept'], 'Select'), (p['back'], 'Back')])
+        if sh.live() == 'mapping' and (cs.capture or cs.testing):
+            button_bar(s, 'back')
         elif sh.set_adjust:
-            hint(s, [('◀ ▶', 'Adjust'), (p['accept'], 'Done'), (p['back'], 'Done')])
-        elif sh.set_focus == 'rows':
-            r = rows[sh.set_row] if rows and sh.set_row < len(rows) else None
-            verb = 'Select' if not r else 'Adjust' if r['kind'] in ('slider', 'cycle') else r['do'] or (
-                'Open' if r['kind'] in ('action', 'swatch') and r['act'] else 'Select')
-            extra = [(p['alt'], 'Unselect' if r['mark'] else 'Select')] if r and r.get('mark') is not None else []
-            hint(s, [(p['accept'], verb), *extra, ('▲ ▼', 'Move'), (p['back'], 'Back' if sh.stack else 'Categories'),
-                     (p['shoulder'], 'Category'), *([(p['more'], 'Button controls')] if sh.focused_button() else [])])
+            button_bar(s, 'accept', 'back', 'move', 'sideways')
         else:
-            hint(s, [(p['accept'], 'Open'), ('▲ ▼', 'Category'), (p['back'], 'Home')])
+            button_bar(s, *[b for b in ALL_BUTTONS if b != 'view' or sh.focused_button()])
 
 
 def paint_row(s, r, x, y, w, h, on, target, adjusting=False):
@@ -1050,7 +1338,7 @@ def paint_row(s, r, x, y, w, h, on, target, adjusting=False):
     hit(s, x, y, w, h - 4, *target)
 
 
-# ----- quick access: control-centre tiles -----
+# ----- the Quick Menu: control-centre tiles -----
 def tile_box(s, x, y, w, h, on=False, lit=False, adjusting=False, radius=22, button=None):
     base = (*WHITE[:3], .10) if not lit else (*ACCENT[:3], 1)
     s.box(x, y, w, h, radius, base)
@@ -1061,7 +1349,7 @@ def tile_box(s, x, y, w, h, on=False, lit=False, adjusting=False, radius=22, but
 
 
 def paint_drawers(s):
-    """Menu (left) and Quick Access (right), each as far out as Shell.step_drawers has pulled it."""
+    """Apps (left) and the Quick Menu (right), each as far out as Shell.step_drawers has pulled it."""
     ui, sh = s.ui, s.ui.shell
     if ui.overlay == 'padview':
         return
@@ -1096,7 +1384,8 @@ def now_playing(s, x, y):
         s.image(pic, x + 14, y + 10, 50, 66, 8, contain=True)
     else:
         s.box(x + 14, y + 10, 50, 66, 8, CARD)
-    s.text('NOW PLAYING', x + 82, y + 14, 160, 11, True, ACCENT)
+    on = s.ui.shell.quick_item == 'resume' and s.ui.overlay == 'quick'
+    s.text('Resume game' if on else 'NOW PLAYING', x + 82, y + (11 if on else 14), 200, 14 if on else 11, True, ACCENT)
     s.text(game.get('name', ''), x + 82, y + 32, full - 220, 16, True, lines=2)
 
 
@@ -1107,18 +1396,37 @@ def round_button(s, icon, x, y, w, h, on):
 
 
 def profile_button(s, name, x, y, w, h, on):
-    """One of the four performance profiles; the one in use is filled."""
-    lit = s.ui.shell.profiles.current == name
-    s.box(x, y, w, h, 14, ACCENT if lit else (*WHITE[:3], .10))
-    col = ON_ACCENT if lit else WHITE
+    """One of the four performance profiles. The one in use has the check mark, the one in focus the bright ring."""
+    used = s.ui.shell.profiles.current == name
+    s.box(x, y, w, h, 14, (*WHITE[:3], .22 if on else .10))
     if h >= 60:
-        glyph(s, PROFILE_ICONS[name], x + (w - 24) / 2, y + h / 2 - 24, 24, col)
-        ctext(s, PROFILE_NAMES[name], x + w / 2, y + h / 2 + 6, 14, True, col)
+        glyph(s, PROFILE_ICONS[name], x + (w - 24) / 2, y + h / 2 - 24, 24)
+        ctext(s, PROFILE_NAMES[name], x + w / 2, y + h / 2 + 6, 14, True)
     else:
-        ctext(s, PROFILE_NAMES[name], x + w / 2, y + h / 2 - 10, 14, True, col)
+        ctext(s, PROFILE_NAMES[name], x + w / 2, y + h / 2 - 6, 14, True)
+    if used:
+        d = 19 if h >= 60 else 14
+        s.box(x + w - d - 5, y + (6 if h >= 60 else 4), d, d, d / 2, ACCENT)
+        glyph(s, 'check', x + w - d - 5 + d * .18, y + (6 if h >= 60 else 4) + d * .18, d * .64, ON_ACCENT)
     halo(s, s.ui.shell.quick_button('p-' + name), x, y, w, h, 14, on)
     if on:
         held(s, x, y, w, h, 14)
+
+
+def profile_effects(s, name, x, y, w, h):
+    """Under the four profiles: what the one in focus changes, or, with the focus elsewhere, what the one in use does."""
+    used = s.ui.shell.profiles.current == name
+    facts = s.ui.shell.profiles.effects(name)
+    first = x + 14 + max(measure(s, label, 13, True) for label, *_ in facts)
+    for i, (label, now, new) in enumerate(facts):
+        yy, at = y + i * h / 2, first
+        s.text(label, x + 4, yy, 120, 13, True, MUTED)
+        if now != new and at + measure(s, now + '  →  ' + new, 13, True) < x + w:
+            s.text(now + '  →  ', at, yy, w, 13, False, MUTED)
+            at += measure(s, now + '  →  ', 13)
+        s.text(new, at, yy, x + w - at, 13, True, ACCENT if now != new else WHITE)
+    if used:
+        rtext(s, 'In use', x + w - 4, y, 13, True, MUTED)
 
 
 APP_LOOKS = {  # name: (icon, label, top and bottom of the gradient)
@@ -1128,7 +1436,7 @@ APP_LOOKS = {  # name: (icon, label, top and bottom of the gradient)
     'activity': ('activity', 'Downloads', (.48, .90, .50), (.10, .65, .32)),
     'steam': ('steam', 'Steam', (.18, .42, .66), (.05, .09, .18)),
     'desktop': ('desktop', 'Desktop', (.36, .78, 1), (.08, .36, .90)),
-    'sysset': ('settings', 'Control Panel', (.70, .72, .76), (.34, .36, .41))}
+    'sysset': ('settings', 'Control Center', (.70, .72, .76), (.34, .36, .41))}
 
 
 def app_icon(s, name, x, y, w, h, on, moving=False, badge=0):
@@ -1176,12 +1484,15 @@ def app_icon(s, name, x, y, w, h, on, moving=False, badge=0):
 
 
 def power_button(s, name, x, y, w, h, on):
-    icon, label, col = {'sleep': ('moon', 'Sleep', (.48, .46, .95, 1)), 'restart': ('refresh', 'Restart', (.98, .62, .16, 1)),
+    icon, label, col = {'switch': ('people', 'Switch user', (.13, .68, .72, 1)), 'sleep': ('moon', 'Sleep', (.48, .46, .95, 1)), 'restart': ('refresh', 'Restart', (.98, .62, .16, 1)),
                         'shutdown': ('power', 'Shut down', (.95, .31, .30, 1))}[name]
     tile_box(s, x, y, w, h, on, button=s.ui.shell.menu_button(name))
     s.box(x + (w - 42) / 2, y + 10, 42, 42, 21, col)
     glyph(s, icon, x + (w - 22) / 2, y + 20, 22, (1, 1, 1, 1))
-    ctext(s, label, x + w / 2, y + 60, 14, True)
+    size = 14
+    while size > 10 and max(measure(s, i, size, True) for i in ('Switch user', 'Shut down')) > w - 8:  # only with enlarged text
+        size -= 1
+    ctext(s, label, x + w / 2, y + 60, size, True)
     if on:
         held(s, x, y, w, h, 22)
 
@@ -1189,6 +1500,7 @@ def power_button(s, name, x, y, w, h, on):
 def wide_tile(s, icon, label, detail, x, y, w, h, on):
     tile_box(s, x, y, w, h, on, button=s.ui.shell.quick_button('output'))
     glyph(s, icon, x + 18, y + (h - 24) / 2, 24)
+    y += (h - 58) / 2
     s.text(label, x + 56, y + 9, w - 90, 12, True, MUTED)
     s.text(detail, x + 56, y + 27, w - 90, 16, True)
     rtext(s, '›', x + w - 18, y + 16, 22, True, MUTED)
@@ -1247,7 +1559,7 @@ def paint_quick(s, active=True):
                 fps = sys.prefs.get('fps', 0)
                 i = FPS_LIMITS.index(fps) if fps in FPS_LIMITS else 0
                 frac = i / (len(FPS_LIMITS) - 1) if fps else 0
-                text = f'{fps} fps' if fps else 'No cap'
+                text = sys.fps_label()
                 icon = 'fps'
             s.box(x, y, w, h, 26, (*WHITE[:3], .12))
             if frac > 0:
@@ -1260,9 +1572,9 @@ def paint_quick(s, active=True):
             icol = INK if frac > .12 else WHITE
             if THEME and not THEME.palette()['DARK'] and frac > .12:
                 icol = ON_ACCENT
-            glyph(s, icon, x + (w - 26) / 2, y + h - 40, 26, icol)
-            tw = measure(s, text, 13, True)
-            s.text(text, x + (w - tw) / 2, y + 12, w, 13, True, INK if frac > .9 else WHITE)
+            glyph(s, icon, x + (w - 26) / 2, y + h - 62, 26, icol)
+            ctext(s, {'volume': 'Volume', 'fps': 'Frame rate'}[name], x + w / 2, y + h - 31, 13, True, icol)
+            ctext(s, text, x + w / 2, y + 12, 15, True, INK if frac > .9 else WHITE)
             if not adjusting:
                 halo(s, sh.quick_button(name), x, y, w, h, 26, on)
             if on:
@@ -1274,20 +1586,24 @@ def paint_quick(s, active=True):
                     s.text('▼', x + w / 2 - 6, y + h + 6, 20, 12, True, ACCENT)
         elif kind == 'game':
             closing = ui.running['closing']
-            busy = closing and (name == 'restart') == bool(ui.running.get('restart'))
+            busy = bool(closing) and (name == 'restart') == bool(ui.running.get('restart'))
             tile_box(s, x, y, w, h, on, button=sh.quick_button(name))
             col = DIM if closing else WHITE
-            glyph(s, 'refresh' if name == 'restart' else 'close', x + 18, y + 18, 22, col)
-            label = {'restart': 'Restarting…', 'close': 'Closing…'}[name] if busy else name.capitalize()
-            s.text(label, x + 54, y + 19, w - 96, 16, True, col)
+            glyph(s, 'refresh' if name == 'restart' else 'close', x + 18, y + (h - 22) / 2, 22, col)
+            label = {'restart': ('Restart game', 'Restarting…'), 'close': ('Close game', 'Closing…')}[name][busy]
+            s.text(label, x + 52, y + (h - 20) / 2, w - 58, 16, True, col)
             if on and not closing:
                 held(s, x, y, w, h, 22)
         elif kind == 'profile':
             profile_button(s, name[2:], x, y, w, h, on)
         elif kind == 'wide':
             wide_tile(s, 'output', 'Sound output', sys.sink_label(), x, y, w, h, on)
+        elif kind == 'about':
+            profile_effects(s, focus[2:] if focus and focus.startswith('p-') else sh.profiles.current, x, y, w, h)
         elif kind == 'info':
             tile_box(s, x, y, w, h)
+            s.box(x + 6, y - 13, 7, 7, 3.5, ACCENT)  # what the chip does now, not what a profile allows
+            s.text('Live', x + 18, y - 19, 70, 13, True, MUTED)
             perf = sys.perf or {}
             heat = lambda key: perf[key].replace(' °C', '°') if perf.get(key) else ''
             stats = [(label, ' · '.join(filter(None, (perf.get(chip + '_clock'), heat(chip + '_temp')))) or '—')
@@ -1304,12 +1620,10 @@ def paint_quick(s, active=True):
             if name == 'resume':  # the Now Playing module behind both buttons
                 now_playing(s, QX, y - 17)
             round_button(s, name, x, y, w, h, on)
-        hit(s, x, y, w, h, 'quick', name)
+        if kind not in ('info', 'about'):
+            hit(s, x, y, w, h, 'quick', name)
     if active:
-        p = PROFILES[ui.profile]
-        hint(s, [('▲ ▼', 'Adjust'), (p['accept'], 'Done')] if sh.quick_adjust else
-             [(p['accept'], {'restart': 'Restart', 'close': 'Close', 'fps': 'Adjust', 'volume': 'Adjust', 'resume': 'Resume',
-                             'output': 'Choose'}.get(focus, 'Use ' + PROFILE_NAMES[focus[2:]] if focus.startswith('p-') else 'Switch')), (p['back'], 'Back'), (p['guide'], 'Menu')], 676, QX + 2, force=True)
+        button_bar(s, *(('accept', 'back', 'move', 'updown') if sh.quick_adjust else ('accept', 'back', 'view')), y=676, x=QX + 2, force=True)
 
 
 def time_due(sh):
@@ -1322,7 +1636,7 @@ def sh_overlay_label(level):
 
 
 def paint_menu(s):
-    """The main menu: the same panel and tiles as Quick Access, pulled out from the left."""
+    """Apps: the same panel and tiles as the Quick Menu, pulled out from the left."""
     ui, sh = s.ui, s.ui.shell
     s.box(10, 10, 1270 - (QX - 20), 700, 28, PANEL)
     hit(s, 450, 0, 830, 720, 'outside')
@@ -1352,12 +1666,7 @@ def paint_menu(s):
             else:
                 power_button(s, name, x, y, w, h, on)
         hit(s, x, y, w, h, 'menu', i)
-    p = PROFILES[ui.profile]
-    verb = {'desktop': 'Desktop', 'sleep': 'Sleep', 'restart': 'Restart', 'shutdown': 'Shut down'}.get(items[cur][0])
-    hint(s, [('◀ ▶ ▲ ▼', 'Move'), (p['accept'], 'Done')] if moving else
-         [(p['accept'], verb), (p['back'], 'Close')] if verb else
-         [(p['consoles'], 'Move'), (p['alt'], 'Search'), (p['back'], 'Close')] if items[cur][1] == 'app' else
-         [(p['back'], 'Close'), (p['alt'], 'Search'), (p['view'], 'Quick Access')], 676, MX + 2, force=True)
+    button_bar(s, *(('accept', 'move') if moving else ('accept', 'back', 'view')), y=676, x=MX + 2, force=True)
 
 
 def text_line(s, text, caret, x, y, w, size):
@@ -1467,9 +1776,6 @@ def paint_found(s):
             caption = '  ·  '.join(filter(None, (caption, str(it['game'].get('year') or ''), genre(it['game']))))
         s.text(caption, MX + 64, y + 30, 322, 12, col=MUTED)
         hit(s, MX, y, 396, 54, 'found', i)
-    p = PROFILES[ui.profile]
-    hint(s, [(p['accept'], 'Open'), (p['shoulder'], 'Type'), (p['back'], 'Back')] if f['focus'] == 'list' else
-         [*([] if e.text and f['focus'] == 'keys' else [(p['shoulder'], 'Type')]), (p['more'], 'Results'), (p['back'], 'Back')], 676, MX + 2, force=True)
 
 
 ICONS = {}
@@ -1513,10 +1819,7 @@ def paint_finder_keys(s):
         hit(s, x, y, 191, 56, 'findtile', i)
     suggestions(s, f['entry'], 474, 387, 776)
     key_grid(s, f['entry'], 468, 429, 788, 'findkey', f['focus'] == 'keys', 48)
-    p = PROFILES[ui.profile]
-    hint(s, [(p['accept'], 'Clear' if tiles[min(f['tile'], len(tiles) - 1)][0] == 'clear' else 'Choose'), (p['consoles'], 'Reset'),
-             (p['back'], 'Keyboard')] if f['focus'] == 'filters' else
-         [(p['accept'], 'Type'), (p['alt'], 'Delete'), (p['consoles'], 'Space'), (p['page'], 'Move cursor'), ('▲', 'Filters')], 676, 474, force=True)
+    button_bar(s, 'accept', 'back', 'view', *(() if f['focus'] == 'keys' and f['entry'].text else ('shoulder',)), y=676, x=474, force=True)
 
 
 def swatch(s, theme, x, y):
@@ -1536,7 +1839,10 @@ def paint_pick(s):
     h = 150 + visible * 52
     y0 = (720 - h) / 2
     s.box(340, y0, 600, h, 20, PANEL)
-    s.text(p['title'], 372, y0 + 26, 540, 24, True)
+    size = 24
+    while size > 17 and measure(s, p['title'], size, True) > 536:
+        size -= 1
+    s.text(p['title'], 372, y0 + 26, 540, size, True)
     if p['detail']:
         s.text(p['detail'], 372, y0 + 60, 540, 15, col=MUTED)
     start = max(0, min(p['cursor'] - 3, len(opts) - visible))
@@ -1565,8 +1871,7 @@ def paint_pick(s):
         hit(s, 356, y, 568, 46, 'pick', i)
     if len(opts) > visible:
         rtext(s, f"{p['cursor'] + 1} / {len(opts)}", 906, y0 + h - 34, 14, True, MUTED)
-    pr = PROFILES[ui.profile]
-    hint(s, [(pr['accept'], 'Choose'), (pr['back'], 'Cancel')], y0 + h - 34, 372)
+    button_bar(s, 'accept', 'back', y=y0 + h - 34, x=372, force=True)
 
 
 def paint_keyboard(s):
@@ -1584,15 +1889,18 @@ def paint_keyboard(s):
         s.text(e.hint, 78, top + 57, 1100, 18, col=DIM)
     suggestions(s, e, 56, 378, 1168)
     key_grid(s, e, *((400, 424, 480) if e.digits else (50, 422, 1180)), 'key', True)
-    p = PROFILES[ui.profile]
-    extra = [(p['shoulder'], 'Show PIN' if e.digits else 'Show password')] if e.secret else []
-    hint(s, [(p['accept'], 'Done' if e.on_key_done() else 'Type'), (p['alt'], 'Delete'), *([] if e.digits else [(p['consoles'], 'Space')]),
-             (p['page'], 'Move cursor'),
-             (p['more'], 'To Done' if sh.entry_long() else 'Done'),
-             (p['back'], 'Close' if e.on_done is None else 'Cancel'), *extra], 684, force=True)
+    if e.secret:  # what the shoulder buttons do while a password or PIN is typed
+        label = ('Show' if not e.reveal else 'Hide') + (' PIN' if e.digits else ' password')
+        w = key_glyphs(s, PROFILES[ui.profile]['shoulder'], 1010, top + 16, 22) or 0
+        s.text(label, 1018 + w, top + 17, 180, 15, col=MUTED)
+    button_bar(s, 'accept', 'back', force=True)
 
 
 def key_grid(s, e, x0, y0, width, kind, active, pitch=50):
+    p = PROFILES[s.ui.profile]
+    twin = {'⌫': p['alt'], 'Space': p['consoles'], **({'Done': p['more']} if kind == 'key' else {})}
+    if not e.digits:
+        twin.update(zip('◀▶', p['page'].split(' / ')))
     i = 0
     for r, keys in enumerate(e.rows()):
         unit = width / sum(map(e.width, keys))
@@ -1609,7 +1917,7 @@ def key_grid(s, e, x0, y0, width, kind, active, pitch=50):
             col = INK if on else ON_ACCENT if lit else WHITE
             label = e.label(key)
             if key in '◀▶':
-                cx, cy, d = x + w / 2, y + h / 2, 7 if key == '▶' else -7
+                cx, cy, d = x + w / 2 + (18 if key in twin and w > 80 else 0), y + h / 2, 7 if key == '▶' else -7
                 s.c.new_path()
                 s.c.move_to(cx - d, cy - 9)
                 s.c.line_to(cx + d, cy)
@@ -1618,7 +1926,7 @@ def key_grid(s, e, x0, y0, width, kind, active, pitch=50):
                 s.c.set_source_rgba(*col)
                 s.c.fill()
             elif key == '⌫':  # drawn: not every font has it
-                cx, cy = x + w / 2, y + h / 2
+                cx, cy = x + w / 2 + (10 if key in twin else 0), y + h / 2
                 s.c.new_path()
                 for dx, dy in ((-12, 0), (-5, -8), (12, -8), (12, 8), (-5, 8)):
                     s.c.line_to(cx + dx, cy + dy)
@@ -1631,7 +1939,12 @@ def key_grid(s, e, x0, y0, width, kind, active, pitch=50):
                 s.c.stroke()
             else:
                 size = 15 if special else 19
-                ctext(s, label, x + w / 2, y + h / 2 - size * .67 * s.tscale, size, True, col)
+                ctext(s, label, x + w / 2 + (14 if key in twin and w > 92 else 0), y + h / 2 - size * .67 * s.tscale, size, True, col)
+            if key in twin and w > 80:  # the button that does the same
+                token = twin[key]
+                import padart
+                padart.draw_glyph(s.c, token, x + 12, y + h / 2 - 10, 20, (*(BG if on else DIM)[:3], .9 if on else .55), (*(WHITE)[:3], 1), ACCENT[:3])
+                s.c.new_path()
             hit(s, x + 3, y, w - 6, h, kind, i)
             i += 1
             x += w
@@ -1703,9 +2016,7 @@ def paint_saves(s, active=True):
     if sh.saves is not None and not rows:
         s.text('No saves found for this console.', 56, 220, 800, 20, True, MUTED)
     if active:
-        p = PROFILES[ui.profile]
-        hint(s, [(p['accept'], 'Manage'), (p['shoulder'], 'Console'), (p['alt'], 'Back up all shown'),
-                 (p['back'], 'Control Panel')])
+        button_bar(s, *ALL_BUTTONS)
 
 
 # ----- theme colour editor -----
@@ -1751,8 +2062,7 @@ def paint_color(s):
         s.box(kx - 9, y + 20, 18, 26, 9, (1, 1, 1, 1))
         if on:
             s.box(kx - 11, y + 18, 22, 30, 11, ACCENT, 2.5)
-    p = PROFILES[ui.profile]
-    hint(s, [('▲ ▼', 'Choose'), ('◀ ▶', 'Change'), (p['accept'], 'Keep'), (p['back'], 'Undo')], 548, 362, force=True)
+    button_bar(s, 'accept', 'back', 'move', y=548, x=362, force=True)
 
 
 # ----- manual date and time -----
@@ -1776,8 +2086,7 @@ def paint_timeedit(s):
             s.text('▲', x + (w - 12) / 2 - 7, 302, 20, 12, True, ACCENT)
             s.text('▼', x + (w - 12) / 2 - 7, 400, 20, 12, True, ACCENT)
         x += w + (18 if i == 2 else 0)
-    p = PROFILES[ui.profile]
-    hint(s, [('◀ ▶', 'Field'), ('▲ ▼', 'Change'), (p['accept'], 'Set'), (p['back'], 'Cancel')], 462, 362, force=True)
+    button_bar(s, 'accept', 'back', 'move', y=462, x=362, force=True)
 
 
 # ----- the controller: realistic art in Settings and full screen -----
@@ -1986,30 +2295,73 @@ def paint_splash(s, splash):
 
 
 # ----- the Consoles tab and a game's sheets -----
-def paint_consoles(s):
+def console_layout():
+    """(width, height of the picture, height) of a console's card, and the space between two."""
+    w = (1200 - 14 * (CONSOLE_COLS - 1)) / CONSOLE_COLS
+    return w, 152, 152 + round(60 * text_room()), 14
+
+
+def console_card(s, key, x, y, w, art, h, selected):
+    """A console's avatar with its name and how many games there are."""
     ui = s.ui
-    s.hits = []
+    many = len(ui.groups.get(key, {}).get('games', []))
+    s.box(x, y, w, h, 14, SEL if selected else CARD)
+    icon = s.pic(ui.consoles.icon(key), False)
+    s.c.save()
+    s.box(x, y, w, h, 14, None)
+    s.c.clip()
+    if icon:
+        s.image(icon, x, y, w, art, 0, rise=.62)
+    else:
+        glyph(s, 'consoles', x + w / 2 - 28, y + art / 2 - 28, 56, MUTED)
+    if not many:
+        s.box(x, y, w, art, 0, scrim(.45))
+    s.c.restore()
+    name = ui.console_name(key)
+    size = 13 if measure(s, name, 15, True) > w - 22 else 15
+    two = measure(s, name, size, True) > w - 22
+    s.text(name, x + 12, y + art + (4 if two else 9), w - 20, size, True, lines=2)
+    s.text('  ·  '.join(filter(None, (f'{many:,} game' + ('' if many == 1 else 's') if many else 'No games', ui.consoles.value(key, 'year')))),
+           x + 12, y + art + (39 if two else 32) * text_room(), w - 20, 12, col=MUTED)
+    if selected:
+        ring(s, x, y, w, h, 14)
+    else:
+        s.box(x, y, w, h, 14, (*DIM[:3], .35), 1)
+
+
+def paint_consoles(s, active=True):
+    ui, sh = s.ui, s.ui.shell
     backdrop(s)
     top_bar(s, 'consoles')
-    choices = ui.choices()
-    per = 15
-    start = ui.cursor // per * per
-    for j, (name, detail, key) in enumerate(choices[start:start + per]):
-        x, y = 48 + j % 3 * 400, 88 + j // 3 * 114
-        on = ui.cursor == start + j
-        tile_box(s, x, y, 384, 100, on)
-        icon = s.pic(s.ui.consoles.icon(key), False)
-        if icon:
-            s.image(icon, x + 14, y + 14, 72, 72, 12, contain=True)
-        else:
-            glyph(s, 'consoles', x + 30, y + 32, 38, MUTED)
-        s.text(name, x + 104, y + 20, 264, 18, True, lines=2 if measure(s, name, 18, True) > 264 else 1)
-        s.text(detail, x + 104, y + 68, 264, 13, col=MUTED)
-        hit(s, x, y, 384, 100, 'choice', start + j)
-    if len(choices) > per:
-        rtext(s, f'{start // per + 1} / {(len(choices) + per - 1) // per}', 1232, 684, 15, True, MUTED)
-    p = PROFILES[ui.profile]
-    hint(s, [(p['accept'], 'Open'), (p['more'], 'Console settings'), (p['alt'], 'Edit tile'), (p['shoulder'], 'Tabs'), (p['back'], 'Back')])
+    focus = active and sh.top_on != 'consoles'
+    w, art, h, gap = console_layout()
+    places, heads, y = [], [], 0
+    for title, keys in sh.console_sections():
+        heads.append((title, f'{len(keys)}', y))
+        y += 36
+        for i, key in enumerate(keys):
+            places.append((key, 40 + i % CONSOLE_COLS * (w + gap), y + i // CONSOLE_COLS * (h + gap)))
+        y += -(-len(keys) // CONSOLE_COLS) * (h + gap) + 14
+    at = next((top for key, _, top in places if key == sh.con_key), 0)
+    view = 660 - 78
+    oy = sh.ease('con_y', max(0, min(at - 36 - (view - h - 36) * .35, y - view)) if at > 40 else 0)
+    clip(s, 0, 72, 1280, 648)
+    for title, many, top in heads:
+        if -40 < top - oy < 720:
+            s.box(42, 84 + top - oy, 3.5, 19, 1.7, ACCENT)
+            s.text(title, 56, 82 + top - oy, 600, 18, True)
+            s.text(many, 66 + measure(s, title, 18, True), 85 + top - oy, 100, 15, col=MUTED)
+    for key, x, top in places:
+        top += 82 - oy
+        if 72 - h < top < 720:
+            console_card(s, key, x, top, w, art, h, focus and key == sh.con_key)
+            hit(s, x, top, w, h, 'console', key)
+    s.c.restore()
+    if not places:
+        s.text('No consoles yet', 56, 260, 800, 30, True)
+    fill_gradient(s, 0, 656, 1280, 64, 0, 656, 0, 676, [(0, bg(0)), (1, bg(1))])
+    if active:
+        button_bar(s, *ALL_BUTTONS)
 
 
 SHEET_TITLES = {'launch-mode': 'How do you want to play?', 'launch-default': 'Make this the default?',
@@ -2074,10 +2426,8 @@ def paint_sheet(s):
     if total > view:
         bar = max(40, view * view / total)
         s.box(x + w - 10, top + (view - bar) * oy / (total - view), 4, bar, 2, (*MUTED[:3], .5))
-    p = PROFILES[ui.profile]
-    r = rows[ui.cursor] if rows else None
-    hint(s, [(p['accept'], (r['do'] or ('Choose' if r['kind'] == 'choice' else 'Open')) if r else 'Select'),
-             ('▲ ▼', 'Move'), (p['back'], 'Back')], y + h - 30, x + 26, force=True)
+    button_bar(s, 'accept', 'back', y=y + h - 30, x=x + 26, force=True)
 
 
+import control_paint  # noqa: E402
 import people_paint  # noqa: E402  (it draws with the helpers above)

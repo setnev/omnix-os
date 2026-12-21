@@ -1,4 +1,4 @@
-"""Control Panel › Storage › Network drives. Pages of Shell; drives.py does the work."""
+"""Control Center › Storage › Network drives. Pages of Shell; drives.py does the work."""
 import threading
 from pathlib import Path
 

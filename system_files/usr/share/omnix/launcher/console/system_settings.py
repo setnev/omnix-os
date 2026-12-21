@@ -2,6 +2,7 @@
 
 Everything runs the system's own command-line tools in worker threads (never blocking the interface) and reports
 back through the main loop. No desktop applications are opened."""
+import collections
 import json
 import os
 import re
@@ -106,6 +107,8 @@ class SystemSettings:
         self.info = []
         self.after_updates = []
         self.perf = {}
+        self.perf_past = collections.deque(maxlen=40)  # the numbers behind it, for the pictures on Performance
+        self.perf_seen = 0
         self.time = {}
         self.storage = {}
         self.zone_list = []
@@ -338,6 +341,8 @@ class SystemSettings:
                 elif kind == 'ethernet':
                     result['wired'].append({'device': dev, 'state': state, 'connection': conn,
                                             **ip_details(dev, conn)})
+            _, online = run(['nmcli', 'networking', 'connectivity'])  # what NetworkManager found itself
+            result['internet'] = online.strip()
             _, radio = run(['nmcli', 'radio', 'wifi'])
             result['wifi_on'] = radio.strip() == 'enabled'
             result['wifi'] = {}
@@ -462,7 +467,7 @@ class SystemSettings:
         return f'{fps} FPS' if fps else 'No limit'
 
     def sample_perf(self):
-        """Live readings for Quick Access (cheap sysfs reads)."""
+        """Live readings for the Quick Menu (cheap sysfs reads)."""
         perf = {}
         drm = next(Path('/sys/class/drm').glob('card*/device/gpu_busy_percent'), None)
         if drm:
@@ -504,8 +509,17 @@ class SystemSettings:
             perf['load'] = f'{load:.1f}'
         except OSError:
             pass
+        now = time.monotonic()
+        if now - self.perf_seen > 6:  # from another visit: a line through both would not be true
+            self.perf_past.clear()
+        self.perf_seen = now
+        first = lambda key, at=0: float(perf[key].replace('/', ' ').split()[at]) if key in perf else None
+        self.perf_past.append({'temp': first('gpu_temp'), 'mhz': first('gpu_clock'), 'ram': first('ram'), 'ram_total': first('ram', 1)})
         self.perf = perf
         return perf
+
+    def load_performance(self):
+        self.load_updates()  # it also tells about the graphics units
 
     # ----- updates -----
     def load_updates(self, then=None):

@@ -39,116 +39,111 @@ def scroll(top, row, visible):
     return top
 
 
-def prompts(screen, parts, y, x=72):
-    from shell_paint import hint  # shell_paint imports shell, which loads after this module
-    hint(screen, parts, y, x, force=True)
+def favorite_bar(fav):
+    """What can be changed above the games: [(name, label, value)]."""
+    return [('layout', 'Layout', LAYOUTS[fav.layout]), ('sort', 'Sort', SORTS[fav.sort])]
 
 
-def _cover(s, game, x, y, size, selected, r=12):
-    art = game.get('art', {})
-    s.box(x, y, size, size, r, (.10, .13, .19, .97))
-    pic = s.pic(art.get('covers') or art.get('miximages') or art.get('screenshots'), False)
-    if pic:
-        s.image(pic, x, y, size, size, r, contain=True)
-    else:
-        s.text(game['name'], x + 8, y + 12, size - 16, 14 if size > 90 else 12, True, lines=4)
-    if selected:
-        s.box(x - 3, y - 3, size + 6, size + 6, r + 3, (.96, .98, 1, 1), 2.6)
-
-
-def _footer(s, ui, p, extra):
-    prompts(s, [(p['accept'], 'Play'), (p['more'], 'Game options'), (p['alt'], 'Layout'), (p['consoles'], 'Sort'),
-                *extra, (p['back'], 'Back')], 670)
-    s.hit(55, 655, 250, 60, ('back',))
-
-
-def paint_favorites(s, p):
+def paint_favorites(s, active=True):
+    import shell_paint as P  # it imports shell, which loads after this module
     ui = s.ui
-    fav = ui.favorites
+    fav, sh = ui.favorites, ui.shell
     items = ui.favorite_items()
-    white, soft = (.96, .98, 1, 1), (.74, .81, .9, 1)
-    from shell_paint import backdrop, top_bar
-    remap, s.remap = s.remap, False
-    backdrop(s)
-    top_bar(s, 'favorites')
-    s.remap = remap
-    count = f'{len(items):,} game' + ('' if len(items) == 1 else 's')
-    s.text(f'{count}   ·   Layout: {LAYOUTS[fav.layout]}   ·   Sort: {SORTS[fav.sort]}', 70, 88, 1100, 18, col=soft)
-    manual = [(p['shoulder'], 'Move' if fav.sort == 'manual' else 'Tabs')]
-    _footer(s, ui, p, manual)
+    P.backdrop(s)
+    P.top_bar(s, 'collections')
+    s.text('Favorites', 56, 78, 400, 26, True)
+    s.text(f'{len(items):,} game' + ('' if len(items) == 1 else 's'), 68 + P.measure(s, 'Favorites', 26, True), 88, 300, 16, col=P.MUTED)
+    x = 1232
+    for i, (_, label, value) in reversed(list(enumerate(favorite_bar(fav)))):
+        on = active and ui.fav_focus == 'bar' and i == ui.fav_bar
+        w = P.measure(s, label, 14, True) + P.measure(s, value, 15, True) + 46
+        x -= w
+        s.box(x, 76, w, 38, 10, P.FOCUS if on else P.RAISED)
+        s.text(label, x + 14, 86, w, 14, True, (*P.INK[:3], .7) if on else P.MUTED)
+        s.text(value, x + 26 + P.measure(s, label, 14, True), 85, w, 15, True, P.INK if on else P.WHITE)
+        s.hit(x, 76, w, 38, ('favbar', i))
+        x -= 12
+    if active:
+        P.button_bar(s, *(('accept', 'back', 'move') if ui.fav_moving else P.ALL_BUTTONS))
     if not items:
-        s.text('No favorites yet.', 70, 260, 1100, 30, True)
-        s.text(f'Select a game, press {p["more"]} for its options and choose Add to favorites.', 70, 310, 1100, 20, col=soft)
+        s.text('No favorites yet', 56, 250, 1100, 30, True)
+        s.text('Select a game, press Options and choose Add to favorites.', 58, 298, 1100, 18, col=P.MUTED)
         return
     cur = min(ui.fav_cursor, len(items) - 1)
     rows = favorite_rows(fav.layout, [system for system, _ in items])
-    top = ui.fav_top
-    layout = fav.layout
+    top, layout = ui.fav_top, fav.layout
+    here = cur if active and ui.fav_focus == 'grid' and not sh.top_on else -1
+
+    def card(i, x, y, size, r=12):
+        game = items[i][1]
+        s.box(x, y, size, size, r, P.CARD)
+        pic = s.pic(P.art_of(game, 'covers', 'miximages', 'screenshots'), False)
+        if pic:
+            s.image(pic, x, y, size, size, r, contain=True)
+        else:
+            s.text(game['name'], x + 8, y + 12, size - 16, 14 if size > 90 else 12, True, lines=4)
+        if i == here:
+            P.ring(s, x, y, size, size, r)
+            if ui.fav_moving:
+                P.ctext(s, '◀  ▶', x + size / 2, y + size - 26, 18, True, P.ACCENT)
     if layout == 'strip':
         page = cur // 6 * 6
-        x = 70
-        for i, (system, game) in enumerate(items[page:page + 6], page):
-            sel = i == cur
-            size = 150 if sel else 120
-            _cover(s, game, x, 150 if sel else 165, size, sel)
+        x = 56
+        for i in range(page, min(len(items), page + 6)):
+            size = 150 if i == cur else 120
+            card(i, x, 150 if i == cur else 165, size)
             s.hit(x, 150, size, size, ('fav', i))
             x += size + 18
-        s.text(f'{cur + 1:,} / {len(items):,}', 72, 320, 300, 16, col=soft)
+        s.text(f'{cur + 1:,} / {len(items):,}', 58, 320, 300, 16, col=P.MUTED)
         system, game = items[cur]
-        s.text(ui.console_name(system), 72, 355, 900, 18, True, (.80, .88, .98, 1))
-        s.text(game['name'], 70, 383, 1100, 44, True, lines=2)
+        s.text(ui.console_name(system).upper(), 58, 355, 900, 15, True, P.ACCENT)
+        s.text(game['name'], 56, 379, 1100, 42, True, lines=2)
         last, played = fav.stats(system, game)
         facts = '   ·   '.join(filter(None, (game.get('genre', ''), game.get('year', ''), ui.storage_status(system, game),
                                              ago(last), f'{played} plays' if played > 1 else '')))
-        s.text(facts, 72, 488, 1120, 17, col=soft)
-        s.text(' '.join(game.get('description', '').split()), 72, 520, 1100, 17, col=(.86, .89, .94, 1), lines=3)
+        s.text(facts, 58, 488, 1120, 17, col=P.MUTED)
+        s.text(' '.join(game.get('description', '').split()), 58, 520, 1100, 17, lines=3)
         return
     if layout == 'list':
         for r in range(top, min(len(rows), top + VISIBLE['list'])):
             i = rows[r][0]
             system, game = items[i]
-            y = 140 + (r - top) * 62
-            sel = i == cur
-            s.box(66, y, 1148, 56, 10, (.21, .28, .37, 1) if sel else (.06, .08, .12, 1))
-            if sel:
-                s.box(64, y - 2, 1152, 60, 12, (.84, .92, 1, 1), 2)
-            art = game.get('art', {})
-            pic = s.pic(art.get('covers') or art.get('miximages') or art.get('screenshots'), False)
+            y = 136 + (r - top) * 64
+            s.box(54, y, 1172, 58, 12, P.SEL if i == here else P.CARD)
+            if i == here:
+                P.ring(s, 54, y, 1172, 58, 12)
+            pic = s.pic(P.art_of(game, 'covers', 'miximages', 'screenshots'), False)
             if pic:
-                s.image(pic, 76, y + 5, 46, 46, 6, contain=True)
-            s.text(game['name'], 136, y + 6, 480, 20, True)
-            s.text(ui.console_name(system), 137, y + 31, 470, 15, col=soft)
-            s.text(ui.storage_status(system, game), 640, y + 17, 330, 15, col=soft)
+                s.image(pic, 64, y + 6, 46, 46, 6, contain=True)
+            s.text(game['name'], 126, y + 7, 480, 19, True)
+            s.text(ui.console_name(system), 127, y + 32, 470, 14, col=P.MUTED)
+            s.text(ui.storage_status(system, game), 640, y + 19, 330, 15, col=P.MUTED)
             last, played = fav.stats(system, game)
-            s.text(ago(last) + (f' · {played} plays' if played > 1 else ''), 990, y + 17, 215, 15, col=soft)
-            s.hit(66, y, 1148, 56, ('fav', i))
+            s.text(ago(last) + (f' · {played} plays' if played > 1 else ''), 1000, y + 19, 215, 15, col=P.MUTED)
+            s.hit(54, y, 1172, 58, ('fav', i))
         return
     if layout == 'grid':
         for r in range(top, min(len(rows), top + VISIBLE['grid'])):
             for c, i in enumerate(rows[r]):
                 system, game = items[i]
-                x, y = 82 + c * 190, 145 + (r - top) * 250
-                sel = i == cur
-                _cover(s, game, x, y, 160, sel)
-                s.text(game['name'], x, y + 168, 160, 15, True, white if sel else (.86, .9, .96, 1), lines=2)
-                s.text(ui.console_name(system), x, y + 208, 160, 13, col=soft)
-                s.hit(x, y, 160, 220, ('fav', i))
+                x, y = 56 + c * 202, 140 + (r - top) * 252
+                card(i, x, y, 168)
+                s.text(game['name'], x, y + 178, 168, 15, True, P.WHITE if i == here else P.MUTED, lines=2)
+                s.text(ui.console_name(system), x, y + 218, 168, 13, col=P.MUTED)
+                s.hit(x, y, 168, 230, ('fav', i))
         return
     # Grouped by console: a heading per console, its games in rows below.
-    y = 140
-    shown = None
+    y, shown = 136, None
     for r in range(top, min(len(rows), top + VISIBLE['grouped'])):
         system = items[rows[r][0]][0]
         if system != shown:
-            s.text(ui.console_name(system), 72, y, 800, 19, True, (.80, .88, .98, 1))
+            s.text(ui.console_name(system), 58, y, 800, 18, True, P.ACCENT)
             y += 30
             shown = system
         for c, i in enumerate(rows[r]):
-            game = items[i][1]
-            x = 76 + c * 124
-            sel = i == cur
-            _cover(s, game, x, y, 100, sel, 10)
+            x = 60 + c * 124
+            card(i, x, y, 100, 10)
             s.hit(x, y, 100, 100, ('fav', i))
         y += 116
     system, game = items[cur]
-    s.text(game['name'] + '   ·   ' + ui.console_name(system), 72, 622, 1100, 19, True)
+    s.text(game['name'] + '   ·   ' + ui.console_name(system), 58, 628, 1100, 18, True)

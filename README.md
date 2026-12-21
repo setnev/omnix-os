@@ -14,14 +14,39 @@ A console operating system for the **AMD/ASRock BC-250**, the mining board with 
 
 Bazzite's kernel, graphics drivers, Steam, Gaming Mode and desktop are unchanged.
 
+<p align="center"><img src="assets/screenshots/home.png" alt="The Omnix home screen" width="860"></p>
+
+## Why Omnix
+
+I wanted my own game system, without compromises. I like how Bazzite connects to my Steam library, but I was not happy
+with the default launcher, and it gave me no way to manage my emulation library. So I built a game console from scratch:
+Bazzite Linux as the base, and my own launcher on top of it that also manages the system underneath. That way I keep Steam,
+and I did not have to write my own drivers for the BC-250's graphics processor.
+
+## Screenshots
+
+These pictures come from the launcher running on a BC-250, with a **made-up demo library**: the games, covers and console
+pictures are invented and drawn by a script. Omnix comes without games.
+
+| | |
+|---|---|
+| ![Library](assets/screenshots/library.png) **Library**: every game, filtered by console, genre and more | ![Game page](assets/screenshots/game-page.png) **Game page**: play time, availability and options |
+| ![Consoles](assets/screenshots/consoles.png) **Consoles**: a tile for each system | ![Collections](assets/screenshots/collections.png) **Collections**: favorites, recently played, available offline |
+| ![Quick Menu](assets/screenshots/quick-menu.png) **Quick Menu**: performance profile, volume, Wi-Fi, also during a game | ![Start menu](assets/screenshots/start-menu.png) **Apps**: Steam, the desktop, downloads, switch user, power |
+| ![Control Center](assets/screenshots/control-center.png) **Control Center**: the whole console at a glance | ![Performance](assets/screenshots/performance.png) **Performance**: live readings and the Retro, Modern and Next-Gen profiles |
+| ![Who's playing?](assets/screenshots/whos-playing.png) **Who's playing?**: a profile for each person | ![User profiles](assets/screenshots/user-profiles.png) **User profiles**: administrators, limits by ESRB rating |
+| ![Keyboard](assets/screenshots/keyboard.png) **On-screen keyboard** for the controller | ![Personalize](assets/screenshots/personalize.png) **Personalize**: themes, colours, fonts, text size |
+| ![Light theme](assets/screenshots/light-theme.png) **Omnix Light**, one of the built-in themes | |
+
 > [!WARNING]
 > **Early version.** The image builds and passes its checks, and the launcher and the hardware settings run every day on one
 > BC-250. **The finished image itself has not been started on a real board yet.** See [STATUS.md](STATUS.md) for what was tested.
 > Keep a backup and a Bazzite USB stick at hand. You use this at your own risk.
 
-**Contents:** [What you need](#what-you-need) · [Install](#install) · [First start](#first-start) ·
+**Contents:** [Why](#why-omnix) · [Screenshots](#screenshots) · [What you need](#what-you-need) · [Install](#install) · [First start](#first-start) ·
 [BC-250 settings](#turn-on-the-bc-250-settings) · [40 compute units](#optional-all-40-compute-units) · [Games](#add-games) ·
-[Update](#update) · [Go back](#go-back-or-remove-omnix) · [Problems](#problems) · [Build your own](#change-it-or-build-it-elsewhere)
+[Update](#update) · [Go back](#go-back-or-remove-omnix) · [Problems](#problems) · [Build your own](#change-it-or-build-it-elsewhere) ·
+[Support](#support-and-contributions)
 
 ## What you need
 
@@ -246,9 +271,19 @@ sudo podman load -i /var/tmp/omnix.tar && rm /var/tmp/omnix.tar                 
 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) explains the design and how to move to a newer Bazzite.
 Help is welcome, most of all [reports from other boards](../../issues/new/choose).
 
+## Support and contributions
+
+- **Free for anyone to use**, as long as the original author is credited (see [Licence](#licence-and-thanks)).
+- **You may fork it, but you support your own fork.** Only official updates from this repository are supported, and only
+  their bugs get fixed.
+- **Found a bug?** [Submit a bug report](../../issues/new/choose). I will look into it and fix it as needed.
+- **Pull requests** are checked and tested before they are merged, and their authors are credited for the fixes.
+  See [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Licence and thanks
 
-The code is under the [Apache License 2.0](LICENSE), except where a file says otherwise (the wake module is GPL-2.0). The OMNIX name and logos are
+Omnix is open source. The code is under the [Apache License 2.0](LICENSE), except where a file says otherwise (the wake module is
+GPL-2.0). If you use or share it, keep the credit to its original author as the [NOTICE](NOTICE) file asks. The OMNIX name and logos are
 [not part of that licence](docs/THIRD-PARTY.md#omnix-name-and-artwork). Omnix stands on the work of
 [Universal Blue and Bazzite](https://github.com/ublue-os/bazzite), [duggasco](https://github.com/duggasco/bc250-40cu-unlock),
 [filippor](https://github.com/filippor/cyan-skillfish-governor), the [BC-250 documentation](https://github.com/elektricM/amd-bc250-docs) and

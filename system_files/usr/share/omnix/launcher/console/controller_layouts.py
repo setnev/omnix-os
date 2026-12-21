@@ -96,7 +96,7 @@ def host_label(control, family):
     if control == 'l3':
         return {'Nintendo': 'Left stick press', 'PlayStation': 'L3'}.get(family, 'LS press')
     if control == 'guide':
-        return {'Xbox': 'Xbox', 'PlayStation': 'PS', 'Nintendo': 'Home', '8BitDo': 'Home'}.get(family, 'Guide')
+        return {'Xbox': 'Xbox', 'PlayStation': 'PS', 'Nintendo': 'Home', '8BitDo': 'Heart'}.get(family, 'Guide')
     return labels.get(control, control.upper())
 
 

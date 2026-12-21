@@ -13,6 +13,7 @@ gi.require_version('Gtk','3.0')
 from gi.repository import Gtk, Gdk, Gio, GLib
 import people
 import drives
+from shell_data import OFFLINE
 from library import CACHE, INDEX, TOOLS, compatible_backend, console_definitions, refresh
 from prepare import prepare, FORMATS, requires_extraction
 from gamepad import listen, PROFILES, PADDLE_ACTIONS, PADDLE_DEFAULTS, PS5_ACTIONS
@@ -30,8 +31,8 @@ from console_preferences import console_preferences, effective_bindings, load_pr
 from console_settings import ConsoleSettings
 from emulator_preferences import graphics_values
 from media_validation import validate_image
-from library_prefs import Favorites, LaunchPrefs, MODES, MODE_ORDER, ago, mode_label
-from library_screens import VISIBLE, favorite_rows, row_of, scroll
+from library_prefs import Favorites, LAYOUTS, LaunchPrefs, MODES, SORTS, MODE_ORDER, ago, mode_label
+from library_screens import VISIBLE, favorite_bar, favorite_rows, row_of, scroll
 from shell import BASE_PAGES, PAGES, Shell, row
 from feel import Feel
 from splash import Splash, STEAM_LIMIT
@@ -56,7 +57,7 @@ class Console(Gtk.Application):
         self.card_update=False
         self.card_matches=[]
         self.card_parent='properties'
-        self.drive_watch=0;self.drive_notice=False;self.drives_gone=None
+        self.drive_watch=0;self.drive_notice=False;self.drives_gone=None;self.drives_checked=0;self.drives_checking=False;self.drives_told=False;self.drives_why=None;self.last_action=0
         self.running=None;self.auto_key=None;self.raw_groups={};self.property_game=None
         self.os_controls=OSControls(self);self.profile='8BitDo';self.controller_name='Controller'
         self.active_pad=None
@@ -65,8 +66,9 @@ class Console(Gtk.Application):
         self.console_preferences=load_preferences()
         self.console_settings=ConsoleSettings(self)
         self.center_from_game=False
-        self.launch=LaunchPrefs();self.favorites=Favorites();self.game_index={}
+        self.launch=LaunchPrefs();self.favorites=Favorites();self.game_index={};self.known_games=set();self.offline_games=set();self.back_games=set();self.back_at=-9
         self.fav_cursor=0;self.fav_top=0
+        self.fav_focus='grid';self.fav_bar=0;self.fav_moving=False  # Favorites: the games or the choices above them
         self.disk_marked=set();self.disk_sort='size'
         self.launch_subject=None;self.launch_from_play=False;self.pending_mode=None;self.properties_parent=None
         self.seen_steam=False;self.misses=0;self.last_input=0;self.save_id=0
@@ -108,6 +110,7 @@ class Console(Gtk.Application):
             except (ValueError,OSError): pass
         self.shell.start_people()
         self.scan()
+        GLib.timeout_add_seconds(3,self.restage_tiles)
         self.reopen_pads=threading.Event()
         try:
             self.login_bus=Gio.bus_get_sync(Gio.BusType.SYSTEM,None)
@@ -118,7 +121,7 @@ class Console(Gtk.Application):
             print('Controller resume notifications unavailable:',error.message,file=sys.stderr,flush=True)
         threading.Thread(target=listen,args=(self.pad,self.input_mode,self.reopen_pads,self.hud_active,self.menus_in_front),
                          name='gamepad-reader',daemon=True).start()
-        GLib.timeout_add_seconds(2,self.tick);GLib.timeout_add_seconds(1,self.controllers.sync_ps5);GLib.timeout_add_seconds(5,self.controllers.look_after)
+        GLib.timeout_add_seconds(2,self.tick);GLib.timeout_add_seconds(1,self.controllers.sync_ps5);GLib.timeout_add_seconds(5,self.controllers.look_after);GLib.timeout_add(400,lambda: self.controllers.look_after() and False)
 
     def sleep_changed(self,bus,sender,path,interface,signal,parameters):
         if not parameters.unpack()[0]:
@@ -162,6 +165,71 @@ class Console(Gtk.Application):
         if self.drive_watch: GLib.source_remove(self.drive_watch)
         self.drive_watch=GLib.timeout_add_seconds(1 if now else 30,self.look_for_drives)
 
+    def retry_drives(self,system,game):
+        """Somebody wants it now, and to hear how it went."""
+        if self.drives_told: return
+        self.drives_told=(system,game);self.area.queue_draw();self.check_drives(True)
+
+    def drives_answer(self):
+        if not self.drives_told: return
+        wanted,self.drives_told=self.drives_told,False
+        why,self.drives_why=self.drives_why,None
+        if self.running or self.external: return
+        if why:  # a game that did not start
+            if self.shell.availability(*wanted)[0]=='gone':
+                self.feel('error');self.message(wanted[1]['name']+' could not start: the network share is not connected.',8)
+            else: self.message(why)
+            self.area.queue_draw();return
+        if self.shell.availability(*wanted)[0]=='gone':
+            self.feel('error');self.message('The network share is still not connected. See Control Center › Storage › Network drives.',8)
+        else: self.message('The network share is connected again.',4)
+        self.area.queue_draw()
+
+    def check_drives(self,asked=False):
+        """While somebody is choosing: now and then, whether the network drives still answer. Nobody there, no questions,
+        so that a server can sleep. Games of a drive that is gone are marked at once, without reading the library again."""
+        now=time.monotonic()
+        if self.drives_checking: return  # its answer is for whoever asks now, too
+        if not asked and (now-self.drives_checked<20 or self.working or self.external or self.running): return
+        self.drives_checking=True;self.drives_checked=now
+        raw,before=self.raw_groups,self.drives_gone
+        def work():
+            gone=away=None
+            try:
+                gone=drives.broken()
+                if gone!=before or asked:
+                    places={d['where'] for d in drives.configured() if d['on']};folders={}
+                    def drive(path):
+                        folder=str(Path(path).parent)
+                        if folder not in folders: folders[folder]=drives.drive_of(folder,places)
+                        return folders[folder]
+                    away={(k,g['path']) for k,group in raw.items() for g in group['games'] if gone and drive(g['path']) in gone}
+            except (OSError,ValueError) as error: print('Network drives could not be checked:',error,file=sys.stderr,flush=True)
+            GLib.idle_add(found,gone,away)
+        def found(gone,away):
+            self.drives_checking=False
+            if gone is not None and raw is not self.raw_groups:  # the library was read meanwhile: once more, for the new list
+                self.drives_gone=None;self.check_drives(True);return False
+            if gone is None: self.drives_answer();return False
+            self.drives_gone=gone
+            if away is None: self.drives_answer();return False
+            changed=back=False;spot=self.sheet_spot()
+            for k,group in raw.items():
+                for game in group['games']:
+                    lost=(k,game['path']) in away
+                    if bool(game.get('offline'))!=lost:
+                        changed=True
+                        if lost: game['offline']=True
+                        else: game.pop('offline');back=True
+            if changed:
+                self.update_groups(spot);self.watch_drives();self.area.queue_draw()
+                if back:  # there may be new games on it
+                    if self.drive_watch: GLib.source_remove(self.drive_watch);self.drive_watch=0
+                    self.scan()
+            self.drives_answer()
+            return False
+        threading.Thread(target=work,name='drive-check',daemon=True).start()
+
     def look_for_drives(self):
         self.drive_watch=0
         def found(back):
@@ -179,9 +247,28 @@ class Console(Gtk.Application):
         me=self.shell.people.me
         return me['hide'] and self.shell.limited(me)
 
-    def update_groups(self):
+    def sheet_spot(self):
+        """What the focus is on in a game's options, so that it stays there when rows come or go."""
+        if self.overlay!='properties': return None
+        rows=self.choices();return rows[self.cursor][2] if self.cursor<len(rows) else None
+
+    def just_back(self,system,game):
+        return (system,game.get('path')) in self.back_games and time.monotonic()-self.back_at<.8
+
+    def drive_back(self):
+        """Retry connection has just turned into Play: a press that was meant for Retry must not start the game."""
+        offline={key for key,g in self.game_index.items() if g.get('offline')}
+        back=self.offline_games-offline;self.offline_games=offline
+        if not back: return
+        self.back_games,self.back_at=back,time.monotonic()
+        GLib.timeout_add(830,lambda: self.area.queue_draw() and False)  # 'Connected' becomes Play
+        if self.hold and self.hold['action']=='play' and (self.shell.button() or ('',))[0] in ('game.play','sheet.launch'): self.release_hold()
+
+    def update_groups(self,spot=None):
+        spot=spot or self.sheet_spot()
         if self.current(): self.positions[self.system]=self.current()['path']
         groups=self.cards.merge(self.storage.merge(self.raw_groups))
+        self.known_games={(k,g['path']) for k,v in groups.items() for g in v['games']}
         if self.hiding():
             groups={k:{**v,'games':[g for g in v['games'] if not self.shell.blocked(k,g)]} for k,v in groups.items()}
             groups={k:v for k,v in groups.items() if v['games']}
@@ -189,6 +276,8 @@ class Console(Gtk.Application):
         self.game_index={(k,g['path']):g for k,v in groups.items() for g in v.get('games',[])}
         self.select(self.system if self.system in groups else ('psx' if 'psx' in groups else next(iter(groups),'')))
         self.shell.groups_changed()
+        if spot: self.cursor=next((i for i,c in enumerate(self.choices()) if c[2]==spot),0)
+        self.drive_back()
         if self.overlay and self.overlay!='console-keyboard' and self.overlay not in PAGES:
             self.cursor=min(self.cursor,max(0,len(self.choices())-1))
         self.area.queue_draw()
@@ -197,6 +286,13 @@ class Console(Gtk.Application):
         """After each console, or each picture found: back on the main thread."""
         if found is not None: self.shell.tiles_found(key,found)
         self.shell.data_changed()
+        return False
+
+    def restage_tiles(self):
+        """Once after the update: the consoles' photos get their generated pictures, those with games first."""
+        first={k for k,g in self.groups.items() if g.get('games')}
+        redraw=lambda: GLib.idle_add(lambda: self.area.queue_draw() and False)
+        threading.Thread(target=self.consoles.restage,args=(first,redraw),name='console-tiles',daemon=True).start()
         return False
 
     def console_art_done(self,job,result):
@@ -336,6 +432,7 @@ class Console(Gtk.Application):
         return p.stdout.splitlines()
     def tick(self):
         self.shell.profiles.sync()
+        if time.monotonic()-self.last_action<120: self.check_drives()  # somebody is looking at a game
         self.shell.sys.keep_awake(self.active_transfers(),self.external in ('game','steam'))
         if self.external=='settings': self.os_controls.watch()
         if self.external=='steam':
@@ -384,7 +481,8 @@ class Console(Gtk.Application):
         self.restore()
 
     def subject(self):
-        return self.property_game or (self.system,self.current())
+        system,game=self.property_game or (self.system,self.current())
+        return system,self.game_index.get((system,game.get('path')),game)
 
     def storage_status(self,system,game):
         if not game: return ''
@@ -392,14 +490,11 @@ class Console(Gtk.Application):
         if job: return job.label()
         if saved:
             kind,rec=saved
-            return ('In Cached Games' if kind=='Cache' else 'In Cached Games · Permanent')+' · '+human_size(rec['bytes'])
+            return OFFLINE+(' · Temporary copy' if kind=='Cache' else '')+' · '+human_size(rec['bytes'])
         if self.storage.download(key).is_file():
             return 'Archive in Cached Games · Needs preparation'
         if 'steam' in game.get('spec',{}): return 'Steam-managed installation'
-        if game.get('missing'): return 'Not available · Is the network share connected?'
-        if game.get('offline'): return 'Drive not connected'
-        if game.get('external') is False: return 'Installed on local drive'
-        return 'On network share' if game.get('external') else 'Source location is being checked'
+        return self.shell.availability(system,game)[1]
 
     def is_remote(self,system,game):
         """A game only on the network share: Play offers the launch modes."""
@@ -433,7 +528,9 @@ class Console(Gtk.Application):
         if game: return game
         saved=self.storage.get(title_id(system,{'path':path}))
         if saved: return dict(saved[1]['game'],external=False)
-        return None
+        at=self.favorites.index(system,path)  # its file is gone: the title and the pictures it had are still known
+        name=at is not None and self.favorites.items[at].get('name') or Path(path).stem
+        return self.cards.game(system,{'name':name,'path':path,'art':{},'missing':True})
 
     def favorite_items(self):
         items=self.favorites.ordered(self.resolve_favorite,self.console_name)
@@ -490,19 +587,20 @@ class Console(Gtk.Application):
     def request_play(self,system=None,game=None):
         game=game or self.current();system=system or self.system
         if not game: return
+        game=self.game_index.get((system,game.get('path')),game)
         key=title_id(system,game)
         if self.running:
             if self.running['closing']: self.message('The current game is closing.')
             elif key==self.running['key']: self.resume_game()
             else: self.shell.open_quick();self.message('Close the current game to play a different title.')
             return
+        state=self.shell.availability(system,game)[0]
+        if state!='gone' and self.just_back(system,game): return
+        if state=='missing': self.feel('error');self.message('The file of '+game['name']+' was not found.');return
+        if state=='gone': self.retry_drives(system,game);return  # the menu it was chosen in stays
         if self.overlay not in BASE_PAGES: self.overlay=None
         if not self.shell.may_play(system,game,lambda: self.request_play(system,game)): return
         if 'steam' in game.get('spec',{}): self.steam(game['spec']['steam'],ok=True);return
-        if game.get('missing'):
-            self.message(game['name']+' is not available. Is the network share connected?');return
-        if game.get('offline') and not self.storage.get(title_id(system,game)):
-            self.feel('error');self.message('The drive with '+game['name']+' is not connected. See Control Panel › Storage › Network drives.',8);self.watch_drives(now=True);return
         if job:=self.transfers.active(key):
             if job.action=='cache' and game.get('external'):
                 self.start_game(system,game,Path(game['path']));return
@@ -578,14 +676,14 @@ class Console(Gtk.Application):
             baseline={row.split()[0] for row in self.window_list()}
             cwd=working or str(Path(cmd[0]).parent)
             prefix,overlay_env=self.shell.sys.game_wrapper()
-            cmd=prefix+cmd;options_env.update(overlay_env)
+            cmd=prefix+cmd;options_env.update(overlay_env);options_env.update(self.shell.profiles.game_env())
             self.remember();self.notice=''
             if self.shell.page!='details': self.shell.details_parent=self.shell.page
             self.shell.subject=(system,game);self.shell.page='details';self.shell.detail_button=0;self.overlay='details'
             env={**os.environ,**options_env,'OMNIX_OWNS_GAME':'1','OMNIX_TITLE_ID':key}
             if self.active_pad: env['OMNIX_ACTIVE_PAD']=self.active_pad
             proc=subprocess.Popen(cmd,cwd=cwd,env=env,start_new_session=True)
-            run=dict(key=key,system=system,path=source,game=game,process=proc,baseline=baseline,window=None,closing=False,started=time.monotonic(),bridge=any(str(c).endswith('controller_runtime.py') for c in cmd))
+            run=dict(units=self.shell.profiles.values(self.shell.profiles.current)['units'],key=key,system=system,path=source,game=game,process=proc,baseline=baseline,window=None,closing=False,started=time.monotonic(),bridge=any(str(c).endswith('controller_runtime.py') for c in cmd))
             try: self.favorites.played(key)
             except OSError as error: print('Could not record play history:',error,file=sys.stderr,flush=True)
             self.running=run;self.external='game';self.splash.open(game['name'],self.game_window,system,game)
@@ -600,10 +698,11 @@ class Console(Gtk.Application):
 
     def game_ended(self,run,error):
         if self.running is not run: return
-        self.running=None
+        self.running=None;self.drives_checked=0  # it may have ended because its drive went
         try: self.favorites.add_time(run['key'],time.monotonic()-run['started'])
         except OSError as error: print('Could not record play time:',error,file=sys.stderr,flush=True)
         self.shell.home_cache=None
+        if self.overlay=='pick' and self.shell.picker['id'].startswith('choose.end.'): self.overlay=self.shell.pick_parent  # it ended by itself
         if self.hud_on: self.overlay=self.shell.page
         if self.external=='game': self.restore()
         if run.get('restart'):
@@ -615,6 +714,9 @@ class Console(Gtk.Application):
         if run.get('restart'): pass
         elif run['closing']:
             self.message('Closed '+run['game']['name']+'.',3)
+        elif error and run['game'].get('external') and not self.storage.local(run['key']):  # was it its drive?
+            if self.drives_told: self.message(error)
+            else: self.drives_why=error;self.retry_drives(run['system'],run['game'])
         elif error: self.message(error)
         self.area.queue_draw()
 
@@ -676,7 +778,7 @@ class Console(Gtk.Application):
     def close_failed(self,run):
         if self.running is run:
             run['closing']=False;again=run.pop('restart',False)
-            self.message('The game is still running. Try '+('Restart' if again else 'Close game')+' again.')
+            self.message('The game is still running. Try '+('Restart game' if again else 'Close game')+' again.')
         return False
 
     def center(self):
@@ -690,17 +792,15 @@ class Console(Gtk.Application):
         else: self.menu('center')
 
     def choices(self):
-        if self.overlay=='consoles':
-            return [(self.console_name(key),' · '.join(filter(None,(f'{len(self.groups.get(key,{}).get("games",[])):,} games',self.consoles.facts(key)))),key)
-                    for key in self.console_keys()]
         if self.overlay=='properties':
             system,game=self.subject();key=title_id(system,game);saved=self.storage.get(key)
             job=self.transfers.active(key)
             remote=not job and self.is_remote(system,game)
             mode=self.launch.mode_for(key)
-            detail=('Plays from Cached Games' if saved else 'Launch this title') if not remote else (
+            state,words=self.shell.availability(system,game)
+            detail=(words if state in ('gone','missing') else '') if not remote else (
                 'Uses '+MODES[mode][0] if mode else 'Asks how to play')
-            choices=[('Play',detail,'launch')]
+            choices=[({'gone':self.shell.play_label(system,game),'missing':'Not available'}.get(state,'Connected' if self.just_back(system,game) else 'Play'),detail,'launch')]
             if remote:
                 choices+=[(MODES[m][0],MODES[m][1],'mode-'+m) for m in MODE_ORDER]
                 choices.append(('Default launch',self.launch.title_label(key),'launch-default-title'))
@@ -713,8 +813,8 @@ class Console(Gtk.Application):
                 busy=self.running and self.running['key']==key
                 if not busy and saved and saved[0]=='Cache':
                     choices.append(('Keep permanently','Mark its Cached Games copy as permanent','install'))
-                elif not busy and not saved and game.get('external') is not False and not game.get('missing'):
-                    choices.append(('Copy to Cached Games','Keep a permanent copy on the console','install'))
+                elif not busy and not saved and game.get('external') is not False and not game.get('missing') and not game.get('offline'):
+                    choices.append(('Copy to Cached Games','Makes it available offline','install'))
                 if not busy and saved and saved[0]=='Installed':
                     choices.append(('Make temporary','Mark its Cached Games copy as temporary','make-temporary'))
                 if not busy and (saved or self.storage.download(key).is_file()):
@@ -723,6 +823,9 @@ class Console(Gtk.Application):
             if game and not game.get('spec',{}).get('steam'):
                 fav=self.favorites.has(system,game)
                 choices.append(('Remove from favorites' if fav else 'Add to favorites','Show it on the Favorites screen','favorite'))
+            if self.properties_parent=='home': choices.append(('Home rows','Order, shown or hidden','home-rows'))
+            if self.properties_parent=='favorites' and self.favorites.sort=='manual':
+                choices.append(('Move in the list','','fav-move'))
             if self.favorites.recent(key):  # right below Play when that is the list it was opened from
                 at=1 if self.properties_parent=='home' and self.shell.on_recent() else len(choices)
                 choices.insert(at,('Remove from Recently played','Its play time stays','forget-recent'))
@@ -767,7 +870,7 @@ class Console(Gtk.Application):
         return []
 
     # What a choice on a game's sheet does: opens something (an arrow), or acts (a button with that word).
-    OPENS=('parental','launch-default-title','activity','card-details','edit-meta','choose-card','search-card','pad-map','steam-storage')
+    OPENS=('home-rows','fav-move','parental','launch-default-title','activity','card-details','edit-meta','choose-card','search-card','pad-map','steam-storage')
     VERBS={'launch':'Play','install':'Copy','cancel':'Cancel','make-temporary':'Change','remove-cached':'Remove','autoplay':'Change',
            'favorite':'Change','forget-recent':'Remove','download-card':'Download','reset-edits':'Undo','remember-none':'Play','remember-title':'Play',
            'remember-all':'Play'}
@@ -783,6 +886,7 @@ class Console(Gtk.Application):
             elif action.startswith('card-match-'): do='Use'
             else: do='' if action in self.OPENS or action.startswith('edit-') else self.VERBS.get(action,'Select')
             if action=='install' and name.startswith('Keep'): do='Keep'
+            if action=='launch' and name!='Play': do='Retry' if name in ('Retry connection','Checking…') else ''
             rows.append(row(name,act=True,detail=detail,do=do,hold='risky' if action in self.CHANGES else 'normal',
                             id='sheet.'+re.sub(r'^(title-mode|mode|card-match|edit)-.*',r'\1',action)))
         return rows
@@ -810,9 +914,6 @@ class Console(Gtk.Application):
             self.card_parent=previous if previous in ('properties','details','home','library') else 'properties'
         self.overlay=name;self.cursor=0
         if name=='center': self.shell.menu_moving=False
-        if name=='consoles':
-            keys=self.console_keys()
-            if self.system in keys: self.cursor=keys.index(self.system)
         self.area.queue_draw()
 
     def active_transfers(self):
@@ -843,12 +944,7 @@ class Console(Gtk.Application):
 
     def choose(self,choice):
         old=self.overlay
-        if old=='consoles':
-            if choice in self.groups:
-                self.remember();self.select(choice);self.save_later()
-                self.shell.query.clear();self.shell.open_library(console=choice)
-            else: self.shell.console_page(choice)
-        elif old=='launch-mode':
+        if old=='launch-mode':
             system,game=self.launch_subject;mode=choice.removeprefix('mode-')
             if self.launch_from_play and mode in MODES:
                 self.pending_mode=mode;self.menu('launch-default')
@@ -873,6 +969,7 @@ class Console(Gtk.Application):
             elif choice=='favorite':
                 added=self.favorites.toggle(system,game)
                 self.message(game['name']+(' added to favorites.' if added else ' removed from favorites.'),3)
+            elif choice=='fav-move': self.back();self.fav_moving=True;self.fav_focus='grid'
             elif choice=='forget-recent':
                 self.favorites.forget_recent(key);self.shell.home_cache=None
                 self.back();self.message(game['name']+' removed from Recently played.',3)
@@ -898,6 +995,7 @@ class Console(Gtk.Application):
             elif choice=='steam-storage': self.steam(storage=True)
             elif choice=='activity': self.menu('activity')
             elif choice=='card-details': self.menu(choice)
+            elif choice=='home-rows': self.shell.arrange_home()
         elif old=='card-details':
             if choice=='edit-meta': self.menu('edit-meta')
             elif choice=='search-card':
@@ -990,7 +1088,8 @@ class Console(Gtk.Application):
             if self.hold and action==self.hold['action']+'-up': self.too_short();self.release_hold()
             return False
         if isinstance(action,str) and (self.overlay=='lock' or self.shell.linking or self.shell.is_quiet()
-                                       or self.shell.locked_out() and action in ('quick-access','center','activity','guide-home','return')):
+                                       or self.shell.locked_out() and action in ('quick-access','center','activity','guide-home','return')
+                                       and not (action=='activity' and self.overlay=='textentry')):
             return False
         if action=='quick-access' and (not self.external or self.running):
             from_game=self.external=='game'
@@ -1045,10 +1144,10 @@ class Console(Gtk.Application):
     def focus_signature(self):
         sh=self.shell
         typing=lambda e: (e.cursor,e.caret,e.choice,e.shift)
-        return (self.overlay,self.cursor,sh.finder and (sh.finder['focus'],sh.finder['cursor'],sh.finder['tile'],sh.finder['filters'].kind,*typing(sh.finder['entry'])),sh.shelf,tuple(sorted(sh.cols.items())),sh.lib_cursor,sh.lib_focus,sh.lib_bar,
-                sh.top_on,sh.top,sh.cat,sh.set_row,sh.set_focus,sh.set_adjust,len(sh.stack),sh.quick_item,sh.quick_adjust,sh.profile_col,sh.tile_col,sh.menu_moving,
+        return (self.overlay,self.cursor,sh.finder and (sh.finder['focus'],sh.finder['cursor'],sh.finder['tile'],sh.finder['filters'].kind,*typing(sh.finder['entry'])),sh.shelf,sh.focus,sh.hero_col,sh.coll_cursor,tuple(sorted(sh.cols.items())),sh.lib_cursor,sh.lib_focus,sh.lib_bar,
+                sh.top_on,sh.top,sh.overview,sh.over_at,sh.cat,sh.set_row,sh.set_focus,sh.set_adjust,len(sh.stack),sh.quick_item,sh.quick_adjust,sh.profile_col,sh.tile_col,sh.menu_moving,
                 sh.detail_button,sh.picker and sh.picker['cursor'],sh.entry and typing(sh.entry),sh.saves_cursor,
-                sh.saves_console,getattr(self,'fav_cursor',0),sh.query.console,
+                sh.saves_console,getattr(self,'fav_cursor',0),self.fav_focus,self.fav_bar,self.fav_moving,sh.con_key,sh.query.console,
                 sh.color and (sh.color['row'],sh.color['swatch']),sh.timeedit and sh.timeedit['field'])
 
     def feedback(self,action,before):
@@ -1108,7 +1207,7 @@ class Console(Gtk.Application):
         if self.hold['secs']>=1: return
         now=time.monotonic();self.taps=[t for t in getattr(self,'taps',[]) if now-t<4]+[now]
         if len(self.taps)>=3:
-            self.taps=[];self.message(f"Hold the button a little longer ({self.hold['secs']:g} s). Change this in Control Panel › Security.",5)
+            self.taps=[];self.message(f"Hold the button a little longer ({self.hold['secs']:g} s). Change this in Control Center › Security.",5)
 
     def needs_hold(self,action='play'): return bool(self.hold_for(action))
 
@@ -1187,6 +1286,7 @@ class Console(Gtk.Application):
             if action=='back': self.close_padview()  # keyboard Escape; the pad itself only exits by the hold
             return
         if action not in ('play','stick','right-stick'): self.auto_key=None
+        self.last_action=time.monotonic();self.check_drives()
         if self.shell.gate(action): self.area.queue_draw();return
         if self.overlay is None: self.overlay=self.shell.page
         if self.overlay in PAGES or action=='quick-access':
@@ -1195,45 +1295,36 @@ class Console(Gtk.Application):
             self.area.queue_draw();return
         if self.overlay=='favorites':
             self.favorites_action(action);self.area.queue_draw();return
-        if self.overlay=='consoles' and action=='steam':
-            keys=self.console_keys()
-            if keys: self.shell.console_edit(keys[self.cursor],'consoles')
-            return
-        if self.overlay=='consoles' and action in ('console-options','properties'):
-            keys=self.console_keys()
-            if keys: self.shell.console_page(keys[self.cursor])
-            return
         if action=='center': self.center()
         elif action=='activity': self.shell.open_quick()
         elif action=='home': self.shell.go('home')
         else:
-            items=self.choices();cols=self.columns()
-            steps={'left':-1,'right':1,'up':-cols,'down':cols,'pageup':-cols*5,'pagedown':cols*5}
-            if self.overlay=='consoles' and (action=='up' and self.cursor<cols):
-                self.shell.go('home');self.shell.focus_top('home');self.shell.top=3
-            elif action in ('previous','next') and self.overlay=='consoles': self.shell.top_choose(2 if action=='previous' else 0)
-            elif cols==1 and action in ('left','right'): pass
-            elif action in steps: self.cursor=max(0,min(len(items)-1,self.cursor+steps[action]))
+            items=self.choices();steps={'up':-1,'down':1,'pageup':-5,'pagedown':5}
+            if action in steps: self.cursor=max(0,min(len(items)-1,self.cursor+steps[action]))
             elif action=='back': self.back()
             elif action=='play' and items: self.choose(items[min(self.cursor,len(items)-1)][2])
         self.area.queue_draw()
 
     def favorites_action(self,action):
-        if action in ('back','home'): self.overlay=self.shell.page;return
-        if action=='center': self.center();return
+        if action=='home': self.fav_moving=False;self.overlay=self.shell.page;return
+        if action=='center': self.fav_moving=False;self.center();return
         if action=='activity': self.shell.open_quick();return
         items=self.favorite_items();fav=self.favorites
-        if action in ('previous','next') and fav.sort!='manual':
+        if self.fav_moving: self.move_favorite(action,items);return
+        if action=='back': self.fav_focus='grid';self.overlay=self.shell.page;return
+        if action in ('previous','next'):
             self.shell.top_choose(1 if action=='previous' else 3);return
+        if self.fav_focus=='bar':
+            names=[name for name,_,_ in favorite_bar(fav)]
+            if action in ('left','right'): self.fav_bar=max(0,min(len(names)-1,self.fav_bar+(1 if action=='right' else -1)))
+            elif action=='up': self.fav_focus='grid';self.shell.go('collections');self.shell.focus_top('collections')
+            elif action=='down' and items: self.fav_focus='grid'
+            elif action=='play': self.choose_favorites(names[self.fav_bar])
+            return
         cur=min(self.fav_cursor,max(0,len(items)-1))
         chosen=items[cur] if items else None
-        if action in ('steam','consoles'):
-            fav.cycle_layout() if action=='steam' else fav.cycle_sort()
-            items=self.favorite_items()
-            if chosen: cur=next((i for i,(s,g) in enumerate(items) if s==chosen[0] and g['path']==chosen[1]['path']),0)
-            self.fav_top=0
-        elif not items or action=='up' and row_of(favorite_rows(fav.layout,[s for s,_ in items]),cur)==0:
-            if action=='up': self.shell.go('home');self.shell.focus_top('home');self.shell.top=2
+        if not items or action=='up' and row_of(favorite_rows(fav.layout,[s for s,_ in items]),cur)==0:
+            if action=='up': self.fav_focus='bar'
             return
         elif action in ('left','right'): cur=max(0,min(len(items)-1,cur+(1 if action=='right' else -1)))
         elif action in ('up','down','pageup','pagedown'):
@@ -1242,19 +1333,34 @@ class Console(Gtk.Application):
             target=max(0,min(len(rows)-1,r+step));cur=rows[target][min(rows[r].index(cur),len(rows[target])-1)]
         elif action=='play':
             system,game=chosen
-            if game.get('missing'): self.message(game['name']+' is not available. Is the network share connected?');return
             self.request_play(system,game);return
         elif action=='properties': self.open_properties(chosen[0],chosen[1],parent='favorites');return
-        elif action in ('previous','next'):
-            fav.move(chosen[0],chosen[1]['path'],1 if action=='next' else -1)
-            items=self.favorite_items()
-            cur=next((i for i,(s,g) in enumerate(items) if s==chosen[0] and g['path']==chosen[1]['path']),cur)
+        self.show_favorite(cur,items)
+
+    def show_favorite(self,cur,items):
         self.fav_cursor=cur
         if items:
-            rows=favorite_rows(fav.layout,[s for s,_ in items])
-            self.fav_top=scroll(self.fav_top,row_of(rows,cur),VISIBLE[fav.layout])
+            layout=self.favorites.layout
+            self.fav_top=scroll(self.fav_top,row_of(favorite_rows(layout,[s for s,_ in items]),cur),VISIBLE[layout])
 
-    def columns(self): return 3 if self.overlay=='consoles' else 1
+    def choose_favorites(self,name):
+        """Pick the layout or the order; the cursor stays on its game."""
+        fav=self.favorites;items=self.favorite_items()
+        chosen=items[min(self.fav_cursor,len(items)-1)] if items else None
+        def use(value):
+            setattr(fav,name,value);fav.save();now=self.favorite_items();self.fav_top=0
+            self.show_favorite(next((i for i,(s,g) in enumerate(now) if chosen and s==chosen[0] and g['path']==chosen[1]['path']),0),now)
+        self.shell.pick({'layout':'Layout','sort':'Sort by'}[name],[(v,'',k) for k,v in {'layout':LAYOUTS,'sort':SORTS}[name].items()],getattr(fav,name),use,id='favorites '+name)
+
+    def move_favorite(self,action,items):
+        """In manual order: the arrows carry the game along; Select or Back puts it down."""
+        step={'left':-1,'up':-1,'right':1,'down':1}.get(action)
+        if step and items:
+            system,game=items[min(self.fav_cursor,len(items)-1)]
+            self.favorites.move(system,game['path'],step);items=self.favorite_items()
+            self.show_favorite(next((i for i,(s,g) in enumerate(items) if s==system and g['path']==game['path']),0),items)
+        elif action in ('play','back'): self.fav_moving=False
+
 
     def key(self,widget,event):
         k=Gdk.keyval_name(event.keyval)
@@ -1268,7 +1374,7 @@ class Console(Gtk.Application):
         if self.overlay=='textentry':
             if k=='BackSpace': self.shell.type_key('\b');self.area.queue_draw();return True
             if k in ('Return','KP_Enter'):
-                self.action('properties')  # goes to Done; Done itself when it needs no hold
+                self.action('activity')  # goes to Done; Done itself when it needs no hold
                 if self.overlay=='textentry' and self.shell.entry_long(): self.press()
                 return True
             glyph=Gdk.keyval_to_unicode(event.keyval)
@@ -1281,7 +1387,7 @@ class Console(Gtk.Application):
             if k=='BackSpace' or glyph and chr(glyph).isprintable() and not event.state&Gdk.ModifierType.CONTROL_MASK:
                 self.shell.type_key('\b' if k=='BackSpace' else chr(glyph));finder['focus']='list'
                 self.area.queue_draw();return True
-        acts={'Left':'left','Right':'right','Up':'up','Down':'down','Return':'play','KP_Enter':'play','Escape':'back','BackSpace':'back','Tab':'consoles','Menu':'properties','F1':'center','F2':'properties','Page_Up':'pageup','Page_Down':'pagedown','bracketleft':'previous','bracketright':'next','F3':'quick-access','slash':'steam'}
+        acts={'Left':'left','Right':'right','Up':'up','Down':'down','Return':'play','KP_Enter':'play','Escape':'back','BackSpace':'back','Tab':'next','Menu':'properties','F1':'center','F2':'properties','Page_Up':'pageup','Page_Down':'pagedown','bracketleft':'previous','bracketright':'next','F3':'quick-access','slash':'search'}
         if self.overlay=='lock':
             button=self.SEQUENCE_KEYS.get(acts.get(k))
             if button is not None: self.shell.lock_press(button,'keyboard')
@@ -1299,7 +1405,8 @@ class Console(Gtk.Application):
             if l<=x<=l+w and t<=y<=t+h:
                 kind=action[0]
                 if kind=='shell': self.shell.click(action[1]);self.hud_check();return True
-                if kind=='fav': self.fav_cursor=action[1];kind='play'
+                if kind=='fav': self.fav_cursor=action[1];self.fav_focus='grid';kind='play'
+                if kind=='favbar': self.fav_bar=action[1];self.fav_focus='bar';kind='play'
                 self.press(kind);return True
         return False
     def behind(self):
@@ -1308,7 +1415,7 @@ class Console(Gtk.Application):
     def scroll(self,widget,event):
         if self.behind(): return True
         if self.overlay=='sysset' and (event.x-self.screen.origin[0])/self.screen.scale<345:  # over the list of categories
-            self.shell.scroll_cats_to(self.shell.cat_top+(-84 if event.direction==Gdk.ScrollDirection.UP else 84));return True
+            return True
         self.action('pageup' if event.direction==Gdk.ScrollDirection.UP else 'pagedown')
         return True
 

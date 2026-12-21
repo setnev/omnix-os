@@ -1,4 +1,4 @@
-"""Who is playing: signing in, locks, the Control Panel page for profiles, and what needs an administrator.
+"""Who is playing: signing in, locks, the Control Center page for profiles, and what needs an administrator.
 
 Pages of Shell; people.py keeps the data and people_paint.py draws. An administrator's approval is asked in one place,
 Shell.action: needs_admin() says for which buttons."""
@@ -18,7 +18,7 @@ SYMBOLS = ('Initial', 'Star', 'Heart', 'Bolt', 'Moon', 'Sun', 'Flame', 'Leaf', '
 AVATAR_COLORS = {'Cyan': (0, .72, .90), 'Blue': (.26, .46, .96), 'Purple': (.52, .34, .90), 'Pink': (.88, .30, .60),
                  'Red': (.84, .24, .24), 'Orange': (.90, .48, .14), 'Yellow': (.80, .62, .08), 'Green': (.18, .62, .34),
                  'Teal': (.10, .58, .56), 'Slate': (.36, .42, .52)}
-# Control Panel pages where every change is for an administrator. Elsewhere only Critical buttons are.
+# Control Center pages where every change is for an administrator. Elsewhere only Critical buttons are.
 ADMIN_PAGES = ('network', 'security', 'system')
 ADMIN_BUTTONS = ('people.admin.', 'guard.', 'sheet.parental', 'power.desktop', 'wifi', 'controllers.forget', 'drives.')
 # Not for an administrator although they are Critical or on one of those pages, unless an administrator says otherwise
@@ -77,6 +77,8 @@ class PeoplePages:
         self.word_lists, self.button_cache = {}, (0, [])
         self.lib_cursor = self.menu_cursor = self.lib_bar = 0
         self.lib_focus = 'grid'
+        self.lib_cache = self.lib_keep = self.hero_game = None
+        self.shelf, self.cols, self.focus, self.hero_col = 0, {}, 'hero', 0
         self.drawers.clear()
         self.ui.update_groups()
 
@@ -93,8 +95,7 @@ class PeoplePages:
             if 0 <= s['cursor'] + step < n:
                 s['cursor'] += step
         elif action == 'back' and not s['first']:
-            self.signin = None
-            self.go(self.page)
+            self.leave_signin()
         elif action in ('play', 'properties', 'steam', 'consoles', 'back'):
             # a linked controller is its owner's way in, unless somebody was chosen with it
             person = None if s['moved'] else self.people.owner(ui.controllers.key_for(ui.active_pad))
@@ -104,11 +105,15 @@ class PeoplePages:
                 return
             self.enter(person or self.people.list[s['cursor']])
 
+    def leave_signin(self):
+        """Nobody else after all: the page that was open, as it was."""
+        self.signin, self.ui.overlay = None, self.page
+        self.ui.area.queue_draw()
+
     def enter(self, person):
         """Sign somebody in, after their lock if they have one."""
         if not (self.signin and self.signin['first']) and person['id'] == self.people.current:
-            self.signin = None
-            self.go(self.page)
+            self.leave_signin()
             return
         self.unlock(person, 'Sign in', lambda: self.switch_to(person['id']))
 
@@ -139,7 +144,7 @@ class PeoplePages:
         self.quiet()
         self.clear_stack()
         start = self.theme['start']
-        self.focus, self.shelf, self.cols = 'shelves', 0, {}
+        self.focus, self.hero_col, self.hero_game, self.shelf, self.cols = 'hero', 0, None, 0, {}
         if start == 'library':
             self.open_library()
         elif start == 'favorites':
@@ -323,13 +328,13 @@ class PeoplePages:
         return page
 
     def settings_category(self):
-        """The Control Panel page that the focus is on, also from a dialog that it opened."""
+        """The Control Center page that the focus is on, also from a dialog that it opened."""
         page = self.ui.overlay
         for _ in range(3):
             page = {'pick': self.pick_parent, 'textentry': self.entry_parent,
                     'timeedit': (self.timeedit or {}).get('parent', 'sysset'), 'color': 'sysset'}.get(page, page)
         from shell import CATEGORIES
-        return CATEGORIES[self.cat][0] if page == 'sysset' else None
+        return CATEGORIES[self.cat][0] if page == 'sysset' and not self.overview else None
 
     def needs_admin(self, button, category=None):
         """For somebody who is not an administrator: does this button need one? An administrator decides by its
@@ -408,7 +413,7 @@ class PeoplePages:
                   [(p['name'], '' if locked else 'No lock', p['id']) for p in locked or self.people.admins()] + [('Cancel', '', None)],
                   '', chosen, detail=why or what, secs='normal', id='approve')
 
-    # ----- Control Panel › User profiles -----
+    # ----- Control Center › User profiles -----
     def rows_people(self):
         from shell import row
         crowd = self.people

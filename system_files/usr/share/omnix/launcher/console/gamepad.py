@@ -20,8 +20,8 @@ PROFILES={
  'Xbox':dict(accept='A',back='B',more='Menu',guide='Xbox',alt='X',consoles='Y',shoulder='LB / RB',page='LT / RT',view='View'),
  'PlayStation':dict(accept='×',back='○',more='Options',guide='PS',alt='□',consoles='△',shoulder='L1 / R1',page='L2 / R2',view='Create'),
  'Nintendo':dict(accept='A',back='B',more='+',guide='Home',alt='Y',consoles='X',shoulder='L / R',page='ZL / ZR',view='−'),
- # 8BitDo Ultimate 2C: reports as an Xbox pad but is printed − / + / Home
- '8BitDo':dict(accept='A',back='B',more='+',guide='Home',alt='X',consoles='Y',shoulder='LB / RB',page='LT / RT',view='−'),
+ # 8BitDo Ultimate 2C: reports as an Xbox pad but is printed − / + / a heart
+ '8BitDo':dict(accept='A',back='B',more='+',guide='Heart',alt='X',consoles='Y',shoulder='LB / RB',page='LT / RT',view='−'),
  'Gamepad':dict(accept='South',back='East',more='Start',guide='Guide',alt='West',consoles='North',shoulder='L / R',page='LT / RT',view='Select')}
 RAW=[E.BTN_SOUTH,E.BTN_EAST,E.BTN_NORTH,E.BTN_WEST,E.BTN_SELECT,E.BTN_MODE,E.BTN_START,E.BTN_THUMBL,E.BTN_THUMBR,E.BTN_TL,E.BTN_TR,E.BTN_DPAD_UP,E.BTN_DPAD_DOWN,E.BTN_DPAD_LEFT,E.BTN_DPAD_RIGHT]
 AXES=(E.ABS_X,E.ABS_Y,E.ABS_RX,E.ABS_RY,E.ABS_Z,E.ABS_RZ)
@@ -32,11 +32,16 @@ AXES=(E.ABS_X,E.ABS_Y,E.ABS_RX,E.ABS_RY,E.ABS_Z,E.ABS_RZ)
 L4,R4=15,16
 PADDLE_COMBOS=((frozenset({7,8,4}),L4),(frozenset({7,8,6}),R4))
 
-# What the back buttons do, chosen in Settings › Controllers › Your controller
-PADDLE_ACTIONS={'Quick Access':'quick-access','Screenshot':'screenshot','Mute / unmute':'mute-toggle',
-                'Performance overlay':'overlay-toggle','Volume up':'volume-up','Volume down':'volume-down',
-                'Main menu':'center','Nothing':None}
-PADDLE_DEFAULTS={'L4':'Quick Access','R4':'Screenshot'}
+# One name for each button, on every page and every make of controller
+NAMES={'accept':'Select','back':'Back','view':'Options','more':'Quick Menu','guide':'Apps','shoulder':'Tabs','move':'Move'}
+# What the back buttons do, chosen in Control Center › Controllers. At first they double the Apps and Quick Menu buttons.
+PADDLE_ACTIONS={'Apps':'center','Quick Menu':'quick-access','Options':'properties','Screenshot':'screenshot',
+                'Mute / unmute':'mute-toggle','Performance overlay':'overlay-toggle','Volume up':'volume-up',
+                'Volume down':'volume-down','Nothing':None}
+PADDLE_DEFAULTS={'L4':'Apps','R4':'Quick Menu'}
+def action_name(name):
+    """A stored choice, which may be from before the menus got these names."""
+    return {'Quick Access':'Quick Menu','Main menu':'Apps','Start':'Apps'}.get(name,name)
 # The PS5 controller's own buttons, with what they can do besides
 PS5_BUTTONS={dualsense.TOUCH:'press',dualsense.MUTE:'mute',dualsense.FN1:'fn1',dualsense.FN2:'fn2'}
 PS5_ACTIONS={'press':{'Select':'play',**PADDLE_ACTIONS},'mute':{'Microphone':None,**PADDLE_ACTIONS},
@@ -208,8 +213,8 @@ class Router:
         if 5 in up and state['guide']:
             self.send('center' if now-state['guide']<.65 else 'guide-home');state['guide']=0
         if not state['used']:
-            if 6 in up: self.send('properties')
-            if 4 in up: self.send('activity')
+            if 6 in up: self.send('activity')    # + : the Quick Menu
+            if 4 in up: self.send('properties')  # − : options
         if not ({4,6}&pressed): state['chord']=None;state['used']=False
         for i in down:
             if i in actions and i<11: self.send(actions[i])

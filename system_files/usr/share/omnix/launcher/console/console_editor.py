@@ -1,4 +1,4 @@
-"""Control Panel › Library › Console tiles: choose a console's picture and edit what is said about it."""
+"""Control Center › Library › Console tiles: choose a console's picture and edit what is said about it."""
 
 import shutil
 import threading
@@ -7,6 +7,7 @@ from gi.repository import GLib
 
 from library import CACHE
 from consoles import COLORS, FIELDS, SIZES
+from scenes import KINDS
 
 PICTURES = CACHE/'console-pictures'
 COLUMNS = 4
@@ -21,8 +22,8 @@ class ConsoleEditor:
     def console_edit(self, key, parent=None):
         """The editor of one console; parent: the tab it was opened from, where Back returns to."""
         if parent:
-            self.cat = self.category('consoles')
             self.go('sysset')
+            self.cat = self.category('consoles')
             self.load_category()
         self.push('Console tile', lambda: self.rows_console_edit(key), paint='console', height=212)
         self.stack[-1]['console'] = key
@@ -71,7 +72,9 @@ class ConsoleEditor:
         rows = [row('Tile', '', 'header'),
                 row('Choose a picture', 'Wikimedia Commons', act=lambda: self.open_pictures(key))]
         if shot.get('source'):
-            rows += [row('Tile colour', COLORS.get(shot.get('color'), COLORS['console'])[0], 'cycle', hold=0,
+            rows += [row('Background', KINDS.get(shot.get('scene', 'plain'), KINDS['auto']), 'cycle', hold=0,
+                         adjust=cycle('scene', KINDS, 'plain')),
+                     row('Colour', COLORS.get(shot.get('color'), COLORS['console'])[0], 'cycle', hold=0,
                          adjust=cycle('color', COLORS, 'console')),
                      row('Picture size', SIZES.get(shot.get('size'), SIZES['large'])[0], 'cycle', hold=0,
                          adjust=cycle('size', SIZES, 'large'))]

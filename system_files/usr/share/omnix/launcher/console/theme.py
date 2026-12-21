@@ -39,17 +39,19 @@ DEFAULT = {
     'start': 'home',
     'shelves': {'Recently played': True, 'Favorites': True, 'Cached games': True, 'Recently added': True,
                 'Consoles': True},
+    'shelf_order': [],  # as chosen; empty: SHELF_ORDER
 }
+SHELF_ORDER = ['Recently played', 'Consoles', 'Favorites', 'Cached games', 'Recently added']
 
 # The two OMNIX themes use the brand colours (brand.py). The first one is what a new console starts with.
 STANDARD = 'Omnix Dark'
 PRESETS = {
     'Omnix Dark': {'accent': [0, .8314, 1.0], 'bg_top': [.0667, .0824, .1059], 'bg_bottom': [.0353, .0510, .0706],
                    'panel': [.0510, .0667, .0882], 'card': [.1020, .1294, .1647], 'text': [.9608, .9725, .9804],
-                   'focus': [.9608, .9725, .9804], 'font': 'Inter', 'radius': .75},
-    'Omnix Light': {'accent': [0, .4941, .6039], 'bg_top': [.9608, .9725, .9804], 'bg_bottom': [.8745, .9059, .9294],
+                   'focus': [0, .8314, 1.0], 'font': 'Inter', 'radius': .75},
+    'Omnix Light': {'accent': [0, .4706, .5765], 'bg_top': [.9608, .9725, .9804], 'bg_bottom': [.8745, .9059, .9294],
                     'panel': [.9843, .9922, .9961], 'card': [.8941, .9216, .9412], 'text': [.0667, .0824, .1059],
-                    'focus': [.0667, .0824, .1059], 'font': 'Inter', 'radius': .75},
+                    'focus': [0, .4706, .5765], 'font': 'Inter', 'radius': .75},
     'Midnight': {},
     'Aurora': {'accent': [.55, 1.0, .72], 'bg_top': [.04, .14, .13], 'bg_bottom': [.01, .04, .05],
                'panel': [.03, .08, .08], 'card': [.06, .15, .15]},
@@ -97,6 +99,7 @@ PRESETS = {
                'panel': [1.0, .96, .97], 'card': [.97, .87, .91], 'text': [.24, .08, .14], 'focus': [.42, .10, .24]},
 }
 
+OLD_FOCUS = {'Omnix Dark': [.9608, .9725, .9804], 'Omnix Light': [.0667, .0824, .1059]}  # before the Vault look: cyan now
 FONTS = ['Cantarell', 'Inter', 'Noto Sans', 'Open Sans', 'Roboto', 'Ubuntu', 'Fira Sans', 'Source Sans 3',
          'DejaVu Sans', 'Liberation Sans', 'Hack', 'Noto Serif', 'DejaVu Serif']
 COVER_SIZES = {'small': .85, 'medium': 1.0, 'large': 1.16}
@@ -154,12 +157,28 @@ class Theme:
             if isinstance(saved, dict):
                 self.data.update({k: v for k, v in saved.items() if k in DEFAULT})
                 self.data['shelves'] = {**DEFAULT['shelves'], **(saved.get('shelves') or {})}
+                if self.data['focus'] == OLD_FOCUS.get(self.data['name']):
+                    self.data['focus'] = preset(self.data['name'])['focus']
         except (OSError, ValueError):
             pass
         self.version += 1
 
     def __getitem__(self, key):
         return self.data.get(key, DEFAULT.get(key))
+
+    def shelf_order(self):
+        chosen = [s for s in dict.fromkeys(self['shelf_order'] or ()) if s in SHELF_ORDER]
+        return chosen + [s for s in SHELF_ORDER if s not in chosen]
+
+    def move_shelf(self, shelf, step):
+        """One place up or down; True when it moved."""
+        order = self.shelf_order()
+        i = order.index(shelf)
+        if not 0 <= i + step < len(order):
+            return False
+        order.insert(i + step, order.pop(i))
+        self.set('shelf_order', order)
+        return True
 
     def set(self, key, value):
         self.data[key] = value
@@ -181,8 +200,8 @@ class Theme:
         muted = mix(text, d['bg_bottom'], .28)
         dim = mix(text, d['bg_bottom'], .48)
         focus = d['focus']
-        on_focus = [.03, .05, .08] if luminance(focus) > .5 else [.97, .98, 1.0]
-        on_accent = [.03, .05, .08] if luminance(d['accent']) > .5 else [.97, .98, 1.0]
+        on_focus = [.03, .05, .08] if luminance(focus) > .5 else [1.0, 1.0, 1.0]
+        on_accent = [.03, .05, .08] if luminance(d['accent']) > .5 else [1.0, 1.0, 1.0]
         sel = mix(d['card'], d['accent'], .28) if dark else mix(d['card'], d['accent'], .22)
         raised = mix(d['card'], text, .06)
         return {
@@ -190,6 +209,7 @@ class Theme:
             'CARD': (*d['card'], 1), 'RAISED': (*raised, 1), 'SEL': (*sel, 1), 'ACCENT': (*d['accent'], 1),
             'WHITE': (*text, 1), 'MUTED': (*muted, 1), 'DIM': (*dim, 1), 'FOCUS': (*focus, 1),
             'INK': (*on_focus, 1), 'ON_ACCENT': (*on_accent, 1), 'DARK': dark,
+            'WARN': (1, .74, .36, 1) if dark else (.42, .16, 0, 1),  # something is in the way
         }
 
     # ----- saved themes -----
@@ -207,7 +227,7 @@ class Theme:
         return self.data['name'] not in PRESETS
 
     def apply_preset(self, name):
-        keep = {k: self.data[k] for k in ('clock24', 'start')}
+        keep = {k: self[k] for k in ('clock24', 'start', 'shelves', 'shelf_order')}
         self.data = {**preset(name), **keep}
         self.save()
 

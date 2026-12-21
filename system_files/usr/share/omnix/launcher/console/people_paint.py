@@ -138,13 +138,15 @@ def paint_signin(s, active=True):
             c.stroke()
         avatar(s, p, cx - size / 2, y, size)
         P.ctext(s, p['name'], cx, y + size + 18, 20, True, P.WHITE if on else P.MUTED)
+        now = not state['first'] and p['id'] == crowd.current
+        if now:
+            P.ctext(s, 'Current profile', cx, y + size + 46, 14, True, P.ACCENT)
         marks = [k for k, show in (('security', crowd.lock(p['id']).is_set), ('controllers', any(r['key'] in present for r in p['pads']))) if show]
         mx = cx - (len(marks) * 26 - 6) / 2
         for k, mark in enumerate(marks):
-            P.glyph(s, mark, mx + k * 26, y + size + 50, 20, P.MUTED)
+            P.glyph(s, mark, mx + k * 26, y + size + (68 if now else 50), 20, P.MUTED)
         P.hit(s, cx - size / 2 - 10, y - 10, size + 20, size + 90, 'person', i)
-    pr = PROFILES[ui.profile]
-    P.hint(s, [(pr['accept'], 'Sign in'), *([] if state['first'] else [(pr['back'], 'Back')])], force=True)
+    P.button_bar(s, 'accept', *(() if state['first'] else ('back',)), force=True)
 
 
 def token(profile, button):
@@ -185,8 +187,16 @@ def paint_lock(s):
         P.ctext(s, lock['text'], 640, 338, 19, False, P.MUTED)
     p = PROFILES[ui.profile]
     live, s.live_hints = s.live_hints, False  # the buttons below must not light up with what is pressed
-    P.hint(s, [(p['more'], 'Done'), (p['view'], 'Start over'), (p['guide'], 'Cancel')], 470, 342, force=True)
+    x = 342
+    for name, label in (('more', 'Done'), ('view', 'Start over'), ('guide', 'Cancel')):  # every other button can be part of it
+        w = P.measure(s, label, 16, True) + 66
+        s.box(x, 456, w, 42, 11, P.RAISED)
+        P.key_glyphs(s, p[name], x + 14, 465)
+        s.text(label, x + 48, 466, w, 16, True)
+        x += w + 12
     s.live_hints = live
+    s.box(38, 672, 60, 40, 12, P.PANEL)
+    P.who(s, 52, 682)
 
 
 def paint_person(s, person, x, y, w, h):

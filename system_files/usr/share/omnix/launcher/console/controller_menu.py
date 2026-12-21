@@ -1,5 +1,6 @@
 """Controller-operated player and join-order menus."""
 
+import os
 import re
 import time
 
@@ -8,6 +9,7 @@ import dualsense
 from controller_adapters import adapter_for
 from controller_slots import (SYSTEM_BACKENDS, assign, automatic_limit, default_assignments, load_assignments,
                               player_limit, scan_controllers, write_assignments)
+from gamepad import action_name, family
 from library import NAMES
 from padart import TAGS
 
@@ -35,6 +37,7 @@ class ControllerMenu:
         self.used_at = {}  # event path -> when something was last pressed on it
         self.warned = set()  # paths whose low battery was mentioned
         self.unknown = set()  # pads pressed that the scan does not list
+        self.there = None  # the input devices at the last look
 
     def backend(self, system):
         backends = {g.get('backend') for g in self.ui.groups.get(system, {}).get('games', [])}
@@ -100,6 +103,10 @@ class ControllerMenu:
         record = self.names().get(pad.key, {}) if pad else {}
         return TAGS.get(record.get('color'), TAGS['White'])
 
+    def has_back_buttons(self, path):
+        """L4 and R4: the 8BitDo controllers and the DualSense Edge."""
+        return dualsense.model(path) == 'DualSense Edge' if self.is_ps5(path) else self.ui.profile == '8BitDo'
+
     # ----- PlayStation 5 controllers: their own settings, kept with the controller's name -----
     def is_ps5(self, path):
         return bool(path) and dualsense.model(path) is not None
@@ -108,7 +115,7 @@ class ControllerMenu:
         return next((p.key for p in self.connected if p.path == path), None)
 
     def ps5(self, key):
-        return dualsense.settings(self.names().get(key, {}))
+        return {k: action_name(v) for k, v in dualsense.settings(self.names().get(key, {})).items()}
 
     def set_ps5(self, key, name, value):
         record = self.names().get(key)
@@ -149,6 +156,16 @@ class ControllerMenu:
     def look_after(self):
         """Low batteries, and switching off what nobody uses."""
         now = time.monotonic()
+        there = sorted(os.listdir('/dev/input')) if os.path.isdir('/dev/input') else []
+        if there != self.there and not self.ui.running:  # plugged in or gone: the button bar shows who is here
+            self.there = there
+            before = [pad.path for pad in self.connected]
+            self.refresh()
+            if before != [pad.path for pad in self.connected]:
+                if not self.ui.active_pad and self.connected:  # show its buttons before the first press
+                    pad = self.connected[0]
+                    self.ui.profile = family(self.models.get(pad.key, ''), vendor=dualsense.ids(pad.path)[1])
+                self.ui.area.queue_draw()
         present = {pad.path for pad in self.connected}
         self.warned &= present
         for path in set(self.used_at) - present:

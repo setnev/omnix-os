@@ -8,7 +8,6 @@ import gi
 gi.require_version('Gtk','3.0')
 gi.require_version('PangoCairo','1.0')
 from gi.repository import Gdk, GdkPixbuf, GLib, Pango, PangoCairo
-from gamepad import PROFILES
 from library_screens import paint_favorites
 import shell_paint
 from shell import PAGES as SHELL_PAGES
@@ -18,17 +17,18 @@ class Screen:
         self.ui = owner
         self.pics = OrderedDict()
         self.pending = set()
+        self.sized = {}  # pictures at the size they are drawn
         self.work = ThreadPoolExecutor(max_workers=4,thread_name_prefix='art')
         self.hits = []
-        self.remap = False
         self.live_hints = True    # the prompts being painted belong to what has the focus
         self.tagged = False       # the controllers are already on this frame's button overlay
-        self.cmap = {}
         self.font = 'Cantarell'
         self.tscale = self.radius = 1.0
         self.theme_version = None
         self.scene = None  # (key, surface, hits) while a drawer slides
         self.icons = Path.home()/'.local/share/omnix-emulators/library/ES-DE/themes/ps5-menu-es-de/_inc/system/icons'
+
+    SIZED_MOST=40<<20  # bytes
 
     def pic(self,path,large):
         if not path: return None
@@ -49,30 +49,13 @@ class Screen:
     def loaded(self,key,value):
         self.pending.discard(key);self.scene=None
         self.pics[key]=value
-        while len(self.pics)>60 or sum(k[1] for k in self.pics)>5: self.pics.popitem(last=False)
+        while len(self.pics)>60 or sum(k[1] for k in self.pics)>5:
+            _,gone=self.pics.popitem(last=False)
+            for k in [k for k,v in self.sized.items() if v[0] is gone]: del self.sized[k]
         self.ui.area.queue_draw()
         return False
 
-    def source(self,col):
-        if self.remap and col: col=self.themed(col)
-        self.c.set_source_rgba(*col)
-
-    def themed(self,col):
-        """Map a classic screen's fixed colour onto the theme by its lightness and hue."""
-        key=tuple(col)
-        hit=self.cmap.get(key)
-        if hit: return hit
-        r,g,b=col[:3];a=col[3] if len(col)>3 else 1
-        t=self.ui.shell.theme;lum=.2126*r+.7152*g+.0722*b;sat=max(r,g,b)-min(r,g,b)
-        mix=lambda x,y,k:[x[i]+(y[i]-x[i])*max(0,min(1,k)) for i in range(3)]
-        if sat>.3 and b>=r and b>=g and lum>.4: out=t['accent']
-        elif sat>.3: out=[r,g,b]
-        elif lum>.55: out=mix(mix(t['text'],t['bg_bottom'],.3),t['text'],(lum-.55)/.4)
-        elif lum>.3: out=mix(t['bg_bottom'],t['text'],lum)
-        elif lum<=.13: out=mix(t['bg_bottom'],t['card'],lum/.13)
-        else: out=mix(t['card'],t['text'],(lum-.13)*.9)
-        hit=(*out,a);self.cmap[key]=hit
-        return hit
+    def source(self,col): self.c.set_source_rgba(*col)
 
     def box(self,x,y,w,h,r,col,stroke=0):
         c=self.c
@@ -103,18 +86,37 @@ class Screen:
         layout.set_ellipsize(Pango.EllipsizeMode.END)
         layout.set_height(-lines)
         layout.set_text(s or '',-1)
-        if col is None: self.c.set_source_rgba(*(shell_paint.WHITE if not self.remap else self.themed((1,1,1,1))))
-        else: self.source(col)
+        self.source(col or shell_paint.WHITE)
         self.c.move_to(x,y);PangoCairo.show_layout(self.c,layout)
 
-    def image(self,p,x,y,w,h,r=0,contain=False):
-        if not p: return
-        c=self.c; c.save()
+    def image(self,p,x,y,w,h,r=0,contain=False,rise=.5):
+        """rise: which part of a picture that is too tall is kept, 0 the top, 1 the bottom."""
+        if not p or w<=0 or h<=0: return
+        c=self.c;c.save()
         self.box(x,y,w,h,r,None);c.clip()
         pw,ph=p.get_width(),p.get_height()
         ratio=(min if contain else max)(w/pw,h/ph)
-        c.translate(x+(w-pw*ratio)/2,y+(h-ph*ratio)/2);c.scale(ratio,ratio)
-        Gdk.cairo_set_source_pixbuf(c,p,0,0);c.paint();c.restore()
+        if contain: x,y,w,h=x+(w-pw*ratio)/2,y+(h-ph*ratio)*rise,pw*ratio,ph*ratio
+        scale=c.get_matrix().xx  # to the pixels of the screen
+        picture=self.at_size(p,max(1,round(w*scale)),max(1,round(h*scale)),contain,rise)
+        left,top=c.user_to_device(x,y);c.identity_matrix()
+        c.set_source_surface(picture,round(left),round(top));c.paint();c.restore()
+
+    def at_size(self,p,w,h,contain,rise):
+        """The picture at the size it has on the screen. Scaling takes most of the time of a frame, so the results are kept."""
+        key=(id(p),w,h,contain,rise);kept=self.sized.pop(key,None)
+        if not kept or kept[0] is not p:
+            surface=cairo.ImageSurface(cairo.FORMAT_ARGB32,w,h);c=cairo.Context(surface)
+            pw,ph=p.get_width(),p.get_height();sx,sy=w/pw,h/ph
+            if not contain: sx=sy=max(sx,sy)
+            c.translate((w-pw*sx)/2,(h-ph*sy)*rise);c.scale(sx,sy)
+            Gdk.cairo_set_source_pixbuf(c,p,0,0);c.get_source().set_extend(cairo.Extend.PAD);c.paint()
+            kept=(p,surface)
+        self.sized[key]=kept  # the last one used goes last
+        total=sum(a[2]*a[1]*4 for a in self.sized)
+        while total>self.SIZED_MOST and len(self.sized)>1:
+            old=next(iter(self.sized));total-=old[1]*old[2]*4;del self.sized[old]
+        return kept[1]
 
     def gradient(self,x0,y0,x1,y1,stops):
         g=cairo.LinearGradient(x0,y0,x1,y1)
@@ -169,10 +171,10 @@ class Screen:
         self.scale=min(a.width/1280,a.height/720);self.origin=((a.width-1280*self.scale)/2,(a.height-720*self.scale)/2)
         ui=self.ui;t=ui.shell.theme
         if self.theme_version!=(id(t.data),t.version):
-            self.theme_version=(id(t.data),t.version);self.cmap={}
+            self.theme_version=(id(t.data),t.version)
             self.font=t['font'];self.tscale=t['text_scale'];self.radius=t['radius']
             shell_paint.apply_theme(t)
-        self.remap=False;self.live_hints=True;self.tagged=False
+        self.live_hints=True;self.tagged=False
         hud=ui.hud_on and widget is ui.hud_area
         if not hud and ui.overlay is None: ui.overlay=ui.shell.page
         ui.shell.step_drawers()
@@ -185,14 +187,16 @@ class Screen:
             self.scene=None
             c.set_source_rgb(*t['bg_bottom']);c.paint();c.translate(*self.origin);c.scale(self.scale,self.scale)
             shell_paint.paint_splash(self,ui.splash);return False
-        elif ui.shell.drawers_moving: self.paint_still(c,a)
+        elif ui.shell.drawers_moving or ui.hold and ui.overlay in ('center','quick'): self.paint_still(c,a)
         else:
             self.scene=None;self.paint_under(c)
         shell_paint.paint_top(self)
         if ui.notice and ui.overlay!='textentry':
             w=min(700,shell_paint.measure(self,ui.notice,16,True)+40)
-            self.box(1228-w,612,w,48,16,shell_paint.PANEL);self.box(1228-w,612,5,48,2,shell_paint.ACCENT)
-            self.text(ui.notice,1228-w+20,626,w-30,16,True,shell_paint.WHITE)
+            # left when a panel is open on the right, so that it never covers its controls
+            x=52 if ui.overlay in ('quick','pick','properties','launch-mode','launch-default','launch-default-title','card-details','card-matches','edit-meta','activity') else 1228-w
+            self.box(x,612,w,48,16,shell_paint.PANEL);self.box(x,612,5,48,2,shell_paint.ACCENT)
+            self.text(ui.notice,x+20,626,w-30,16,True,shell_paint.WHITE)
         return False
 
     def paint_under(self,c):
@@ -202,9 +206,7 @@ class Screen:
         if ui.overlay in SHELL_PAGES: shell_paint.paint(self)
         else:
             if ui.overlay in ui.SHEETS: shell_paint.paint_base(self)
-            self.remap=ui.overlay=='favorites' and any(t.data.get(k)!=v for k,v in __import__('theme').DEFAULT.items() if k in ('accent','bg_top','bg_bottom','panel','card','text','focus'))
             self.overlay()
-            self.remap=False
 
     def paint_still(self,c,a):
         """The same from a snapshot, so that a sliding drawer keeps the full frame rate over heavy artwork."""
@@ -219,9 +221,8 @@ class Screen:
         self.c=c;c.translate(*self.origin);c.scale(self.scale,self.scale)
 
     def overlay(self):
-        """What is neither a shell page nor a drawer: the Favorites and Consoles tabs, and a game's sheets."""
+        """What is neither a shell page nor a drawer: Favorites and a game's sheets."""
         ui=self.ui;kind=ui.overlay
         if kind=='favorites':
-            self.hits=[];paint_favorites(self,PROFILES[ui.profile])
-        elif kind=='consoles': shell_paint.paint_consoles(self)
+            self.hits=[];paint_favorites(self)
         else: shell_paint.paint_sheet(self)

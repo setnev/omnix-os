@@ -21,7 +21,7 @@ PANELS=[
  ('Firewall','Network zones and services',['firewall-config']),
  ('Terminal','OS administration with the on-screen keyboard',['konsole','--separate']),
  ('Disks','Drives, partitions, mounts and SMART data',['gnome-disks'])]
-COVERED=('Controllers & Bluetooth','Display','Sound','Network','Software updates')  # the Control Panel has its own pages
+COVERED=('Controllers & Bluetooth','Display','Sound','Network','Software updates')  # the Control Center has its own pages
 FLATPAKS=[
  ('App permissions','Control Flatpak access to devices, files and the network','com.github.tchx84.Flatseal'),
  ('Installed apps','Manage Flatpak applications and their data','io.github.flattool.Warehouse')]
@@ -46,7 +46,7 @@ class OSControls:
         self.target_window=None;self.target_class='';self.app=False;self.patience=10
 
     def useful(self):
-        """The desktop programs for what the Control Panel does not do itself: [(key, (name, detail, command))]."""
+        """The desktop programs for what the Control Center does not do itself: [(key, (name, detail, command))]."""
         return sorted(((k,p) for k,p in self.tools.items() if p[0] not in COVERED),key=lambda kp:kp[1][0].casefold())
 
     def panels(self):
@@ -230,6 +230,6 @@ class OSControls:
         elif a in ('play','pagedown'): self.click(E.BTN_LEFT)
         elif a=='pageup': self.click(E.BTN_RIGHT)
         elif a in ('back','properties','consoles','previous','next','left','right','up','down','activity'):
-            code={'back':E.KEY_ESC,'properties':E.KEY_ENTER,'consoles':E.KEY_ENTER,'previous':E.KEY_TAB,'next':E.KEY_TAB,
-                  'left':E.KEY_LEFT,'right':E.KEY_RIGHT,'up':E.KEY_UP,'down':E.KEY_DOWN,'activity':E.KEY_TAB}[a]
+            code={'back':E.KEY_ESC,'properties':E.KEY_TAB,'consoles':E.KEY_ENTER,'previous':E.KEY_TAB,'next':E.KEY_TAB,
+                  'left':E.KEY_LEFT,'right':E.KEY_RIGHT,'up':E.KEY_UP,'down':E.KEY_DOWN,'activity':E.KEY_ENTER}[a]
             self.press(code,[E.KEY_LEFTSHIFT] if a=='previous' else [])
