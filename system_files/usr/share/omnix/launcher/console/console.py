@@ -100,6 +100,7 @@ class Console(Gtk.Application):
             else: self.restore()
             return
         self.window=Gtk.ApplicationWindow(application=self,title='Omnix')
+        self.window.connect('delete-event',lambda *_: self.shell.firmware_busy)
         self.feel.strength=self.controllers.strength
         self.area=self.main_area=Gtk.DrawingArea();self.window.add(self.area)
         self.screen=Screen(self)
@@ -1128,6 +1129,9 @@ class Console(Gtk.Application):
             GLib.timeout_add(int(timing.now['overlay']*1000)+50,lambda: self.area.queue_draw() and False)
 
     def handle_pad(self,action):
+        # Keep hotplug and controller identity live while the firmware page owns navigation.
+        if self.shell.firmware_busy and (not isinstance(action,tuple) or action[0] not in ('profile','controller-removed','controller-state')):
+            return False
         if isinstance(action,tuple) and action[0]=='buttons':
             self.buttons(*action[1:]);return False
         if isinstance(action,tuple) and action[0]=='controller-join':
@@ -1259,6 +1263,7 @@ class Console(Gtk.Application):
 
     def feedback(self,action,before):
         """A tick for every move, a bump at the edge, a tap on select and back."""
+        if self.shell.firmware_busy: return
         moves=('up','down','left','right','previous','next','pageup','pagedown')
         if action in moves:
             adjusting=self.shell.set_adjust or self.shell.quick_adjust or self.guide.adjust or self.overlay in ('color','timeedit')
@@ -1406,6 +1411,7 @@ class Console(Gtk.Application):
         return True
 
     def action(self,action):
+        if self.shell.firmware_busy: return
         if self.overlay=='padview':
             if action=='back': self.close_padview()  # keyboard Escape; the pad itself only exits by the hold
             return
@@ -1487,6 +1493,7 @@ class Console(Gtk.Application):
 
 
     def key(self,widget,event):
+        if self.shell.firmware_busy: return True
         k=Gdk.keyval_name(event.keyval)
         if self.behind() and k not in ('F1','F3'): return True
         if k in self.ONCE:
@@ -1523,6 +1530,7 @@ class Console(Gtk.Application):
             self.press(acts[k]);return True
         return False
     def click(self,widget,event):
+        if self.shell.firmware_busy: return True
         if event.button!=1 or self.behind(): return False
         x=(event.x-self.screen.origin[0])/self.screen.scale;y=(event.y-self.screen.origin[1])/self.screen.scale
         for l,t,w,h,action in self.screen.hits:

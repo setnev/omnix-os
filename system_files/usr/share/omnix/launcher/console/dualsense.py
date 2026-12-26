@@ -74,6 +74,8 @@ TRIGGERS = {
 
 # ----- reports -----
 USB, BT = 0x03, 0x05
+# Serialize the feedback worker with a firmware transfer. Never wait on the GTK or input thread.
+firmware_lock = threading.Lock()
 COMMON = 47
 F0 = {'r2': 0x04, 'l2': 0x08, 'headphones': 0x10, 'speaker': 0x20, 'route': 0x80}
 F1 = {'mic': 0x01, 'light': 0x04, 'players': 0x10}
@@ -301,6 +303,11 @@ class Pad:
             self.wake.notify()
 
     def write_loop(self):
+        with firmware_lock:
+            self.read_features()
+        self.write_settings()
+
+    def read_features(self):
         try:
             self.scale = calibration(get_feature(self.fd, 0x05, 41))
         except (OSError, struct.error):
@@ -310,6 +317,8 @@ class Pad:
             self.firmware = re.sub(r'\s+', ' ', info[1:12].decode('ascii', 'ignore')).strip(' \0')
         except (OSError, ValueError):
             pass
+
+    def write_settings(self):
         while True:
             with self.wake:
                 while not self.todo and not self.closed:
@@ -319,7 +328,8 @@ class Pad:
                 fields, self.todo = self.todo, {}
             for attempt in range(4):
                 try:
-                    os.write(self.fd, output_report(self.bus, fields, self.seq))
+                    with firmware_lock:
+                        os.write(self.fd, output_report(self.bus, fields, self.seq))
                     self.seq = self.seq + 1 & 15
                     self.error = ''
                     break

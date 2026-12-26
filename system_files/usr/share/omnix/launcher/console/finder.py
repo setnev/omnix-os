@@ -31,7 +31,7 @@ EXPECTED = {
     'bluetooth': ('Add a device',),
     'time': ('Time zone', 'Set the time automatically')}
 HUB = ('Shell colour', 'Full-screen view', 'L4', 'R4', 'L4 in games', 'R4 in games', 'Vibration strength', 'Test vibration', 'Signs in', 'Button help')
-HUB_PS5 = ('Full-screen view', 'Shell colour', 'Light bar', 'Light brightness', 'Player lights', 'L2 trigger', 'R2 trigger',
+HUB_PS5 = ('Full-screen view', 'Controller firmware', 'Shell colour', 'Light bar', 'Light brightness', 'Player lights', 'L2 trigger', 'R2 trigger',
            'Swipe to move', 'Press the touchpad', 'Mute button', 'Triggers in games', 'Motion in games', 'Signs in', 'Button help')
 ORDER = {'place': 0, 'setting': 1, 'console': 2, 'program': 3, 'game': 4}
 

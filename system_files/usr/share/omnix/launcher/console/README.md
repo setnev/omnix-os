@@ -23,6 +23,21 @@ The tabs are Home, Library, Collections and Consoles. Right of them are search, 
 
 Each console's picture is its photo on a generated stage (`scenes.py`): a background that suits the console, in its colour, with light, reflection and shadow. Consoles › Options › Picture and details changes the photo, the background and the colour.
 
+### PS5 controller firmware
+
+Open **Control Center → Controllers → your DualSense or DualSense Edge → Controller firmware**.
+Omnix checks the installed version against Sony’s catalog. You can check over Bluetooth. To install an update,
+close games and Steam, charge the controller to at least 50%, connect it directly with a USB data cable and
+choose **Check for updates** again. Choose **Update controller**, then hold Select on the confirmation screen.
+Update one controller at a time.
+
+This unofficial updater uses Sony’s original controller firmware. **Keep the cable connected and the console on**
+until Omnix confirms the new version. Interrupting an update can leave the controller unusable.
+If verification fails, wait for the controller to restart and check its version before trying again.
+If the release is unsupported, use PlayStation Accessories on Windows or a PS5.
+Omnix checks the model, firmware series, version, size and SHA-256 digest. New Sony releases need a reviewed
+digest in Omnix before installation. No controller firmware is bundled with Omnix.
+
 ### Player order
 
 Omnix maps connected controllers automatically when you launch a game. The controller you last used in Omnix becomes Player 1. The other connected controllers fill the original console’s available slots. The **Controller map** on each console’s home screen shows the default buttons and opens a full layout with labels for the current controller.

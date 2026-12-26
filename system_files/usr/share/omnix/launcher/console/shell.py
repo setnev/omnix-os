@@ -14,6 +14,7 @@ from gi.repository import GLib
 
 import cable
 import finder as find
+from firmware_page import firmware_row
 import fits
 import guard
 import memory
@@ -115,7 +116,8 @@ LATER = {'display': [('choose.resolution and refresh rate', 'Choose: Resolution 
                      ('enter.password', 'Done: Wi-Fi password', CHANGE)],
          'bluetooth': [('choose.bluetooth device', 'Connect, disconnect or remove a device', CHANGE),
                        ('bluetooth.pair', 'Pair a device', CHANGE), ('bluetooth.search', 'Search for devices', NORMAL)],
-         'controllers': [('choose.player', 'Choose: player', CHANGE)],
+         'controllers': [('choose.player', 'Choose: player', CHANGE),
+                         ('choose.controller firmware.yes', 'Update controller firmware', MAJOR)],
          'storage': [('choose.delete save.yes', 'Delete a save', MAJOR),
                      ('choose.replace the current save.yes', 'Restore a save', MAJOR)],
          'performance': [('choose.profile for a game.change', 'Change the profile and play', CHANGE)],
@@ -153,6 +155,7 @@ class Shell(ConsoleEditor, ControlCenter, PeoplePages, ParentalPages, DrivePages
         self.page = self.theme['start'] if self.theme['start'] in ('home', 'library') else 'home'
         self.sys = SystemSettings(ui)
         self.guard = guard.Guard()
+        self.firmware_busy = False
         self.button_cache = (0, [])
         self.profiles = profiles.Profiles(ui, self.sys)
         self.profile_col = profiles.IDS.index(self.profiles.current)
@@ -1330,7 +1333,8 @@ class Shell(ConsoleEditor, ControlCenter, PeoplePages, ParentalPages, DrivePages
             out.append(item('setting', name + (' button' if len(name) == 2 else ''),
                             'Control Center  ›  Controllers  ›  Your controller',
                             lambda name=name: self.go_setting(pads, name, self.open_hub), 'controllers',
-                            find.KEYWORDS['controllers'] + ' rumble haptics' + (' led rgb adaptive speaker' if ps5 else '')))
+                            find.KEYWORDS['controllers'] + ' rumble haptics' + (' led rgb adaptive speaker' if ps5 else '')
+                            + (' check for updates usb' if name == 'Controller firmware' else '')))
         for key in self.controller_systems():
             name = ui.console_name(key)
             out.append(item('setting', name + ' settings', 'Players, buttons and emulator',
@@ -2367,10 +2371,11 @@ class Shell(ConsoleEditor, ControlCenter, PeoplePages, ParentalPages, DrivePages
             out = [self.name_row(key), self.color_row(key), self.owner_row(key)]
             if nintendo.model_kind(record.get('model', '')) or (live and c.is_switch(live.path)):
                 out += self.rows_switch(key, live.path if live else None)
-            elif 'DualSense' not in record.get('model', ''):
+            elif not (c.is_ps5(live.path) if live else 'DualSense' in record.get('model', '')):
                 out += self.rows_pad(key, live.path if live else None)
             elif live:
                 out.append(row('Find it', 'Vibrates this controller', act=lambda: self.ui.feel.identify(live.path), do='Vibrate'))
+                out.append(firmware_row(self, key))
             out += [row('Controller', '', 'header'), row('Model', record.get('model', ''), 'info'),
                    row('Connection', c.link(live.path)['link'] if live else 'Not connected', 'info')]
             if not live:
@@ -2573,7 +2578,8 @@ class Shell(ConsoleEditor, ControlCenter, PeoplePages, ParentalPages, DrivePages
             c.set_option(key, 'vibration', names[max(0, min(len(names) - 1, names.index(level) + d))])
             ui.feel('move')
         strength = row('Vibration strength', level, 'cycle', adjust=louder)
-        rows = [row('Full-screen view', act=ui.open_padview), choose('Shell colour', 'shell', padps.SHELLS)]
+        rows = [row('Full-screen view', act=ui.open_padview), firmware_row(self, key),
+                choose('Shell colour', 'shell', padps.SHELLS)]
         if not pad:
             rows.append(row('Lights, triggers and touchpad', 'No permission to use them', 'info'))
         else:
@@ -2610,7 +2616,7 @@ class Shell(ConsoleEditor, ControlCenter, PeoplePages, ParentalPages, DrivePages
             rows += [choose('Turn off when not used', 'idle', dualsense.IDLE),
                      row('Turn off the controller', act=lambda: c.turn_off(path), do='Turn off', hold=CHANGE)]
         if pad and pad.firmware:
-            rows.append(row('Firmware', pad.firmware, 'info'))
+            rows.append(row('Firmware build date', pad.firmware, 'info'))
         return rows
 
     def shoulders(self):

@@ -1,0 +1,36 @@
+{
+ "id": 3,
+ "track": "controllers",
+ "title": "DualSense controller firmware",
+ "notes": [
+  "Check each DualSense or DualSense Edge against Sony’s catalog in Control Center.",
+  "The unofficial updater requires USB, at least 50% battery and confirmation. Keep the controller connected until the version is verified.",
+  "Tested with a simulated controller. Physical flashing is unverified."
+ ],
+ "date": "2026-12-26",
+ "needs": [
+  1
+ ],
+ "files": {
+  "console/README.md": "9d5a84ee8b3d77c78eb525f8337f25872c631e5f2ecb32396a0fe4e34a04c94f",
+  "console/console.py": "d7aa5301b8ee351a331ef93c2c82adaa6d2018984d8d1f552ac2bf7e261aa7c1",
+  "console/dualsense.py": "dec70b1c868a86dd1907a631eb69de14c67e5c5009cfb49df4e1498cf444fcc8",
+  "console/dualsense_firmware.py": "60640a909ad54b911d35e9abbebe7bc2f125316537c55c7de7af87e7f1c18444",
+  "console/finder.py": "54a0731665c71d878a75dc51d16c4f025b46def34926e75775057250623dd28d",
+  "console/firmware_page.py": "55d765b80676f8ab18e8bedf1c35d22050a247ef450d63ae5eca139c9ade9565",
+  "console/shell.py": "730f5cee01e973435ee0a610d65f0c4b20c3b43dfcae81a29d73360342839537",
+  "console/shell_paint.py": "a54b6a27bc21e331f85fc82d3c4cce94aeb9094704f730308be3101045c74dbf",
+  "console/system_settings.py": "e8b0a60081c8864fc71b7663543af9ced854024262d2bc936f1eaf47e9fd8933"
+ },
+ "was": {
+  "console/console.py": [
+   "f43570188a4eb1ff3d2bbccb98d23abce84c282bbad4e77a3e9ca09586c33c8a"
+  ],
+  "console/finder.py": [
+   "d47128d7f31b19358533b0a64ce1862160be603e542682b0fd2cc06ede07e6a4"
+  ],
+  "console/shell.py": [
+   "138eaac2836598eb93a76b643a218935fea04c28b427737dae20fa7746786238"
+  ]
+ }
+}

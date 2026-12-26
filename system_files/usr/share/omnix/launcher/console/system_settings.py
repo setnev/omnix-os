@@ -311,6 +311,10 @@ class SystemSettings:
 
     def keep_awake(self, copying, playing):
         """Called every two seconds: no sleep during a download, and none in a game when that is switched on."""
+        if getattr(self.ui.shell, 'firmware_busy', False):
+            self.idle.hold('sleep', True, 'Updating controller firmware')
+            self.idle.hold('screen', True, 'Updating controller firmware')
+            return
         awake = bool(playing and self.prefs.get('awake_in_games'))
         self.idle.hold('sleep', copying or awake, 'Copying a game' if copying else 'Playing a game')
         self.idle.hold('screen', awake, 'Playing a game')

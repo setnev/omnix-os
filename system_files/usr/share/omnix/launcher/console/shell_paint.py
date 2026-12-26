@@ -249,6 +249,9 @@ def button_bar(s, *buttons, y=684, x=52, force=False, room=None, only=None):
     """The button bar. Every button has one name (gamepad.NAMES) and one place in the row, whatever the page; `buttons`
     are those that do something on it. force: drawn even when hints are off (dialogs and drawers). room: the width there
     is, on a narrow panel. only: the one controller that is listened to."""
+    if s.ui.shell.firmware_busy:
+        s.text('Controls will return when the firmware check finishes.', x, y, 1000, 15, col=MUTED)
+        return
     if y == 684 and s.live_hints and s.ui.drive_notice:  # on every full page, whatever is selected on it
         share_warning(s, y)
     p = PROFILES[s.ui.profile]
@@ -1370,7 +1373,7 @@ def paint_row(s, r, x, y, w, h, on, target, adjusting=False):
         bar_x = x + 16 + label_w + 20
         bar_w = right - bar_x
         s.box(bar_x, y + 38, bar_w, 8, 4, (*DIM[:3], .45))
-        s.box(bar_x, y + 38, max(8, bar_w * frac), 8, 4, ACCENT if frac < .9 else (1, .45, .4, 1))
+        s.box(bar_x, y + 38, max(8, bar_w * frac), 8, 4, ACCENT if frac < .9 or s.ui.shell.firmware_busy else (1, .45, .4, 1))
         rtext(s, r['value'], right, y + 12, 15, False, MUTED, maxw=bar_w)
     elif kind == 'swatch':
         col = r['on'] or (1, 1, 1)
