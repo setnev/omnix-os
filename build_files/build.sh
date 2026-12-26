@@ -44,11 +44,12 @@ systemctl preset cyan-skillfish-governor-smu.service bc250-amdgpu.service bc250-
 # button often went unheard.
 sed -i -E '/^\s*FastConnectable\s*=/d; s/^\[General\]$/&\nFastConnectable=true/' /etc/bluetooth/main.conf
 grep -qx 'FastConnectable=true' /etc/bluetooth/main.conf
-systemctl --global preset omnix-seed.service omnix-display-wake.service
+systemctl --global preset omnix-seed.service omnix-display-wake.service omnix-controller-reconnect.service
 
 # --- what this is. /etc/os-release stays as upstream ships it: updaters and support tools read it.
 jq -n --arg v "$OMNIX_VERSION" --arg r "$OMNIX_REVISION" --slurpfile u /ctx/locks/upstream.json \
-  '{name: "OMNIX OS", version: $v, revision: $r, base: $u[0].image, base_digest: $u[0].digest, base_version: $u[0].version, kernel: $u[0].kernel}' > /usr/share/omnix/release.json
+  --argjson n "$(ls /ctx/updates/ | sed -n 's/^0*\([0-9]\+\)-.*\.json$/\1/p' | sort -n | tail -1)" \
+  '{name: "OMNIX OS", version: $v, revision: $r, updates: $n, base: $u[0].image, base_digest: $u[0].digest, base_version: $u[0].version, kernel: $u[0].kernel}' > /usr/share/omnix/release.json
 mkdir -p /usr/share/doc/omnix; cp /ctx/docs/*.md /ctx/LICENSE /usr/share/doc/omnix/
 
 # --- initramfs with the boot screen, made the way upstream makes it (bazzite build_files/build-initramfs.sh)

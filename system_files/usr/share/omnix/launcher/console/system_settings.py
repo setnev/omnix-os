@@ -12,7 +12,10 @@ import subprocess
 import threading
 import time
 
+import cable
+import notices
 import people
+import timing
 import units
 from bluetooth import Bluetooth
 from idle import LOWEST, Idle
@@ -95,6 +98,7 @@ class SystemSettings:
         self.status = {}
         self.prefs = {'overlay': 0, 'fps': 0}
         self.prefs.update(people.load_prefs())
+        timing.use(self.prefs)
         self.audio = {'sinks': [], 'default': None, 'volume': None, 'muted': False}
         self.display = {'outputs': []}
         self.network = {'wifi_device': None, 'wifi_on': False, 'networks': [], 'wired': [], 'address': '',
@@ -113,15 +117,24 @@ class SystemSettings:
         self.storage = {}
         self.zone_list = []
         self.idle = Idle(run)
+        self.apply_notices()
+        self.wifi_watch = cable.Watch(self.prefs)
         self.revert = None  # (seconds left, previous mode command) after a display change
 
     # ----- plumbing -----
-    def work(self, name, job, done=None):
-        """Run job() on a worker thread (one per name at a time); done(result) runs on the main loop."""
+    def work(self, name, job, done=None, doing=''):
+        """Run job() on a worker thread (one per name at a time); done(result) runs on the main loop.
+        doing: said for as long as it takes, and gone when it is over, whatever came of it."""
         with self.lock:
-            if name in self.busy:
-                return False
+            taken = name in self.busy
             self.busy.add(name)
+        if taken:
+            if doing:
+                self.say('The last change is still being made. Try again in a moment.')
+            return False
+        if doing:
+            self.say(doing, 0)
+        said = self.ui.notice_id if doing else None
 
         def worker():
             try:
@@ -133,8 +146,10 @@ class SystemSettings:
         def finish(result):
             with self.lock:
                 self.busy.discard(name)
+            if doing and self.ui.notice_id == said:  # nothing else has been said since
+                self.say('', 0)
             if isinstance(result, Exception):
-                self.say(f'{name.capitalize()}: {result}')
+                self.say(f'{"Network settings" if name == "ipv4" else name.capitalize()}: {result}', 8 if name == 'ipv4' else 5)
             elif done:
                 done(result)
             self.ui.area.queue_draw()
@@ -147,19 +162,21 @@ class SystemSettings:
 
     def save_prefs(self):
         people.save_prefs(self.prefs)
+        timing.use(self.prefs)
 
     def reload_prefs(self):
         """Somebody else signed in. The dictionary stays the same one: Feel and the pages hold on to it."""
         fresh = {'overlay': 0, 'fps': 0, **people.load_prefs()}
         self.prefs.clear()
         self.prefs.update(fresh)
+        timing.use(self.prefs)
         self.write_mango()
 
     def refresh(self, section):
         getattr(self, 'load_' + section, lambda: None)()
 
     # ----- sound -----
-    def load_audio(self):
+    def load_audio(self, then=None):
         def job():
             code, out = run(['pactl', '-f', 'json', 'list', 'sinks'])
             sinks = []
@@ -172,6 +189,8 @@ class SystemSettings:
             return sinks, default.strip(), round(float(m.group(1)) * 100) if m else None, '[MUTED]' in vol
         def done(result):
             self.audio['sinks'], self.audio['default'], self.audio['volume'], self.audio['muted'] = result
+            if then:
+                then()
         self.work('sound', job, done)
 
     def set_volume(self, percent):
@@ -188,6 +207,29 @@ class SystemSettings:
     def toggle_mute(self):
         self.audio['muted'] = not self.audio['muted']
         self.work('mute', lambda: run(['wpctl', 'set-mute', '@DEFAULT_AUDIO_SINK@', '1' if self.audio['muted'] else '0']))
+
+    # The PS5 mute button: a press turns the microphone off or on, a hold turns all sound off too. Pressed again after
+    # that, both are as they were before. 'voice': 'on', 'mic' (microphone off) or 'all'.
+    voice = 'on'
+    sound_before = False
+
+    def mute_button(self, held):
+        if self.voice == 'all':
+            self.voice = 'mic' if held else 'on'
+            mic, sound = held, self.sound_before
+        elif held:
+            self.voice, self.sound_before = 'all', bool(self.audio.get('muted'))
+            mic, sound = True, True
+        else:
+            self.voice = 'on' if self.voice == 'mic' else 'mic'
+            mic, sound = self.voice == 'mic', bool(self.audio.get('muted'))
+        self.audio['muted'] = sound
+
+        def job():  # every microphone and sound output that is on now; one that comes later gets it at the next press
+            for target, off in (('@DEFAULT_AUDIO_SOURCE@', mic), ('@DEFAULT_AUDIO_SINK@', sound)):
+                run(['wpctl', 'set-mute', target, '1' if off else '0'])
+        self.work('voice', job)
+        return self.voice
 
     def set_sink(self, name):
         def job():
@@ -277,6 +319,15 @@ class SystemSettings:
         self.prefs['awake_in_games'] = not self.prefs.get('awake_in_games')
         self.save_prefs()
 
+    def apply_notices(self):
+        shown = bool(self.prefs.get('linux_notices'))
+        self.work('Linux notifications', lambda: notices.apply(shown, run), lambda _: bool(self.prefs.get('linux_notices')) != shown and self.apply_notices())
+
+    def toggle_notices(self):
+        self.prefs['linux_notices'] = not self.prefs.get('linux_notices')
+        self.save_prefs()
+        self.apply_notices()
+
     def output(self):
         return self.display['outputs'][0] if self.display['outputs'] else None
 
@@ -294,7 +345,7 @@ class SystemSettings:
             self.load_display()
             if previous and previous != mode_id:
                 command = f'output.{name}.mode.{previous}'
-                self.revert = [15, lambda: self.work('display-revert', lambda: run(['kscreen-doctor', command]),
+                self.revert = [timing.now['display'], lambda: self.work('display-revert', lambda: run(['kscreen-doctor', command]),
                                                      lambda _: self.load_display()), 'display']
                 GLib.timeout_add_seconds(1, self.revert_tick)
                 self.ui.shell.open_confirm_display()
@@ -311,6 +362,8 @@ class SystemSettings:
         return True
 
     def keep_display(self):
+        if self.revert:
+            self.say('Network settings saved.' if self.revert[2] == 'network' else 'Display setting saved.', 3)
         self.revert = None
 
     def undo_display(self):
@@ -380,10 +433,37 @@ class SystemSettings:
         self.work('network', job, done)
 
     def toggle_wifi(self):
-        on = not self.network['wifi_on']
+        self.choose_wifi(cable.toggled(self.prefs, not self.network['wifi_on']))
+
+    def choose_wifi(self, rule):
+        """On, off, or only without the cable."""
+        on = cable.choose(self.prefs, rule)
+        self.save_prefs()
+        self.wifi_watch.since = None
+        if on is not None:
+            self.switch_wifi(on)
+        elif self.network['wifi_on']:
+            self.say('Wi-Fi goes off ' + ('when the game has ended' if getattr(self.ui, 'running', None) else 'in a moment')
+                     + ', because the cable is connected.')
+
+    def switch_wifi(self, on):
         self.network['wifi_on'] = on
         self.work('wifi', lambda: run(['nmcli', 'radio', 'wifi', 'on' if on else 'off']),
                   lambda _: GLib.timeout_add_seconds(3, lambda: self.load_network() and False))
+
+    def watch_cable(self, playing):
+        """Called every two seconds: Wi-Fi off while the cable works, and back without it."""
+        before = self.prefs.get('wifi_by_cable')
+        on = self.wifi_watch.look(playing, timing.now['cable'])
+        if self.prefs.get('wifi_by_cable') != before:
+            self.save_prefs()
+        if on is None:
+            return
+        slow = not on and cable.drives_on_wifi()
+        self.switch_wifi(on)
+        self.say('The cable is not connected. Wi-Fi is on again.' if on else
+                 'The cable is connected, so Wi-Fi is off now. Controllers get a better signal.'
+                 + (' Network drives can take 3 minutes to come back.' if slow else ''), 8 if slow else 5)
 
     def connect_wifi(self, ssid, password=None):
         def job():
@@ -395,10 +475,10 @@ class SystemSettings:
             return run(argv, timeout=60)
         def done(result):
             code, text = result
-            self.say(f'Connected to {ssid}.' if code == 0 else f'Could not connect to {ssid}: ' + text.splitlines()[-1][:120])
+            why = (text.splitlines() or ['no answer'])[-1][:120]
+            self.say(f'Connected to {ssid}.' if code == 0 else f'Could not connect to {ssid}: ' + why)
             self.load_network()
-        self.say(f'Connecting to {ssid}…', 0)
-        self.work('wifi-connect', job, done)
+        self.work('wifi-connect', job, done, f'Connecting to {ssid}…')
 
     def disconnect_wifi(self):
         dev = self.network['wifi_device']
@@ -714,7 +794,14 @@ class SystemSettings:
 
         def job():
             before = snapshot()
-            apply(method, address, gateway, ','.join(dns))
+            try:
+                apply(method, address, gateway, ','.join(dns))
+            except RuntimeError as error:  # there is nothing to keep: back to what worked
+                try:
+                    apply(*before)
+                except RuntimeError as worse:
+                    raise RuntimeError(f'{error}. The previous settings could not be restored either: {worse}') from error
+                raise RuntimeError(f'{error}. The previous settings are back.') from error
             return before
 
         def done(before):
@@ -722,11 +809,10 @@ class SystemSettings:
 
             def undo():
                 self.work('ipv4', lambda: apply(*before), lambda _: self.load_network())
-            self.revert = [20, undo, 'network']
+            self.revert = [timing.now['network'], undo, 'network']
             GLib.timeout_add_seconds(1, self.revert_tick)
             self.ui.shell.open_confirm_display()
-        self.say('Applying network settings…', 0)
-        self.work('ipv4', job, done)
+        self.work('ipv4', job, done, 'Applying network settings…')
 
     def rescan_wifi(self):
         dev = self.network['wifi_device']

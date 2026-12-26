@@ -5,9 +5,9 @@ import subprocess
 import time
 
 from gi.repository import GLib
+import timing
 
 COVER_LIMIT = 4.0   # seconds a window that does not fill the screen may stay covered: it could be asking something
-SLOW = 15.0         # after this the page says that it is still working
 STEAM_LIMIT = 12.0  # before another Steam window (an update, a login) is let through
 
 
@@ -18,10 +18,11 @@ class Splash:
         self.timer = 0
         self.beat = 0
 
-    def open(self, name, find, system=None, game=None, ready=False):
-        """find() gives the id of the window to wait for, or None. ready: it is there already (resuming a game)."""
+    def open(self, name, find, system=None, game=None, ready=False, note=''):
+        """find() gives the id of the window to wait for, or None. ready: it is there already (resuming a game).
+        note: a line that stays there until the game is seen."""
         self.now = {'name': name, 'system': system, 'game': game, 'since': time.monotonic(), 'find': find,
-                    'window': None, 'seen': 0, 'away': 0, 'ready': False}
+                    'window': None, 'seen': 0, 'away': 0, 'ready': False, 'note': note}
         if ready:
             self.reveal()
             return
@@ -101,4 +102,4 @@ class Splash:
             GLib.timeout_add(250, later)
 
     def slow(self):
-        return self.now and time.monotonic() - self.now['since'] > SLOW
+        return self.now and time.monotonic() - self.now['since'] > timing.now['slow']

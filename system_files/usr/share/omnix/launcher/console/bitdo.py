@@ -1,7 +1,11 @@
 """8BitDo controllers over Bluetooth: the motors, which Linux has no driver for, and what each controller is set to.
 
-The Ultimate 2C (2dc8:301b) takes its motor strengths as output report 5: large, small, left trigger, right trigger.
-Its input report always says 0 % battery; the real level comes from its Bluetooth battery service."""
+Motor strengths are output report 5: large, small, left trigger, right trigger.
+
+The Ultimate 2C (2dc8:301b) describes that report like the others, but over Bluetooth it does not offer it. BlueZ then drops
+what is sent there without an error, and the one output report that is offered takes a single byte only (seen with btmon on
+21 December 2026). It vibrates through its 2.4G receiver, where Linux has a driver for it. Its input report always says 0 %
+battery; the real level comes from its Bluetooth battery service."""
 import os
 from pathlib import Path
 
@@ -11,6 +15,7 @@ from gamepad import PADDLE_DEFAULTS, action_name
 VENDOR, BLUETOOTH = 0x2dc8, 5
 # "Output report 5, four bytes, strengths of 0 to 100" in the controller's own description of itself
 MOTORS = bytes.fromhex('050f0970850515002564750895049102')
+STILL = {0x301b: 'Ultimate 2C'}  # these cannot vibrate over Bluetooth
 SAME = 'Same as the others'
 STRENGTHS = {SAME: 1, 'Off': 0, 'Light': .5, 'Medium': 1, 'Strong': 1.6}
 IDLE = dualsense.IDLE
@@ -23,6 +28,11 @@ DEFAULTS = {'vibration': SAME, 'idle': 'Never', 'game_L4': 'Shortcut', 'game_R4'
 def is_bluetooth(path):
     bus, vendor, _ = dualsense.ids(path)
     return bus == BLUETOOTH and vendor == VENDOR
+
+
+def stays_still(record):
+    """Whether a stored controller is one that cannot vibrate the way it is connected: only Bluetooth ones have an address."""
+    return bool(record.get('address')) and any(name in record.get('model', '') for name in STILL.values())
 
 
 def settings(record, prefs=None):
@@ -46,6 +56,8 @@ class Motors:
     def __init__(self, path, folder=None):
         if folder is None and not is_bluetooth(path):
             raise OSError('not an 8BitDo controller on Bluetooth')
+        if dualsense.ids(path)[2] in STILL:
+            raise OSError('no motors over Bluetooth')
         folder = folder or dualsense.hid_folder(path)
         if MOTORS not in (folder/'report_descriptor').read_bytes():
             raise OSError('no motors')

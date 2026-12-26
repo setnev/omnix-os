@@ -678,20 +678,21 @@ def icon(c, kind, x, y, s, ink):
 
 # ----- prompt glyphs -----------------------------------------------------------------------------------
 FACE_TOKENS = {'A', 'B', 'X', 'Y', '×', '○', '□', '△', 'South', 'East', 'West', 'North'}
-BUMPERS = {'LB', 'RB', 'L', 'R', 'L1', 'R1'}
+BUMPERS = {'LB', 'RB', 'L', 'R', 'L1', 'R1', 'SL', 'SR'}
 TRIGGERS = {'LT', 'RT', 'ZL', 'ZR', 'L2', 'R2'}
 PILLS = {'View': 'view', 'Menu': 'menu', 'Options': 'menu', 'Start': 'menu', 'Select': 'view', 'Create': 'create',
          'Share': 'view', '−': 'minus', '+': 'plus', 'Back': 'view'}
 ROUND = {'−', '+'}  # small round buttons, as on the 8BitDo 2C and Switch pads
-HOMES = {'Xbox', 'PS', 'Home', 'Guide', 'Heart'}
+HOMES = {'Xbox', 'PS', 'Home', 'Guide', 'Heart', 'Capture'}
 PADDLES = {'L4', 'R4'}
-DPAD_TOKENS = {'▲ ▼': (11, 12), '◀ ▶': (13, 14), '▲': (11,), '▼': (12,), '◀': (13,), '▶': (14,)}
+DPAD_TOKENS = {'◀ ▶ ▲ ▼': (11, 12, 13, 14), '▲ ▼': (11, 12), '◀ ▶': (13, 14), '▲': (11,), '▼': (12,), '◀': (13,), '▶': (14,)}
+STICK_TOKENS = {'Stick': (11, 12, 13, 14), 'Stick ▲ ▼': (11, 12), 'Stick ◀ ▶': (13, 14), 'Stick in': ()}  # a controller without a d-pad
 POSITION = {'South': 0, 'East': 1, 'West': 2, 'North': 3}
 
 
 def glyph_known(token):
     return token in FACE_TOKENS or token in BUMPERS or token in TRIGGERS or token in PILLS or token in HOMES \
-        or token in PADDLES or token in DPAD_TOKENS
+        or token in PADDLES or token in DPAD_TOKENS or token in STICK_TOKENS
 
 
 def glyph_width(token, h):
@@ -767,11 +768,34 @@ def draw_glyph(c, token, x, y, h, fill, ink, accent, progress=None, active=False
             c.arc(cx + ux * h * .3, cy + uy * h * .3, h * .1, 0, 2 * math.pi)
             c.set_source_rgba(*ink)
             c.fill()
-    elif token in POSITION:  # positional pads: four dots, the named one filled
-        for i, (ox, oy) in enumerate(((0, .26), (.26, 0), (-.26, 0), (0, -.26))):
-            c.arc(cx + ox * h, cy + oy * h, h * .09, 0, 2 * math.pi)
-            c.set_source_rgba(*ink) if i == POSITION[token] else c.set_source_rgba(*ink[:3], .3)
+    elif token in STICK_TOKENS:  # the stick from above, and the ways to push it
+        c.arc(cx, cy, h * (.19 if STICK_TOKENS[token] else .15), 0, 2 * math.pi)
+        c.set_source_rgba(*ink)
+        c.fill()
+        if not STICK_TOKENS[token]:  # pressed in
+            c.arc(cx, cy, h * .29, 0, 2 * math.pi)
+            c.set_line_width(h * .07)
+            c.stroke()
+        for idx in STICK_TOKENS[token]:
+            ux, uy = {11: (0, -1), 12: (0, 1), 13: (-1, 0), 14: (1, 0)}[idx]
+            c.move_to(cx + ux * h * .42, cy + uy * h * .42)
+            for side in (-1, 1):
+                c.line_to(cx + ux * h * .29 + uy * side * h * .1, cy + uy * h * .29 + ux * side * h * .1)
+            c.close_path()
             c.fill()
+    elif token in POSITION:  # by place, as on the Switch: the four buttons as they lie, the one that is meant filled
+        for i, (ox, oy) in enumerate(((0, .27), (.27, 0), (-.27, 0), (0, -.27))):
+            meant = i == POSITION[token]
+            c.arc(cx + ox * h, cy + oy * h, h * (.155 if meant else .115), 0, 2 * math.pi)
+            c.set_source_rgba(*ink[:3], 1 if meant else .34)
+            c.fill()
+    elif token == 'Capture':  # a square with a round dent
+        r = h * .25
+        _round_rect(c, cx - r, cy - r, 2 * r, 2 * r, h * .07)
+        c.new_sub_path()
+        c.arc_negative(cx, cy, h * .14, 2 * math.pi, 0)
+        c.set_source_rgba(*ink)
+        c.fill()
     elif token in ('×', '○', '□', '△'):
         from padps import symbol
         symbol(c, token, cx, cy + (h * .03 if token == '△' else 0), h * .23, ink, max(1.4, h * .085))

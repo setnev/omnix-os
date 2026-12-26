@@ -26,6 +26,7 @@ class Screen:
         self.tscale = self.radius = 1.0
         self.theme_version = None
         self.scene = None  # (key, surface, hits) while a drawer slides
+        self.glow = None  # (key, surface): the background of the full-screen controller view
         self.icons = Path.home()/'.local/share/omnix-emulators/library/ES-DE/themes/ps5-menu-es-de/_inc/system/icons'
 
     SIZED_MOST=40<<20  # bytes
@@ -176,25 +177,26 @@ class Screen:
             shell_paint.apply_theme(t)
         self.live_hints=True;self.tagged=False
         hud=ui.hud_on and widget is ui.hud_area
-        if not hud and ui.overlay is None: ui.overlay=ui.shell.page
+        backdrop=widget is ui.main_area and ui.splash.now  # below a game: painting it must not open a page over the game
+        if not hud and not backdrop and ui.overlay is None: ui.overlay=ui.shell.page
         ui.shell.step_drawers()
         if hud:  # over a running game: only the drawers, on a see-through window
             self.scene=None
             c.save();c.set_operator(cairo.OPERATOR_CLEAR);c.paint();c.restore()
             c.translate(*self.origin);c.scale(self.scale,self.scale)
             if ui.overlay is None and not ui.shell.drawers_moving: GLib.idle_add(ui.hud_gone)
-        elif widget is ui.main_area and ui.splash.now:
+        elif backdrop:
             self.scene=None
             c.set_source_rgb(*t['bg_bottom']);c.paint();c.translate(*self.origin);c.scale(self.scale,self.scale)
             shell_paint.paint_splash(self,ui.splash);return False
-        elif ui.shell.drawers_moving or ui.hold and ui.overlay in ('center','quick'): self.paint_still(c,a)
+        elif ui.shell.drawers_moving or ui.hold and ui.overlay in ('center','quick','guide'): self.paint_still(c,a)
         else:
             self.scene=None;self.paint_under(c)
         shell_paint.paint_top(self)
         if ui.notice and ui.overlay!='textentry':
             w=min(700,shell_paint.measure(self,ui.notice,16,True)+40)
             # left when a panel is open on the right, so that it never covers its controls
-            x=52 if ui.overlay in ('quick','pick','properties','launch-mode','launch-default','launch-default-title','card-details','card-matches','edit-meta','activity') else 1228-w
+            x=52 if ui.overlay in ('quick','guide','pick','properties','launch-mode','launch-default','launch-default-title','card-details','card-matches','edit-meta','activity') else 1228-w
             self.box(x,612,w,48,16,shell_paint.PANEL);self.box(x,612,5,48,2,shell_paint.ACCENT)
             self.text(ui.notice,x+20,626,w-30,16,True,shell_paint.WHITE)
         return False

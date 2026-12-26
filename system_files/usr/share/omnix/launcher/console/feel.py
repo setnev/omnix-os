@@ -128,6 +128,13 @@ class Feel:
             except OSError:
                 pass
             return
+        if '+' in path:  # both Joy-Cons of a pair
+            try:
+                from vibration import Halves
+                self.dev = Halves(path)
+            except OSError:
+                pass
+            return
         try:
             from evdev import InputDevice, ecodes as E
             dev = InputDevice(path)
@@ -174,7 +181,7 @@ class Feel:
         dev = self.dev
         if not dev:
             return False
-        if isinstance(dev, bitdo.Motors):
+        if isinstance(dev, bitdo.Motors) or hasattr(dev, 'parts'):
             try:
                 dev.set(strong, weak)
                 self.beat = getattr(self, 'beat', 0) + 1
@@ -222,7 +229,23 @@ class Feel:
 
 
 def link(path):
-    """How the controller at /dev/input/eventN is connected, and its battery level when the driver reports one."""
+    """How the controller at /dev/input/eventN is connected, and its battery level when the driver reports one.
+    A Switch controller says it through nintendo.py, both halves of a pair together."""
+    import nintendo
+    if path and nintendo.kind(path):
+        parts = nintendo.halves(path)
+        found = [one_link(p) for p in parts]
+        info = dict(found[0])
+        if len({f['link'] for f in found}) > 1:
+            info['link'] = 'Connected'
+        if len(parts) > 1:
+            info['name'] = nintendo.PAIR_NAME
+        info['battery'], info['charging'] = nintendo.battery(path)
+        return info
+    return one_link(path)
+
+
+def one_link(path):
     info = {'link': 'Not connected', 'battery': None, 'driver': '', 'name': ''}
     if not path:
         return info

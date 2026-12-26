@@ -276,7 +276,9 @@ class ControlCenter:
     def system_facts(self):
         u = self.sys.update
         version = u['version'] or 'Reading…'
-        if u['staged']:
+        if self.news and self.news['waiting']:
+            news = 'Available', self.update_words()[0], True
+        elif u['staged']:
             news = 'Ready', f"{u['staged']} starts at the next restart", True
         elif u['running']:
             news = 'Installing…', 'Leave the console on until it is done', True

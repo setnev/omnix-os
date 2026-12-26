@@ -13,6 +13,9 @@ gi.require_version('Gtk','3.0')
 from gi.repository import Gtk, Gdk, Gio, GLib
 import people
 import drives
+import fits
+from controller_adapters import TAKES
+import memory
 from shell_data import OFFLINE
 from library import CACHE, INDEX, TOOLS, compatible_backend, console_definitions, refresh
 from prepare import prepare, FORMATS, requires_extraction
@@ -23,10 +26,14 @@ from storage import LibraryStorage, human_size, title_id
 from transfers import Transfers
 from consoles import ConsoleDownloads, ConsoleStore
 from cards import EDIT_FIELDS, CardDownloads, CardStore, PLATFORMS
-from game_process import owns_window, stop
+from game_process import exited, force, identity, owns_window, request_close, stop
+import timing
+from guide import Guide
+from guide_input import VARIABLE as PAD_GATE, new_gate
 from controller_menu import ControllerMenu
 from controller_adapters import adapter_for
 from controller_runtime import recover_orphaned_settings
+import nintendo
 from console_preferences import console_preferences, effective_bindings, load_preferences, title_bindings
 from console_settings import ConsoleSettings
 from emulator_preferences import graphics_values
@@ -66,14 +73,14 @@ class Console(Gtk.Application):
         self.console_preferences=load_preferences()
         self.console_settings=ConsoleSettings(self)
         self.center_from_game=False
-        self.launch=LaunchPrefs();self.favorites=Favorites();self.game_index={};self.known_games=set();self.offline_games=set();self.back_games=set();self.back_at=-9
+        self.needs=memory.Needs();self.styles=fits.Styles();self.launch=LaunchPrefs();self.favorites=Favorites();self.game_index={};self.known_games=set();self.offline_games=set();self.back_games=set();self.back_at=-9
         self.fav_cursor=0;self.fav_top=0
         self.fav_focus='grid';self.fav_bar=0;self.fav_moving=False  # Favorites: the games or the choices above them
         self.disk_marked=set();self.disk_sort='size'
         self.launch_subject=None;self.launch_from_play=False;self.pending_mode=None;self.properties_parent=None
         self.seen_steam=False;self.misses=0;self.last_input=0;self.save_id=0
         self.load_state()
-        self.shell=Shell(self);self.overlay='home';self.feel=Feel(self.shell.sys.prefs);self.pad_state=(frozenset(),(0,)*6)
+        self.shell=Shell(self);self.shell.watch_updates();self.guide=Guide(self);self.hud_note=False;self.runs=0;self.overlay='home';self.feel=Feel(self.shell.sys.prefs);self.pad_state=(frozenset(),(0,)*6)
         self.padview_hold=0;self.padview_parent=None;self.hold=None;self.hold_bypass=False
         self.key_down=None;self.pressed={};self.pressed_at={}  # event path -> buttons down now, and when the last one was
 
@@ -119,7 +126,7 @@ class Console(Gtk.Application):
                                             Gio.DBusSignalFlags.NONE,self.sleep_changed)
         except GLib.Error as error:
             print('Controller resume notifications unavailable:',error.message,file=sys.stderr,flush=True)
-        threading.Thread(target=listen,args=(self.pad,self.input_mode,self.reopen_pads,self.hud_active,self.menus_in_front),
+        threading.Thread(target=listen,args=(self.pad,self.input_mode,self.reopen_pads,self.hud_active,self.menus_in_front,self.guide.lease),
                          name='gamepad-reader',daemon=True).start()
         GLib.timeout_add_seconds(2,self.tick);GLib.timeout_add_seconds(1,self.controllers.sync_ps5);GLib.timeout_add_seconds(5,self.controllers.look_after);GLib.timeout_add(400,lambda: self.controllers.look_after() and False)
 
@@ -361,13 +368,13 @@ class Console(Gtk.Application):
         def clear():
             if self.notice_id==generation: self.notice='';self.area.queue_draw()
             return False
-        if seconds: GLib.timeout_add_seconds(seconds,clear)
+        if seconds: GLib.timeout_add(int(seconds*1000*timing.now['message']),clear)
         self.area.queue_draw()
     # ----- the menus over a running game -----
     # A see-through window that the window manager leaves alone (so it is always on top) and that never takes the
     # focus: the game stays on screen, keeps running and does not notice. While it is up, gamepad.Holder keeps the
     # pad to ourselves. Choosing something that needs a full page brings the launcher forward as before.
-    HUD_PAGES=('quick','center','finder')
+    HUD_PAGES=('quick','center','finder','guide')
 
     def hud_active(self):
         """True while a menu over the game takes the input (not while it slides away)."""
@@ -399,11 +406,28 @@ class Console(Gtk.Application):
 
     def hud_gone(self):
         """The drawers have slid away (called once painting has finished)."""
-        if self.hud_on and self.overlay is None: self.hide_hud()
+        if self.hud_on and self.overlay is None and not self.hud_note: self.hide_hud()
         return False
 
+    def toast(self,text,seconds=2.5):
+        """A few words over the game. The controllers stay the game's."""
+        self.hud_note=True;self.show_hud();self.message(text,0);mine=self.notice_id
+        def gone():
+            if self.notice_id==mine: self.hud_note=False;self.notice='';self.area.queue_draw()
+            return False
+        GLib.timeout_add(int(seconds*1000),gone)
+
+    def usual_menu(self,which):
+        """The menus over a game that were there before the Guide: 'center' or 'quick'."""
+        self.show_hud()
+        if which=='quick': self.shell.open_quick(from_game=True);self.area.queue_draw()
+        else: self.center_from_game=True;self.menu('center')
+
     def hud_check(self):
-        """After every input: leave the game's screen only if a full page was chosen."""
+        """After every input: leave the game's screen only if a full page was chosen, and see to whom the controllers belong."""
+        self.hud_leave();self.guide.settle()
+
+    def hud_leave(self):
         if not self.hud_on or self.overlay is None and self.external=='game': return
         if self.external!='game' or not self.running: self.hide_hud()
         elif self.overlay not in self.HUD_PAGES and not (self.overlay in ('pick','textentry','lock') and self.shell.over_page() in self.HUD_PAGES):
@@ -432,8 +456,10 @@ class Console(Gtk.Application):
         return p.stdout.splitlines()
     def tick(self):
         self.shell.profiles.sync()
+        if self.running and self.running.get('memory'): self.running['memory'].look()
         if time.monotonic()-self.last_action<120: self.check_drives()  # somebody is looking at a game
         self.shell.sys.keep_awake(self.active_transfers(),self.external in ('game','steam'))
+        self.shell.sys.watch_cable(bool(self.running or self.external in ('game','steam')))
         if self.external=='settings': self.os_controls.watch()
         if self.external=='steam':
             wins=self.window_list()
@@ -444,7 +470,8 @@ class Console(Gtk.Application):
             elif self.seen_steam: self.misses+=1
             if self.misses>=2 or (not big and time.monotonic()-self.started>110 and not self.seen_steam):
                 self.restore()
-        if not self.external or self.hud_on: self.area.queue_draw()
+        if not self.external or self.hud_on and self.overlay!='guide': self.area.queue_draw()  # the Guide knows itself when it has something new
+        self.guide.settle()
         return True
     def release_steam(self):
         for marker in (Path(os.environ['XDG_RUNTIME_DIR'])/'omnix-console-steam').glob('[0-9]*'):
@@ -457,9 +484,10 @@ class Console(Gtk.Application):
         self.remember();self.overlay=None;self.external='steam'
         self.splash.open('Steam',self.steam_window)
         self.started=time.monotonic();self.seen_steam=False;self.misses=0
-        subprocess.Popen(['systemd-run','--user','--collect','--quiet','/usr/bin/steam','-gamepadui','steam://open/bigpicture'])
-        if appid: subprocess.Popen(['/usr/bin/steam','steam://rungameid/'+str(int(appid))],start_new_session=True)
-        if storage: subprocess.Popen(['/usr/bin/steam','steam://open/settings/storage'],start_new_session=True)
+        memory.last_to_go()
+        subprocess.Popen(['systemd-run','--user','--collect','--quiet','-p',f'OOMScoreAdjust={memory.FIRST}','/usr/bin/steam','-gamepadui','steam://open/bigpicture'])
+        for wanted in (['steam://rungameid/'+str(int(appid))] if appid else [])+(['steam://open/settings/storage'] if storage else []):
+            memory.first_to_go(subprocess.Popen(['/usr/bin/steam',wanted],start_new_session=True).pid)
 
     def steam_window(self):
         """Big Picture; if it does not come, whatever else Steam shows (an update, a login)."""
@@ -631,9 +659,14 @@ class Console(Gtk.Application):
         self.shell.home_cache=None
         self.area.queue_draw()
 
-    def start_game(self,system,game,path,checked=False):
-        if not self.shell.may_play(system,game,lambda: self.start_game(system,game,path,checked)): return
-        if not checked and self.shell.profile_gate(system,game,lambda: self.start_game(system,game,path,True)): return
+    def start_game(self,system,game,path,checked=False,without=None):
+        """without: the keys of controllers that stay out of it, once that is decided."""
+        if not self.shell.may_play(system,game,lambda: self.start_game(system,game,path,checked,without)): return
+        if without is None:
+            without=self.shell.pad_gate(system,game,lambda out: self.start_game(system,game,path,checked,out))
+            if without is None: return
+        if not checked and self.shell.memory_gate(system,game,title_id(system,game),lambda ok: self.start_game(system,game,path,ok and 'memory',without)): return
+        if checked is not True and self.shell.profile_gate(system,game,lambda: self.start_game(system,game,path,True,without)): return
         self.feel('launch')
         source=path
         key=title_id(system,game);saved=self.storage.get(key);spec=game.get('spec',{})
@@ -682,16 +715,27 @@ class Console(Gtk.Application):
             self.shell.subject=(system,game);self.shell.page='details';self.shell.detail_button=0;self.overlay='details'
             env={**os.environ,**options_env,'OMNIX_OWNS_GAME':'1','OMNIX_TITLE_ID':key}
             if self.active_pad: env['OMNIX_ACTIVE_PAD']=self.active_pad
+            env.pop(fits.LEAVE_OUT,None)
+            if without: env[fits.LEAVE_OUT]=' '.join(without)
+            env[TAKES]=','.join(sorted(self.styles.of(key,game['name']) or ())) if system=='switch' else ''
+            self.runs+=1;gate=new_gate(self.runs)
+            if gate: env[PAD_GATE]=gate.base
+            memory.last_to_go();watch=memory.Watch()
             proc=subprocess.Popen(cmd,cwd=cwd,env=env,start_new_session=True)
+            if 'OMNIX_EMULATOR' not in options_env: memory.first_to_go(proc.pid)  # controller_runtime does it for its emulator, and stays to put the settings back
             run=dict(units=self.shell.profiles.values(self.shell.profiles.current)['units'],key=key,system=system,path=source,game=game,process=proc,baseline=baseline,window=None,closing=False,started=time.monotonic(),bridge=any(str(c).endswith('controller_runtime.py') for c in cmd))
+            run.update(id=self.runs,gate=gate if run['bridge'] else None,wrapped=bool(prefix),identity=identity(proc.pid))
+            run.update(memory=watch,without=tuple(without),began=time.time())
             try: self.favorites.played(key)
             except OSError as error: print('Could not record play history:',error,file=sys.stderr,flush=True)
-            self.running=run;self.external='game';self.splash.open(game['name'],self.game_window,system,game)
+            self.running=run;self.external='game';self.splash.open(game['name'],self.game_window,system,game,note=self.shell.pad_note);self.shell.pad_note=''
             def wait():
                 start=time.monotonic();code=proc.wait()
                 error='Could not apply the controller assignments.' if code==78 and adapter else None
                 if error is None and code not in (0,143,-15) and time.monotonic()-start<10:
                     error='The game exited before it finished opening.'
+                if code not in (0,143,-15) and watch.ran_out():
+                    run['short']=True;error='The console ran out of memory, so '+game['name']+' was closed.'
                 GLib.idle_add(self.game_ended,run,error)
             threading.Thread(target=wait,daemon=True).start()
         except (OSError,ValueError) as e: self.message(str(e))
@@ -699,22 +743,28 @@ class Console(Gtk.Application):
     def game_ended(self,run,error):
         if self.running is not run: return
         self.running=None;self.drives_checked=0  # it may have ended because its drive went
+        try:
+            if run.get('memory'): self.needs.learn(run['key'],run['memory'],run.get('short'))
+        except OSError as failed: print('Could not record what the game took:',failed,file=sys.stderr,flush=True)
+        if run['system']=='switch': threading.Thread(target=self.styles.learn,args=(run['key'],run.get('began',time.time())),daemon=True).start()
         try: self.favorites.add_time(run['key'],time.monotonic()-run['started'])
-        except OSError as error: print('Could not record play time:',error,file=sys.stderr,flush=True)
+        except OSError as failed: print('Could not record play time:',failed,file=sys.stderr,flush=True)
         self.shell.home_cache=None
         if self.overlay=='pick' and self.shell.picker['id'].startswith('choose.end.'): self.overlay=self.shell.pick_parent  # it ended by itself
         if self.hud_on: self.overlay=self.shell.page
+        self.hud_note=False;self.guide.ended(run)
         if self.external=='game': self.restore()
+        self.guide.settle()
         if run.get('restart'):
             def again():
-                if not self.running and not self.external: self.start_game(run['system'],run['game'],run['path'],True)
+                if not self.running and not self.external: self.start_game(run['system'],run['game'],run['path'],True,run.get('without',()))
                 return False
             GLib.timeout_add(700,again)  # let the old copy release the display, sound and saves
         else: self.shell.play_ok=None
         if run.get('restart'): pass
-        elif run['closing']:
+        elif run['closing'] or run.get('asked'):
             self.message('Closed '+run['game']['name']+'.',3)
-        elif error and run['game'].get('external') and not self.storage.local(run['key']):  # was it its drive?
+        elif error and not run.get('short') and run['game'].get('external') and not self.storage.local(run['key']):  # was it its drive?
             if self.drives_told: self.message(error)
             else: self.drives_why=error;self.retry_drives(run['system'],run['game'])
         elif error: self.message(error)
@@ -774,6 +824,34 @@ class Console(Gtk.Application):
             if not closed:
                 GLib.idle_add(self.close_failed,run)
         threading.Thread(target=work,name='game-shutdown',daemon=True).start()
+
+    # The Guide's own way to end a game: ask first, and force only what somebody chose to force.
+    def ask_to_close(self,run,restart=False):
+        """What the game's own close button does. It may ask something, or not answer at all: see Guide.not_closed."""
+        if self.running is not run or run['closing']: return
+        self.capture_game();run['asked']=time.monotonic()
+        self.wait_for_close(run,restart,run['window'])
+
+    def wait_for_close(self,run,restart=False,window=None):
+        """window: the one to ask; None when it was asked already."""
+        if self.running is not run or run['closing']: return
+        run['closing']=True;run['refused']=False
+        if restart: run['restart']=True
+        self.area.queue_draw()
+        def work():
+            asked=window is None or request_close(run['process'],run['identity'],window)
+            if not (asked and exited(run['process'],timing.now['close'])): GLib.idle_add(self.guide.not_closed,run,restart)
+        threading.Thread(target=work,name='game-close',daemon=True).start()
+
+    def force_close(self,run,restart=False):
+        """Chosen in a question of its own."""
+        if self.running is not run or run['closing']: return
+        run['closing']=True
+        if restart: run['restart']=True
+        self.area.queue_draw()
+        def work():
+            if not force(run['process'],run['identity']): GLib.idle_add(self.guide.not_closed,run,restart,True)
+        threading.Thread(target=work,name='game-force',daemon=True).start()
 
     def close_failed(self,run):
         if self.running is run:
@@ -933,6 +1011,7 @@ class Console(Gtk.Application):
             parent=self.properties_parent;self.properties_parent=None;self.property_game=None
             if callable(parent): parent()
             else: self.menu(parent)
+        elif old=='center' and self.guide.apps_back(): pass
         elif old=='center' and self.running and self.center_from_game:
             self.center_from_game=False;self.resume_game()
         else: self.overlay=self.shell.page
@@ -1028,7 +1107,7 @@ class Console(Gtk.Application):
         if self.external in ('settings','desktop'): return 'keyboard' if self.os_controls.panel else 'settings'
         live=self.shell.live() if self.overlay=='sysset' else None
         if live=='order': return 'assignment'
-        if live=='scope': return 'mapping'
+        if live in ('scope','test'): return {'scope':'trying','test':'testing'}[live]+('-value' if self.shell.set_adjust else '')
         if live=='mapping':
             return 'mapping-input' if self.console_settings.capture or self.console_settings.testing else 'mapping'
         return 'library'
@@ -1040,29 +1119,34 @@ class Console(Gtk.Application):
 
     # A game's own menus, drawn as a sheet over the page; every other old menu is a page of Settings now.
     SHEETS=('properties','launch-mode','launch-default','launch-default-title','card-details','card-matches','edit-meta')
-    PRESS_LINGER=3.0  # how long a controller stays on the button overlay after its last press
     def buttons(self,path,down):
         """Any pad, any button: what the button overlay shows."""
         now=time.monotonic();self.pressed[path]=down;self.pressed_at[path]=now;self.controllers.used_at[path]=now
         self.shell.pad_pressed(path,down)
         if self.hud_active() or not self.external:
             self.area.queue_draw()
-            GLib.timeout_add(int(self.PRESS_LINGER*1000)+50,lambda: self.area.queue_draw() and False)
+            GLib.timeout_add(int(timing.now['overlay']*1000)+50,lambda: self.area.queue_draw() and False)
 
     def handle_pad(self,action):
         if isinstance(action,tuple) and action[0]=='buttons':
             self.buttons(*action[1:]);return False
         if isinstance(action,tuple) and action[0]=='controller-join':
             self.controllers.join(action[1]);return False
+        if isinstance(action,tuple) and action[0]=='joycon':
+            return self.controllers.joycon(*action[1:])
         if isinstance(action,tuple) and action[0]=='profile':
             previous=self.active_pad;self.release_hold()  # the release would come from the other pad
             _,self.profile,self.controller_name,self.active_pad=action
+            self.guide.pad_changed()
             if self.active_pad and self.active_pad!=previous:
                 self.controllers.refresh()  # learn a new pad, and use the name it was given
             self.controller_name=self.controllers.label_for_path(self.active_pad,self.controller_name)
             self.feel.bind(self.active_pad);self.controllers.sync_ps5()
             if self.active_pad and self.active_pad!=previous and previous is None:
                 self.feel('hello');self.message(self.controller_name+' connected',4)
+            self.area.queue_draw();return False
+        if isinstance(action,tuple) and action[0]=='joycon-asleep':
+            self.message('Some Joy-Con buttons may be off. Press its SYNC button once, then any other button.',12)
             self.area.queue_draw();return False
         if isinstance(action,tuple) and action[0]=='controller-removed':
             if self.active_pad: self.message('Controller disconnected',5)
@@ -1073,7 +1157,11 @@ class Console(Gtk.Application):
             self.area.queue_draw();return False
         if isinstance(action,tuple) and action[0]=='controller-state':
             self.pad_state=(action[4],action[5])
-            if self.shell.live()=='scope': self.area.queue_draw()
+            if self.overlay=='padview':
+                face=bool({7,8}&set(action[4]))  # a stick pressed in: a Switch controller points at the screen now
+                if face and not self.padview_face and self.controllers.is_switch(self.active_pad): nintendo.face(self.active_pad)
+                self.padview_face=face
+            if self.shell.live() in ('scope','test'): self.area.queue_draw()
             if self.shell.live()=='mapping' and not self.external:
                 self.console_settings.input_state(*action[1:])
             return False
@@ -1091,6 +1179,7 @@ class Console(Gtk.Application):
                                        or self.shell.locked_out() and action in ('quick-access','center','activity','guide-home','return')
                                        and not (action=='activity' and self.overlay=='textentry')):
             return False
+        if action in ('quick-access','center') and self.guide.take('quick' if action=='quick-access' else 'session'): return False
         if action=='quick-access' and (not self.external or self.running):
             from_game=self.external=='game'
             if from_game: self.show_hud()
@@ -1128,11 +1217,29 @@ class Console(Gtk.Application):
             self.feedback(action,before)
         return False
 
+    mute_at=None
+    def mute_press(self,path,up):
+        """As on a PS5: a press turns the microphone off or on; held for timing.now['mute'], all sound goes off too."""
+        if not up:
+            self.mute_at=mine=time.monotonic()
+            def long():
+                if self.mute_at==mine:
+                    self.mute_at=None;self.said_voice(self.shell.sys.mute_button(True))
+                return False
+            GLib.timeout_add(int(timing.now['mute']*1000),long)
+        elif self.mute_at is not None:
+            self.mute_at=None;self.said_voice(self.shell.sys.mute_button(False))
+        return False
+    def said_voice(self,voice):
+        self.controllers.sync_ps5(again=True)
+        self.message({'on':'Microphone on','mic':'Microphone off','all':'All sound off. Press the mute button to turn it back on.'}[voice],4)
     def ps5_button(self,path,button):
         """The touchpad, mute and Fn buttons of a PS5 controller do what its page says."""
         name,_,up=button.partition('-')
         chosen=PS5_ACTIONS[name].get(self.controllers.ps5(self.controllers.key_for(path))[name])
         if name=='mute': GLib.timeout_add(150,lambda: self.controllers.sync_ps5(again=True) and False)  # its light is ours
+        if name=='mute' and self.controllers.ps5(self.controllers.key_for(path))[name]=='Microphone':
+            return self.mute_press(path,bool(up))
         if chosen=='play':
             if path!=self.active_pad: return False
             if up: return self.pad('play-up')
@@ -1148,13 +1255,13 @@ class Console(Gtk.Application):
                 sh.top_on,sh.top,sh.overview,sh.over_at,sh.cat,sh.set_row,sh.set_focus,sh.set_adjust,len(sh.stack),sh.quick_item,sh.quick_adjust,sh.profile_col,sh.tile_col,sh.menu_moving,
                 sh.detail_button,sh.picker and sh.picker['cursor'],sh.entry and typing(sh.entry),sh.saves_cursor,
                 sh.saves_console,getattr(self,'fav_cursor',0),self.fav_focus,self.fav_bar,self.fav_moving,sh.con_key,sh.query.console,
-                sh.color and (sh.color['row'],sh.color['swatch']),sh.timeedit and sh.timeedit['field'])
+                sh.color and (sh.color['row'],sh.color['swatch']),sh.timeedit and sh.timeedit['field'],self.guide.mark())
 
     def feedback(self,action,before):
         """A tick for every move, a bump at the edge, a tap on select and back."""
         moves=('up','down','left','right','previous','next','pageup','pagedown')
         if action in moves:
-            adjusting=self.shell.set_adjust or self.shell.quick_adjust or self.overlay in ('color','timeedit')
+            adjusting=self.shell.set_adjust or self.shell.quick_adjust or self.guide.adjust or self.overlay in ('color','timeedit')
             moved=adjusting or self.focus_signature()!=before;heard=moved and self.shell.sound_here()
             self.feel('move' if moved else 'edge',sound=not heard)
             if heard: self.feel.demo(*heard)
@@ -1174,18 +1281,8 @@ class Console(Gtk.Application):
             sysset.toggle_mute();self.feel('toggle',sound=False)
             if not self.external: self.message('Sound muted' if sysset.audio['muted'] else 'Sound on',2)
         elif action=='screenshot':
-            # One capture at a time, at most every 1.5 s, in its own memory-capped scope: a burst of
-            # requests once grew a single Spectacle to 11 GB and the OOM kill took the launcher with it.
-            busy=getattr(self,'shot_proc',None)
-            if (busy and busy.poll() is None) or time.monotonic()-getattr(self,'shot_at',0)<1.5:
-                return
-            self.shot_at=time.monotonic()
-            folder=Path.home()/'Pictures/Screenshots';folder.mkdir(parents=True,exist_ok=True)
-            name=folder/time.strftime('Omnix %Y-%m-%d %H.%M.%S.png')
-            self.shot_proc=subprocess.Popen(['systemd-run','--user','--scope','-q','-p','MemoryMax=1500M',
-                                             'spectacle','-b','-n','-f','-o',str(name)],
-                                            stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-            self.feel('capture')
+            if self.guide.showing() and self.hud_on: self.guide.shoot();return  # a picture of the game, not of the Guide
+            if not self.capture_screen(): return
             if not self.external: self.message('Screenshot saved to Pictures › Screenshots',3)
         elif action=='overlay-toggle':
             level=sysset.prefs.get('overlay',0)
@@ -1193,6 +1290,31 @@ class Console(Gtk.Application):
             sysset.set_perf('overlay',0 if level else sysset.prefs.get('overlay_last',2))
             self.feel('toggle',sound=not self.external)
         self.area.queue_draw()
+
+    def capture_screen(self,done=None):
+        """A picture of the whole screen; done(its path, or None) when it was taken. False: not now."""
+        # One capture at a time, at most every 1.5 s, in its own memory-capped scope: a burst of
+        # requests once grew a single Spectacle to 11 GB and the OOM kill took the launcher with it.
+        busy=getattr(self,'shot_proc',None)
+        if (busy and busy.poll() is None) or time.monotonic()-getattr(self,'shot_at',0)<1.5: return False
+        self.shot_at=time.monotonic()
+        folder=Path.home()/'Pictures/Screenshots'
+        name=folder/time.strftime('Omnix %Y-%m-%d %H.%M.%S.png')
+        try:
+            folder.mkdir(parents=True,exist_ok=True)
+            proc=self.shot_proc=subprocess.Popen(['systemd-run','--user','--scope','-q','-p','MemoryMax=1500M',
+                                                  'spectacle','-b','-n','-f','-o',str(name)],
+                                                 stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        except OSError as error:
+            if not done: raise
+            print('Could not take a screenshot:',error,file=sys.stderr,flush=True);return False
+        self.feel('capture')
+        if done:
+            def wait():
+                if not exited(proc,15): proc.kill();proc.wait()
+                GLib.idle_add(lambda: done(str(name) if name.is_file() and name.stat().st_size else None) and False)
+            threading.Thread(target=wait,name='screenshot',daemon=True).start()
+        return True
 
     # ----- hold to confirm -----
     # Every button has a security level (guard.py) that says how long it is held. Shell.button says which button the
@@ -1254,25 +1376,27 @@ class Console(Gtk.Application):
         return False
 
     def open_padview(self):
-        """Full-screen controller view: input is only shown; holding − and + for five seconds leaves."""
+        """Full-screen controller view: input is only shown; holding − and + for five seconds leaves (a Joy-Con alone: two)."""
         if self.overlay=='padview': return
-        self.padview_parent=self.overlay;self.overlay='padview';self.padview_hold=0
+        self.padview_parent=self.overlay;self.overlay='padview';self.padview_hold=0;self.padview_face=False
+        if self.controllers.is_switch(self.active_pad): nintendo.face(self.active_pad)
         self.shell.anim['trail']={'l':[],'r':[]}
         self.feel('toggle');GLib.timeout_add(40,self.padview_tick);self.area.queue_draw()
 
     def close_padview(self):
         if self.overlay!='padview': return
-        self.overlay=self.padview_parent or 'sysset';self.padview_hold=0
+        self.overlay=self.padview_parent or 'sysset';self.padview_hold=0;self.screen.glow=None
         self.feel('back');self.area.queue_draw()
 
     def padview_tick(self):
         if self.overlay!='padview': return False
-        from shell_paint import EXIT_COMBO, EXIT_SECONDS
+        from gamepad import leave_combo
+        from shell_paint import exit_seconds
         now=time.monotonic()
-        if EXIT_COMBO<=set(self.pad_state[0]):
+        if leave_combo(self.profile)<=set(self.pad_state[0]):
             if not self.padview_hold: self.padview_hold=now;self.padview_beat=0
             held=now-self.padview_hold
-            if held>=EXIT_SECONDS:
+            if held>=exit_seconds(self):
                 self.close_padview();return False
             if int(held)>self.padview_beat:  # a pulse each second, so the countdown can be felt
                 self.padview_beat=int(held);self.feel('move',sound=False)

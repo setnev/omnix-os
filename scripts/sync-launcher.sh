@@ -8,6 +8,11 @@ rm -rf "$to"; mkdir -p "$to"/{console,emulators/cores,library-bin}
 cp "$from"/console/*.py "$from"/console/{README.md,start,steam-entry} "$to/console/"
 install -m 755 "$from/system/omnix-drives" system_files/usr/libexec/omnix/omnix-drives
 install -m 644 "$from/system/55-omnix-drives.rules" system_files/usr/share/polkit-1/rules.d/55-omnix-drives.rules
+install -m 755 "$from/console/updates.py" system_files/usr/libexec/omnix/omnix-update  # root's own copy of the updater
+install -m 644 "$from/system/57-omnix-update.rules" system_files/usr/share/polkit-1/rules.d/57-omnix-update.rules
+install -m 755 "$from"/system/omnix-{controller-reconnect,bluetooth-wake} system_files/usr/libexec/omnix/
+install -Dm 644 "$from/system/70-omnix-switch.rules" system_files/usr/lib/udev/rules.d/70-omnix-switch.rules
+sed 's#%h/.local/libexec/omnix/#/usr/libexec/omnix/#' "$from/units/omnix-controller-reconnect.service" > system_files/usr/lib/systemd/user/omnix-controller-reconnect.service
 cp "$from"/emulators/{launch,catalog.tsv} "$to/emulators/"
 for f in "$from"/emulators/cores/*.cfg; do sed 's#/home/[^/"]*/#@HOME@/#g' "$f" > "$to/emulators/cores/${f##*/}"; done
 cp "$from"/library-bin/{play,sync-titles,steam-handoff} "$to/library-bin/"

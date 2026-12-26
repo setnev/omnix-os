@@ -1,0 +1,55 @@
+# Publishes the updates in updates/ for the consoles: signs the list and puts it, with the files, on the branch "updates".
+# Consoles accept only a list signed by this very file on main. There is no key to keep: sigstore vouches for the workflow.
+name: Publish updates
+on:
+  push:
+    branches: [main]
+    paths: [updates/**, .github/workflows/publish-updates.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: publish-updates
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write   # the branch "updates"
+      id-token: write   # sign as this workflow
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0  # each update is built from the commit that brought it
+      - name: Tests
+        run: python3 -m unittest discover tests
+      - name: Build
+        run: scripts/updates.py build out
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Sign, and check it the way a console does
+        run: |
+          cosign sign-blob --yes --bundle signature.json out/list.json
+          jq -n --rawfile index out/list.json --slurpfile s signature.json '{index: $index, signature: $s[0]}' > out/index.json
+          rm out/list.json
+          python3 - <<'P'
+          import importlib.util, json
+          spec = importlib.util.spec_from_file_location('u', 'system_files/usr/share/omnix/launcher/console/updates.py')
+          u = importlib.util.module_from_spec(spec); spec.loader.exec_module(u)
+          outer = json.load(open('out/index.json'))
+          assert u.signed(outer['index'], outer['signature']), 'a console would refuse this signature'
+          assert not u.signed(outer['index'] + ' ', outer['signature']), 'a changed list would be accepted'
+          print(len(u.check_list(json.loads(outer['index']))['updates']), 'updates')
+          P
+      - name: Publish
+        run: |
+          printf '# Omnix updates\n\nMade by the workflow "Publish updates". Consoles read this branch; do not change it by hand.\n' > out/README.md
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          if git fetch origin updates; then git worktree add branch FETCH_HEAD; else git worktree add --orphan -b updates branch; fi
+          find branch -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+          cp -r out/. branch/
+          cd branch
+          git add -A
+          git commit -qm "Updates from ${GITHUB_SHA::7}"
+          git push origin HEAD:refs/heads/updates

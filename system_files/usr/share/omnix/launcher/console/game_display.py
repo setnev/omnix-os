@@ -13,7 +13,9 @@ from game_process import window_pid
 HOME = Path.home()
 FLATPAK = HOME / '.var/app'
 RETRODECK = FLATPAK / 'net.retrodeck.retrodeck/config'
-RYUJINX = FLATPAK / 'io.github.ryubing.Ryujinx/config/Ryujinx'
+# Flathub renamed Ryujinx to app.ryujinx.Ryujinx (Dec 2026) and left the old folder as a link; the old name for older installs
+RYUJINX = next((p for p in (FLATPAK / 'app.ryujinx.Ryujinx/config/Ryujinx', FLATPAK / 'io.github.ryubing.Ryujinx/config/Ryujinx')
+                if p.exists()), FLATPAK / 'app.ryujinx.Ryujinx/config/Ryujinx')
 
 DISPLAY_SETTINGS = {
     'nestopia': (FLATPAK / 'ca._0ldsk00l.Nestopia/config/nestopia/nestopia.conf',

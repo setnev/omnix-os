@@ -18,6 +18,8 @@ Version 0.2.0, December 2026. "Tested" means that somebody saw it work, at the p
 
 ## Not tested
 
+- **The updater on a console.** Tested so far: unit tests with a made-up console, and its page on a virtual screen. Not yet: a real installation, the
+  part that runs as root, a new system image, and the way back after a launcher that does not start.
 - **Starting the image on a board.** That includes the boot screen on real graphics, the first login, the launcher's first start and the switch from Bazzite. (In the virtual machine, the login screen's user service `user@959` failed; that is Bazzite's, and was not looked into.)
 - `omnixctl profile apply` and `revert` on a real board.
 - The 40-unit module of this image. It is built for the right kernel, but has never been loaded.

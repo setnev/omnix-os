@@ -8,12 +8,13 @@ import re
 import secrets
 import time
 from gi.repository import Gio, GLib
+import timing
 
 BLUEZ, ADAPTER, DEVICE, BATTERY = 'org.bluez', 'org.bluez.Adapter1', 'org.bluez.Device1', 'org.bluez.Battery1'
 MANAGER, PROPERTIES = 'org.freedesktop.DBus.ObjectManager', 'org.freedesktop.DBus.Properties'
 AGENT = '/net/omnix/BluetoothAgent'
-SEARCH, FIND = 60, 45  # seconds
 PS5 = re.compile(r'DualSense|PS5|^Wireless Controller$')
+SWITCH = re.compile(r'^Joy-Con \((L|R)\)$|^Pro Controller$|^(SNES|N64|NES|Genesis|SEGA) Controller$')
 PADS = re.compile(r'8bitdo|controller|gamepad|joy-?con|dualsense|dualshock|xbox|stadia|joystick', re.I)
 KINDS = {'input-gaming': 'Controller', 'input-keyboard': 'Keyboard', 'input-mouse': 'Mouse', 'input-tablet': 'Tablet',
          'audio-headset': 'Headset', 'audio-headphones': 'Headphones', 'audio-card': 'Speaker', 'phone': 'Phone',
@@ -237,7 +238,8 @@ class Bluetooth:
     def searching(self):
         return bool(self.until)
 
-    def search(self, seconds=SEARCH, fresh=True):
+    def search(self, seconds=None, fresh=True):
+        seconds = seconds or timing.now['search']
         if not self.start() or not self.adapter:
             return
         already = self.searching
@@ -257,8 +259,11 @@ class Bluetooth:
                     self.say('The search did not start. ' + explain(error, ''))
             elif not self.until:  # stopped before it had begun
                 self.call(self.adapter, ADAPTER, 'StopDiscovery')
-        # Both kinds of Bluetooth, and every report: without duplicates a device that was heard once is not heard again
-        rules = {'Transport': GLib.Variant('s', 'auto'), 'DuplicateData': GLib.Variant('b', True)}
+        # Both kinds of Bluetooth, and every report: without duplicates a device that was heard once is not heard again.
+        # The empty Pattern matters: while any other search has a name Pattern (the 8BitDo reconnect service has one),
+        # BlueZ lists no new device that does not match it, unless some search has an empty Pattern, which matches all.
+        rules = {'Transport': GLib.Variant('s', 'auto'), 'DuplicateData': GLib.Variant('b', True),
+                 'Pattern': GLib.Variant('s', '')}
         self.call(self.adapter, ADAPTER, 'SetDiscoveryFilter', GLib.Variant('(a{sv})', (rules,)),
                   lambda *a: self.call(self.adapter, ADAPTER, 'StartDiscovery', None, started))
 
@@ -282,10 +287,10 @@ class Bluetooth:
         pairing = not (d and d['paired']) or again
         now, first = time.monotonic(), 'find' if pairing else 'connect'
         self.job = {'mac': mac, 'name': name, 'match': match, 'step': first, 'at': first, 'code': '', 'text': '', 'tries': 0,
-                    'since': now, 'until': now + FIND, 'pairing': pairing}
+                    'since': now, 'until': now + timing.now['find'], 'pairing': pairing}
         if again and d:
             self.enter('find')
-            self.job['until'] = time.monotonic() + FIND
+            self.job['until'] = time.monotonic() + timing.now['find']
             self.call(self.adapter, ADAPTER, 'RemoveDevice', GLib.Variant('(o)', (d['path'],)), lambda *a: self.find())
         elif self.job['pairing']:
             self.find()
@@ -302,10 +307,10 @@ class Bluetooth:
         if not self.job:
             return
         self.enter('find')
-        self.job['until'] = time.monotonic() + FIND
+        self.job['until'] = time.monotonic() + timing.now['find']
         self.step()
         if self.job and self.job['step'] == 'find':
-            self.search(FIND + 2, fresh=False)
+            self.search(timing.now['find'] + 2, fresh=False)
 
     def step(self):
         """Something is known about a device: go on if it is the one that is looked for."""

@@ -9,6 +9,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 import people
+import virtual_dualsense
 
 VIRTUAL_VENDOR = 0x1209
 VIRTUAL_PRODUCT = 0x6c00
@@ -59,6 +60,24 @@ def is_virtual(vendor, product):
     return vendor == VIRTUAL_VENDOR and VIRTUAL_PRODUCT < product <= VIRTUAL_PRODUCT + 8
 
 
+def is_player_pad(path):
+    """Whether an event device is one of our own virtual pads, from the kernel's list, so without opening it.
+
+    A game that stores an effect on its pad keeps the device locked until the bridge has answered. evdev asks a device
+    what it is without letting go of Python's lock, so a bridge that opens a player's pad in that moment waits for the
+    game, and the game for the bridge: both stand still until the kernel gives up after 30 seconds."""
+    folder = Path('/sys/class/input')/Path(path).name/'device'
+    try:
+        if is_virtual(*(int((folder/'id'/name).read_text(), 16) for name in ('vendor', 'product'))):
+            return True
+    except (OSError, ValueError):
+        return False
+    try:  # the DualSense the bridge makes for PS4 and PS5 games (virtual_dualsense.py): the kernel's driver names its nodes
+        return virtual_dualsense.is_virtual((folder/'uniq').read_text().strip(), (folder/'phys').read_text().strip())
+    except OSError:
+        return False
+
+
 def aliases(directory):
     try:
         return {str(path.resolve()): path.name for path in sorted(directory.glob('*event*'))}
@@ -66,24 +85,59 @@ def aliases(directory):
         return {}
 
 
-def scan_controllers():
-    """Use a serial or stable kernel path rather than a recyclable event number."""
-    from evdev import InputDevice, ecodes as E, list_devices
+@dataclass(frozen=True)
+class Facts:
+    """What a device says about itself. That stays the same for as long as it is there."""
+    info: tuple
+    name: str
+    phys: str
+    uniq: str
+    keys: tuple
+    axes: tuple = ()
+
+
+_facts = {}  # path -> (which device it was, Facts)
+
+
+def facts(path):
+    """Opening and closing every device again and again held up the bridge for a moment twice a second."""
+    node = os.stat(path)
+    which = node.st_rdev, node.st_ino, node.st_ctime_ns
+    known = _facts.get(path)
+    if known and known[0] == which:
+        return known[1]
+    from evdev import InputDevice, ecodes as E
+
+    device = InputDevice(path)
+    try:
+        can = device.capabilities(absinfo=False)
+        found = Facts(device.info, device.name, device.phys, device.uniq, tuple(can.get(E.EV_KEY, [])), tuple(can.get(E.EV_ABS, [])))
+    finally:
+        device.close()
+    _facts[path] = which, found
+    return found
+
+
+def scan_controllers(names=None):
+    """Use a serial or stable kernel path rather than a recyclable event number. Two Joy-Cons that belong together come back
+    as one controller (nintendo.combine); names: pad_names to decide that by, else system.json's."""
+    from evdev import ecodes as E, list_devices
+    import nintendo
 
     by_id = aliases(Path('/dev/input/by-id'))
     by_path = aliases(Path('/dev/input/by-path'))
     result = []
-    for path in list_devices():
+    paths = list_devices()
+    for path in set(_facts) - set(paths):
+        _facts.pop(path, None)
+    for path in paths:
         try:
-            device = InputDevice(path)
-        except OSError:
-            continue
-        try:
-            ids = device.info
+            if is_player_pad(path):
+                continue
+            device = facts(path)
+            ids, keys = device.info, device.keys
             if is_virtual(ids.vendor, ids.product):
                 continue
-            capabilities = device.capabilities()
-            keys = capabilities.get(E.EV_KEY, [])
             if E.BTN_SOUTH not in keys and E.BTN_TRIGGER not in keys and E.BTN_DPAD_UP not in keys:
                 continue
             # Evdev may be supplied by Steam Input. Its identity is distinct from
@@ -101,8 +155,7 @@ def scan_controllers():
             result.append(Controller(key, device.name, path, transport, str(identity), not device.uniq))
         except (OSError, SystemError):
             continue
-        finally:
-            device.close()
+    result = nintendo.combine(result, names)
     # Disambiguate identical product names without exposing serial numbers.
     counts = Counter(pad.name for pad in result)
     used = Counter()
@@ -127,7 +180,7 @@ def automatic_limit(system, backend):
 def default_assignments(controllers, limit, first_path=''):
     """Give Player 1 to the controller in use, then follow connection order."""
     def order(pad):
-        number = pad.path.removeprefix('/dev/input/event')
+        number = pad.path.split('+')[0].removeprefix('/dev/input/event')
         return pad.path != first_path, int(number) if number.isdecimal() else float('inf'), pad.key
 
     unique = {pad.key: pad for pad in controllers}

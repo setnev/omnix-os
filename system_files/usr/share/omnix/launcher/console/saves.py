@@ -132,7 +132,8 @@ def scan(lookup=None):
             ident = bytes.fromhex(d.name).decode('ascii', 'replace') if re.fullmatch(r'[0-9a-f]{8}', d.name) else d.name
             add('Wii', 'Dolphin', d/'data', lookup('wii', ident) or f'Wii game {ident}', ident)
     # Switch (Ryujinx): numbered user saves
-    for d in children(VAR/'io.github.ryubing.Ryujinx/config/Ryujinx/bis/user/save', dirs=True):
+    ryujinx = next((VAR/a for a in ('app.ryujinx.Ryujinx', 'io.github.ryubing.Ryujinx') if (VAR/a).exists()), VAR/'app.ryujinx.Ryujinx')
+    for d in children(ryujinx/'config/Ryujinx/bis/user/save', dirs=True):
         add('Switch', 'Ryujinx', d, f'Switch save {int(d.name, 16) if re.fullmatch("[0-9a-fA-F]+", d.name) else d.name}',
             d.name)
     # Xbox 360 (Xenia): content/<profile>/<title id>
@@ -151,7 +152,7 @@ def scan(lookup=None):
                     add(console, 'RetroDECK', p, ident=str(p.relative_to(RETRODECK)))
     # Flatpak emulators: any save-looking file in their data/config folders
     for app in children(VAR, dirs=True):
-        if app.name in ('io.github.ryubing.Ryujinx', 'net.retrodeck.retrodeck') or 'chrom' in app.name.lower() \
+        if app.name in ('app.ryujinx.Ryujinx', 'io.github.ryubing.Ryujinx', 'net.retrodeck.retrodeck') or 'chrom' in app.name.lower() \
                 or app.name.split('.')[-1].lower() in ('firefox', 'waterfox', 'edge', 'librewolf'):
             continue
         for sub in ('data', 'config'):

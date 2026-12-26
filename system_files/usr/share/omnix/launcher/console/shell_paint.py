@@ -7,7 +7,7 @@ import cairo
 import brand
 from gi.repository import GLib, Pango, PangoCairo
 
-from gamepad import NAMES, PROFILES
+from gamepad import ALONE, NAMES, PROFILES, SWAPPED, leave_names
 from finder import KINDS, genre
 from profiles import NAMES as PROFILE_NAMES
 from shell import BASE_PAGES, BUTTONS, CATEGORIES, FOUND_ROWS, MX, QG, QU, QX, TABS, TOP_ICONS, \
@@ -16,6 +16,7 @@ from library_screens import paint_favorites
 from shell_data import ALL, NEEDS, SHELF_TITLES
 from storage import human_size, title_id
 from theme import COVER_SIZES
+import timing
 
 THEME = None
 BG_TOP = (.05, .085, .15, 1)
@@ -110,14 +111,15 @@ def hold_progress(s):
 def button_indices(profile, token):
     """The button numbers (gamepad.Router) behind a prompt glyph."""
     import padart
-    if token in padart.DPAD_TOKENS:
-        return padart.DPAD_TOKENS[token]
+    if token in padart.DPAD_TOKENS or token in padart.STICK_TOKENS:
+        return (padart.DPAD_TOKENS.get(token) or padart.STICK_TOKENS[token])
     p = PROFILES[profile]
-    swap = profile == 'Nintendo'
+    swap = profile in SWAPPED
     known = {p['accept']: 1 if swap else 0, p['back']: 0 if swap else 1, p['alt']: 2, p['consoles']: 3, p['view']: 4,
              p['guide']: 5, p['more']: 6, 'L4': 15, 'R4': 16}
     for names, numbers in ((p['shoulder'], (9, 10)), (p['page'], (17, 18))):
-        known.update(zip(names.split(' / '), numbers))
+        if names:
+            known.update(zip(names.split(' / '), numbers))
     return (known[token],) if token in known else ()
 
 
@@ -129,19 +131,26 @@ def pressed_color(s, token):
     return None
 
 
-def who(s, x, y):
+def who(s, x, y, only=None):
     """The controllers at work, at the left of the button bar. Returns the width taken. Never empty: before the first
-    press those that are connected, and a grey one when there are none."""
+    press those that are connected, and a grey one when there are none. only: the one that is listened to."""
     import padart
     import padps
     s.tagged = True
     now = GLib.get_monotonic_time() / 1e6
     ui = s.ui
     recent = [p for p, at in sorted(ui.pressed_at.items(), key=lambda i: -i[1])
-              if ui.pressed.get(p) or now - at < ui.PRESS_LINGER or p == ui.active_pad]
-    if not recent:
+              if ui.pressed.get(p) or now - at < timing.now['overlay'] or p == ui.active_pad]
+    if only:
+        recent = [only]
+    elif not recent:
         recent = [ui.active_pad] if ui.active_pad else [pad.path for pad in ui.controllers.connected]
     for i, path in enumerate(recent[:4]):
+        if ui.controllers.is_switch(path):
+            import nintendo
+            import padnx
+            padnx.mini(s.c, x + i * 36, y, 28, ui.controllers.color(path), bool(ui.pressed.get(path)), nintendo.kind(path))
+            continue
         (padps if ui.controllers.is_ps5(path) else padart).mini(s.c, x + i * 36, y, 28, ui.controllers.color(path), bool(ui.pressed.get(path)))
     if not recent:
         padart.mini(s.c, x, y, 28, DIM[:3])
@@ -201,26 +210,60 @@ def key_glyphs(s, key, x, y, h=24, progress=None, ring=None):
     return x - start - 4
 
 
+def key_words(s, words, x, y, size, bold=False, col=None, h=24):
+    """A text with buttons in it, each between « and »: 'Hold «L» and «−»'. Returns its width."""
+    start = x
+    for i, part in enumerate(re.split('[«»]', words)):
+        if not part:
+            continue
+        w = key_glyphs(s, part, x, y + size * .67 * s.tscale - h / 2, h) if i % 2 else None
+        if w is None:
+            w = measure(s, part, size, bold)
+            s.text(part, x, y, w + 4, size, bold, col or WHITE)
+        x += w
+    return x - start
+
+
+def key_words_width(s, words, size, bold=False, h=24):
+    return sum((key_width(s, part, h) if i % 2 else None) or measure(s, part, size, bold)
+               for i, part in enumerate(re.split('[«»]', words)) if part)
+
+
+def key_width(s, key, h=24):
+    """How wide key_glyphs() draws it, or None: drawn where nothing shows."""
+    s.c.save()
+    s.c.rectangle(0, 0, 0, 0)
+    s.c.clip()
+    wide = key_glyphs(s, key, 0, 0, h)
+    s.c.restore()
+    return wide
+
+
 PROFILE_ICONS = {'retro': 'leaf', 'modern': 'performance', 'nextgen': 'bolt', 'custom': 'expert'}
 
 
 ALL_BUTTONS = ('accept', 'back', 'view', 'more', 'guide', 'shoulder')
 
 
-def button_bar(s, *buttons, y=684, x=52, force=False):
+def button_bar(s, *buttons, y=684, x=52, force=False, room=None, only=None):
     """The button bar. Every button has one name (gamepad.NAMES) and one place in the row, whatever the page; `buttons`
-    are those that do something on it. force: drawn even when hints are off (dialogs and drawers)."""
+    are those that do something on it. force: drawn even when hints are off (dialogs and drawers). room: the width there
+    is, on a narrow panel. only: the one controller that is listened to."""
     if y == 684 and s.live_hints and s.ui.drive_notice:  # on every full page, whatever is selected on it
         share_warning(s, y)
     p = PROFILES[s.ui.profile]
     keys = {**p, 'move': '▲ ▼' if 'updown' in buttons else '◀ ▶' if 'sideways' in buttons else '◀ ▶ ▲ ▼'}
+    if s.ui.profile in ALONE:  # no d-pad
+        keys['move'] = p['shoulder'] if 'sides' in buttons else 'Stick' if keys['move'] == '◀ ▶ ▲ ▼' else 'Stick ' + keys['move']
+    elif 'sides' in buttons:
+        keys['move'] = p['shoulder']
     parts = [(keys[name] + ''.join(' / ' + side for side in s.ui.shell.twins(NAMES[name])), NAMES[name])
              for name in ('accept', 'back', 'view', 'more', 'guide', 'shoulder', 'move') if name in buttons]
     if THEME and not THEME['hints'] and not force and not s.ui.hold:
         if s.live_hints and not s.tagged:
-            who(s, x, y - 2)
+            who(s, x, y - 2, only)
     else:
-        _hint(s, parts, y, x)
+        _hint(s, parts, y, x, room, only)
 
 
 def share_warning(s, y):
@@ -231,12 +274,18 @@ def share_warning(s, y):
     glyph(s, 'warning', x - 28, y - 2, 22, WARN)
 
 
-def _hint(s, parts, y, x):
+def _hint(s, parts, y, x, room=None, only=None):
     ui = s.ui
+    size, gap, end = 15, 24, x + (room or 0)
     p = PROFILES[ui.profile]
     acts = {p['accept']: 'play', p['back']: 'back', p['alt']: 'steam', p['consoles']: 'consoles'}
     if s.live_hints and not s.tagged:
-        x += who(s, x, y - 2)
+        x += who(s, x, y - 2, only)
+    if room:  # closer together, then smaller, until all of it fits
+        keys = sum((key_width(s, key) or measure(s, key, 14, True) + 14) + 8 for key, _ in parts)
+        while size > 9 and x + keys + sum(measure(s, label, size) for _, label in parts) + gap * (len(parts) - 1) > end:
+            gap, size = (gap - 2, size) if gap > 12 else (gap, size - .5)
+    down = (15 - size) * .67 * s.tscale + (s.tscale - 1) * -10 * bool(room)  # level with the buttons
     for key, label in parts:
         progress = ring = None
         holding = False
@@ -259,8 +308,8 @@ def _hint(s, parts, y, x):
             s.box(x, y - 3, w, 24, 7, RAISED)
             s.text(key, x + 7, y, w, 14, True, WHITE)
         x += w + (12 if seconds >= 1 else 8)  # room for the ring
-        s.text(label, x, y, 260, 15, col=MUTED)
-        x += measure(s, label, 15) + 24
+        s.text(label, x, y + down, 260, size, col=MUTED)
+        x += measure(s, label, size) + gap
 
 
 def glyph(s, kind, x, y, size, col=None):
@@ -400,6 +449,8 @@ def glyph(s, kind, x, y, size, col=None):
         s.box(2, 4, 20, 16, 3, col, 1.7); line((6, 15), (10, 11), (13, 13), (18, 8))
     elif kind == 'fps':
         c.arc(12, 13, 9, math.pi * .8, math.pi * 2.2); c.stroke(); line((12, 13), (16, 8))
+    elif kind == 'shot':  # a camera
+        s.box(2.5, 7, 19, 13, 3, col, 1.8); line((8, 7), (9.5, 4), (14.5, 4), (16, 7)); c.arc(12, 13.3, 3.4, 0, 2 * math.pi); c.stroke()
     elif kind == 'output':
         s.box(4, 3, 16, 18, 3, col, 1.7); c.arc(12, 14, 3.5, 0, 2 * math.pi); c.stroke()
         c.arc(12, 7.5, 1.2, 0, 2 * math.pi); c.fill()
@@ -566,7 +617,7 @@ def paint_top(s):
     """The drawers, and the dialogs that open over them."""
     page = s.ui.overlay
     paint_drawers(s)
-    if page not in BASE_PAGES and page not in ('quick', 'center', 'finder', 'padview', 'signin'):
+    if page not in BASE_PAGES and page not in ('quick', 'center', 'finder', 'guide', 'padview', 'signin'):
         s.hits = []  # a dialog: what lies under it cannot be clicked
     if page == 'textentry':
         paint_keyboard(s)
@@ -1143,6 +1194,12 @@ def paint_settings(s, active=True):
         people_paint.paint_person(s, person, 364, 142, 866, top - 10)
     elif page.get('paint') == 'pair':
         paint_pair(s, 364, 142, 866, top - 10)
+    elif page.get('paint') == 'sensitivity':
+        paint_sensitivity(s, page['key'], 364, 142, 866, top - 10)
+    elif page.get('paint') == 'calibrate':
+        paint_calibrate(s, 364, 142, 866, top - 10)
+    elif page.get('paint') == 'pair-switch':
+        paint_pair_switch(s, 364, 142, 866, top - 10)
     view = 500 - top
     tall = [(0 if i + 1 < len(rows) and rows[i + 1].get('big') else control_paint.BIG) if r.get('big') else row_height(r) for i, r in enumerate(rows)]
     focus_y = sum(tall[:max(0, cur)])
@@ -1172,9 +1229,16 @@ def paint_settings(s, active=True):
         if sh.live() == 'mapping' and (cs.capture or cs.testing):
             button_bar(s, 'back')
         elif sh.set_adjust:
-            button_bar(s, 'accept', 'back', 'move', 'sideways')
-        else:
-            button_bar(s, *[b for b in ALL_BUTTONS if b != 'view' or sh.focused_button()])
+            button_bar(s, 'accept', 'back', 'move', 'sideways', *test_sides(s))
+        else:  # on a page that shows the controller, the shoulder buttons are tried out and do not turn to another one
+            button_bar(s, *[b for b in ALL_BUTTONS if (b != 'view' or sh.focused_button()) and (b != 'shoulder' or sh.live() not in ('scope', 'test'))],
+                       *(('move', *test_sides(s)) if sh.live() == 'test' else ()))
+
+
+def test_sides(s):
+    """On the Sensitivity page of a controller without a D-pad its shoulder buttons move the menu: the stick is being tested."""
+    from gamepad import has_dpad
+    return ('sides',) if s.ui.shell.live() == 'test' and not has_dpad(s.ui.profile, s.ui.active_pad) else ()
 
 
 def paint_row(s, r, x, y, w, h, on, target, adjusting=False):
@@ -1225,7 +1289,10 @@ def paint_row(s, r, x, y, w, h, on, target, adjusting=False):
         s.text(r['label'], x + 16, y + (12 if long else 18), w - 32 if long or r.get('note') else 380, 15 if long else 17,
                col=MUTED if long else WHITE, lines=2 if long else 1)
         if r['value']:
-            rtext(s, r['value'], x + w - 18, y + 19, 16, False, MUTED, maxw=max(110, w - 400))
+            if '«' in r['value']:  # with buttons in it
+                key_words(s, r['value'], x + w - 18 - key_words_width(s, r['value'], 16), y + 19, 16, False, MUTED)
+            else:
+                rtext(s, r['value'], x + w - 18, y + 19, 16, False, MUTED, maxw=max(110, w - 400))
         hit(s, x, y, w, h - 4, *target)
         return
     right = x + w - 18
@@ -1283,7 +1350,11 @@ def paint_row(s, r, x, y, w, h, on, target, adjusting=False):
         if r.get('tag'):
             import padart
             import padps
-            (padps if r.get('ps5') else padart).mini(s.c, right - 30, y + 18, 30, r['tag'])
+            if r.get('switch'):
+                import padnx
+                padnx.mini(s.c, right - 30, y + 18, 30, r['tag'], False, r['switch'])
+            else:
+                (padps if r.get('ps5') else padart).mini(s.c, right - 30, y + 18, 30, r['tag'])
             s.c.new_path()
             right -= 44
         if adjusting:
@@ -1356,23 +1427,28 @@ def paint_drawers(s):
     out = {name: state[0] for name, state in sh.drawers.items() if state[0] > 0}
     if not out:
         return
-    dim(s, .5 * min(1, max(out.values())))
-    live = {'quick': ('quick',), 'center': ('center',), 'finder': ('center', 'keys')}.get(ui.overlay, ())
+    dim(s, min(1, max(x * (.32 if name == 'guide' else .5) for name, x in out.items())))  # the Guide leaves more of the game to see
+    live = {'quick': ('quick',), 'center': ('center',), 'finder': ('center', 'keys'), 'guide': ('guide',)}.get(ui.overlay, ())
     under, over = s.hits, []
     for name, x in out.items():
         s.hits = []
         # whole device pixels, so that text stays crisp while it moves
-        shift = round((1 - x) * (480 if name == 'keys' else 450) * s.scale) / s.scale
+        shift = round((1 - x) * {'keys': 480, 'guide': 540}.get(name, 450) * s.scale) / s.scale
         s.live_hints = name in live and ui.overlay != 'pick'
         s.c.save()
-        s.c.translate(*{'quick': (shift, 0), 'center': (-shift, 0), 'keys': (0, shift)}[name])
+        s.c.translate(*{'quick': (shift, 0), 'guide': (shift, 0), 'center': (-shift, 0), 'keys': (0, shift)}[name])
         {'quick': lambda: paint_quick(s, active=ui.overlay != 'pick'), 'center': lambda: paint_menu(s),
-         'keys': lambda: paint_finder_keys(s)}[name]()
+         'keys': lambda: paint_finder_keys(s), 'guide': lambda: paint_guide(s)}[name]()
         s.c.restore()
         if name in live:  # the others are on their way back in
             over = s.hits + over  # the first match wins, so the last painted goes first
     s.live_hints = True
     s.hits = over if live else under
+
+
+def paint_guide(s):
+    import guide_paint
+    guide_paint.paint(s, active=s.ui.overlay != 'pick')
 
 
 def now_playing(s, x, y):
@@ -1830,13 +1906,26 @@ def swatch(s, theme, x, y):
         s.box(x + 11 + k * 30, y + 6, 24, 18, 6, (*theme[part], 1))
 
 
+def lines_of(s, text, size, width, most):
+    """How many lines a text takes when it is wrapped, at most `most`."""
+    lines, line = 1, ''
+    for word in text.split():
+        if line and measure(s, line + ' ' + word, size) > width:
+            lines, line = lines + 1, word
+        else:
+            line = (line + ' ' + word).strip()
+    return min(most, lines)
+
+
 def paint_pick(s):
     ui, sh = s.ui, s.ui.shell
     p = sh.picker
     dim(s, .6)
     opts = p['options']
     visible = min(8, len(opts))
-    h = 150 + visible * 52
+    told = lines_of(s, p['detail'], 15, 532, 5)
+    more = round((told - 1) * 21 * s.tscale)  # what the explanation takes beyond one line
+    h = 150 + more + visible * 52
     y0 = (720 - h) / 2
     s.box(340, y0, 600, h, 20, PANEL)
     size = 24
@@ -1844,11 +1933,11 @@ def paint_pick(s):
         size -= 1
     s.text(p['title'], 372, y0 + 26, 540, size, True)
     if p['detail']:
-        s.text(p['detail'], 372, y0 + 60, 540, 15, col=MUTED)
+        s.text(p['detail'], 372, y0 + 60, 540, 15, col=MUTED, lines=told)
     start = max(0, min(p['cursor'] - 3, len(opts) - visible))
     for k, (label, detail, value) in enumerate(opts[start:start + visible]):
         i = start + k
-        y = y0 + 96 + k * 52
+        y = y0 + 96 + more + k * 52
         on = i == p['cursor']
         if on:
             s.box(356, y, 568, 46, 11, FOCUS)
@@ -1899,7 +1988,7 @@ def paint_keyboard(s):
 def key_grid(s, e, x0, y0, width, kind, active, pitch=50):
     p = PROFILES[s.ui.profile]
     twin = {'⌫': p['alt'], 'Space': p['consoles'], **({'Done': p['more']} if kind == 'key' else {})}
-    if not e.digits:
+    if not e.digits and p['page']:
         twin.update(zip('◀▶', p['page'].split(' / ')))
     i = 0
     for r, keys in enumerate(e.rows()):
@@ -1961,9 +2050,9 @@ def paint_display_confirm(s):
     s.text(f'The previous setting comes back in {left} seconds.', 372, 304, 540, 17, col=MUTED)
     p = PROFILES[ui.profile]
     s.box(372, 380, 250, 56, 12, FOCUS)
-    s.text(f"{p['accept']}  Keep", 400, 396, 200, 20, True, INK)
+    key_words(s, f"«{p['accept']}»  Keep", 400, 396, 20, True, INK, 28)
     s.box(642, 380, 266, 56, 12, RAISED)
-    s.text(f"{p['back']}  Undo", 670, 396, 200, 20, True)
+    key_words(s, f"«{p['back']}»  Undo", 670, 396, 20, True, None, 28)
 
 
 # ----- save data -----
@@ -2092,8 +2181,10 @@ def paint_timeedit(s):
 # ----- the controller: realistic art in Settings and full screen -----
 FACE = {'Xbox': ('A', 'B', 'X', 'Y'), '8BitDo': ('A', 'B', 'X', 'Y'), 'PlayStation': ('×', '○', '□', '△'), 'Nintendo': ('B', 'A', 'Y', 'X'),
         'Gamepad': ('A', 'B', 'X', 'Y')}
-EXIT_COMBO = frozenset({4, 6})   # − and +
-EXIT_SECONDS = 5.0
+
+
+def exit_seconds(ui):
+    return timing.now['alone' if ui.profile in ALONE else 'view']
 
 
 def pad_scene(s):
@@ -2185,6 +2276,147 @@ def paint_pair(s, x, y, w, h):
     s.c.new_path()
 
 
+def paint_pair_switch(s, x, y, w, h):
+    """Where the sync button is: the Joy-Cons and the Pro Controller, their lights running while the search goes on."""
+    import padnx
+    searching = s.ui.shell.sys.blue.working()
+    s.box(x, y, w, h, 16, (*BG[:3], .55))
+    padnx.draw(s.c, 'pair', x + 20, y + 10, w * .42, h - 20, accent=ACCENT[:3], lights=0b0001, sync=searching, view=(-.55, -.2))
+    padnx.draw(s.c, 'pro', x + w * .46, y + 10, w * .52, h - 20, accent=ACCENT[:3], lights=0b0001, sync=searching,
+               view=(.25, -.75))
+    s.c.new_path()
+
+
+def paint_sensitivity(s, key, x, y, w, h):
+    """Both sticks and both triggers of one controller as a game gets them: the curve with the dead zone, where the stick
+    is (faint) and what the game gets of it (bright). Live while that controller is the one in the hand."""
+    import sensitivity as S
+    ui, c = s.ui, s.ui.controllers
+    s.box(x, y, w, h, 16, (*BG[:3], .55))
+    chosen = c.sensitivity(key)
+    shape = S.shaper(chosen)
+    live = c.key_for(ui.active_pad) == key
+    axes = list(ui.pad_state[1]) + [0] * 6 if live else [0.] * 6
+    shaped = shape(axes[:6]) if not shape.plain else axes[:6]
+    cc = s.c
+    for i, side in enumerate(S.STICKS):
+        left = x + 18 + i * 300
+        dead, full, name, adjust = shape.sticks[i]
+        title = f"{side.title()} stick · {name}" + (f" {chosen[side + '_adjust']}" if adjust else '')
+        s.text(title, left, y + 14, 280, 14, True, WHITE)
+        # the stick from above: dead zone, full point, where it is and what the game gets
+        cx, cy, r = left + 62, y + 120, 54
+        s.box(cx - r, cy - r, 2 * r, 2 * r, r, (*WHITE[:3], .06))
+        s.box(cx - r, cy - r, 2 * r, 2 * r, r, (*WHITE[:3], .25), 1.5)
+        if dead:
+            s.box(cx - r * dead, cy - r * dead, 2 * r * dead, 2 * r * dead, r * dead, (*WARN[:3], .35))
+        if full < 1:
+            s.box(cx - r * full, cy - r * full, 2 * r * full, 2 * r * full, r * full, (*ACCENT[:3], .55), 1.2)
+        rx, ry = axes[2 * i:2 * i + 2]
+        gx, gy = shaped[2 * i:2 * i + 2]
+        s.box(cx + rx * r - 5, cy + ry * r - 5, 10, 10, 5, (*WHITE[:3], .35))
+        s.box(cx + gx * r - 7, cy + gy * r - 7, 14, 14, 7, ACCENT)
+        # the curve: how far the stick is across, what the game gets up
+        gl, gt, gs = left + 140, y + 52, 136
+        s.box(gl, gt, gs, gs, 8, (*WHITE[:3], .05))
+        if dead:
+            s.box(gl, gt, gs * dead, gs, 0, (*WARN[:3], .22))
+        cc.new_path()
+        cc.move_to(gl, gt + gs)
+        cc.line_to(gl + gs, gt)
+        cc.set_source_rgba(*WHITE[:3], .15)
+        cc.set_line_width(1)
+        cc.stroke()
+        cc.new_path()
+        for step in range(61):
+            m = step / 60
+            out = 0 if m <= dead else S.curve(name, adjust, (m - dead) / (full - dead))
+            (cc.move_to if step == 0 else cc.line_to)(gl + gs * m, gt + gs * (1 - out))
+        cc.set_source_rgba(*ACCENT[:3], 1)
+        cc.set_line_width(2.4)
+        cc.stroke()
+        m, out = min(1, math.hypot(rx, ry)), min(1, math.hypot(gx, gy))
+        if live and m > .02:
+            s.box(gl + gs * m - 5, gt + gs * (1 - out) - 5, 10, 10, 5, WHITE)
+        s.text('stick', gl, gt + gs + 6, 60, 11, False, MUTED)
+        rtext(s, 'game', gl + gs, gt + gs + 6, 11, False, MUTED)
+    # the triggers: where they count from and to, how far they are pressed, what the game gets
+    left = x + 630
+    s.text('Triggers', left, y + 14, 200, 14, True, WHITE)
+    for i, side in enumerate(('L2', 'R2')):
+        bx, top, bh = left + 20 + i * 100, y + 52, 168
+        start, end = shape.triggers[i]
+        s.box(bx, top, 36, bh, 8, (*WHITE[:3], .06))
+        s.box(bx, top + bh * (1 - end), 36, bh * (end - start), 0, (*ACCENT[:3], .16))
+        raw, got = axes[4 + i], shaped[4 + i]
+        if raw > .01:
+            s.box(bx + 4, top + bh * (1 - raw), 8, bh * raw, 3, (*WHITE[:3], .45))
+        if got > 0:
+            s.box(bx + 16, top + bh * (1 - got), 16, bh * got, 4, ACCENT)
+        for mark in (start, end):
+            s.box(bx - 4, top + bh * (1 - mark) - 1, 44, 2, 1, (*WHITE[:3], .7))
+        ctext(s, side, bx + 18, top + bh + 6, 13, True, WHITE)
+        ctext(s, f'{round(got * 100)} %' if live else '', bx + 18, top + bh + 24, 11, False, MUTED)
+    if live:
+        words = f"The stick only tests here. «{PROFILES[ui.profile]['shoulder']}» move the menu." if test_sides(s) else (
+            'Sticks and triggers only test here. «◀ ▶ ▲ ▼» moves the menu.')
+        key_words(s, words, x + 18, y + h - 32, 14, False, MUTED, 20)
+    else:
+        s.text('Use this controller to see it move', x + 18, y + h - 32, 400, 14, False, MUTED)
+
+
+def paint_calibrate(s, x, y, w, h):
+    """The controller as it is turned now, what to do with it, and how far the measuring is."""
+    import padnx
+    now = s.ui.shell.calibrating
+    s.box(x, y, w, h, 16, (*BG[:3], .55))
+    if not now:
+        return
+    padnx.live(s.c, s.ui, now['path'], x + 10, y + 6, w * .46, h - 12, accent=ACCENT[:3])
+    s.c.new_path()
+    step, both = now['step'], len(now['parts']) > 1
+    left, room = x + w * .5, w * .5 - 26
+    what = 'both Joy-Cons' if both else 'the controller'
+    lines = ((f'Put {what} on a table, buttons up', 'The way they lie on their triggers is right.' if both else 'The way it lies on its triggers is right.'),
+             ('Let go and wait', 'It starts by itself and takes three seconds.'),
+             ('Pick it up and turn it', 'The picture should follow, and rest when you do.'))
+    for i, (head, more) in enumerate(lines):
+        top = y + 22 + i * 66
+        on = i == step
+        s.box(left, top, 30, 30, 15, ACCENT if i <= step else (*WHITE[:3], .12))
+        if i < step:
+            s.c.new_path()
+            for px, py in ((9, 15.5), (13.5, 20), (21.5, 11)):
+                s.c.line_to(left + px, top + py)
+            s.c.set_source_rgba(*ON_ACCENT)
+            s.c.set_line_width(2.6)
+            s.c.stroke()
+        else:
+            ctext(s, str(i + 1), left + 15, top + 5, 15, True, ON_ACCENT if i == step else MUTED)
+        s.text(head, left + 44, top - 1, room - 44, 17, True, WHITE if on else MUTED)
+        s.text(more, left + 44, top + 24, room - 44, 13, False, MUTED if on else DIM)
+    bar = y + h - 44
+    s.box(left, bar, room, 10, 5, (*WHITE[:3], .13))
+    if now['progress'] > 0:
+        s.box(left, bar, max(10, room * now['progress']), 10, 5, ACCENT)
+    s.text(now['words'], left, bar + 16, room, 13, True, WARN if now['wrong'] else MUTED)
+
+
+def switch_pictures(s, x, y, w, h, top=None):
+    """A Switch controller as it is right now, from the front, and from behind and above (top: its box), where ZL and ZR
+    are."""
+    import padnx
+    ui = s.ui
+    scene = pad_scene(s)
+    look = padnx.live(s.c, ui, ui.active_pad, x, y, w, h, scene['pressed'], scene['axes'], scene['accent'])
+    if top:  # the sticks cannot be seen from behind: only the triggers' axes, so a moving stick leaves this picture be
+        axes = (0., 0., 0., 0., *list(scene['axes'])[4:6])
+        padnx.draw(s.c, look['kind'], *top, scene['pressed'], axes, look['colours'], None, scene['accent'],
+                   look['lights'], look['home'], view=(math.pi, -.62))
+    s.c.new_path()
+    return look
+
+
 def paint_about(s, x, y, w, h):
     s.box(x, y, w, h, 16, (*BG[:3], .55))
     tall = 58
@@ -2203,6 +2435,10 @@ def paint_hub(s, x, y, w, h):
         ps5_pictures(s, info, (x + w * .36, y + h * .56, (h - 30) / 610), (x + w * .8, y + h * .5, (h - 30) / 610 * .6))
         s.text(pad_status(info), x + 20, y + 14, 420, 13, True, MUTED)
         return
+    if ui.controllers.is_switch(ui.active_pad):
+        switch_pictures(s, x + 10, y + 34, w * .62, h - 44, (x + w * .64, y + 40, w * .34, h * .62))
+        s.text(pad_status(info), x + 20, y + 14, 420, 13, True, MUTED)
+        return
     k = (h - 30) / 560
     padart.draw_front(s.c, x + w * .36, y + h * .53, k, **scene)
     padart.draw_rear(s.c, x + w * .8, y + h * .5, k * .62, scene['pressed'], scene['axes'], scene['accent'],
@@ -2214,21 +2450,56 @@ def paint_hub(s, x, y, w, h):
         s.text('No controller', x + 20, y + 14, 360, 13, True, (1, .5, .45, 1))
 
 
+def paint_glow(s):
+    """The background of the full-screen view, kept as a picture: on a 4K screen the glow alone takes 130 ms to work out."""
+    c = s.c
+    size = (round(1280 * s.scale + 2 * s.origin[0]), round(720 * s.scale + 2 * s.origin[1]))
+    key = (size, s.scale, tuple(ACCENT[:3]))
+    if not s.glow or s.glow[0] != key:
+        surface = c.get_target().create_similar(cairo.CONTENT_COLOR, *size)
+        b = cairo.Context(surface)
+        b.set_source_rgb(.012, .016, .028)
+        b.paint()
+        b.translate(*s.origin)
+        b.scale(s.scale, s.scale)
+        light = cairo.RadialGradient(470, 380, 40, 470, 400, 620)
+        light.add_color_stop_rgba(0, *ACCENT[:3], .10)
+        light.add_color_stop_rgba(1, *ACCENT[:3], 0)
+        b.set_source(light)
+        b.paint()
+        s.glow = (key, surface)
+    c.save()
+    c.scale(1 / s.scale, 1 / s.scale)
+    c.translate(-s.origin[0], -s.origin[1])
+    c.set_source_surface(s.glow[1], 0, 0)
+    c.get_source().set_filter(cairo.FILTER_NEAREST)
+    c.set_operator(cairo.OPERATOR_SOURCE)
+    c.paint()
+    c.restore()
+
+
 def paint_padview(s):
-    """Full screen: the pad and nothing else. Every input is shown, none is acted on; hold − and + to leave."""
+    """Full screen: the pad and nothing else. Every input is shown, none is acted on; holding − and + leaves (on a
+    Joy-Con used alone, − and Capture or + and Home)."""
     ui = s.ui
     import padart
     c = s.c
-    c.set_source_rgba(.012, .016, .028, 1)
-    c.paint()
-    glow = cairo.RadialGradient(470, 380, 40, 470, 400, 620)
-    glow.add_color_stop_rgba(0, *ACCENT[:3], .10)
-    glow.add_color_stop_rgba(1, *ACCENT[:3], 0)
-    c.set_source(glow)
-    c.paint()
+    paint_glow(s)
     info = ui.controllers.link(ui.active_pad)
     p = PROFILES[ui.profile]
-    if ui.controllers.is_ps5(ui.active_pad):
+    if ui.controllers.is_switch(ui.active_pad):
+        look = switch_pictures(s, 40, 64, 860, 590, (920, 110, 330, 300))
+        state = look['state']
+        sensors = next((x for x in state['sensors'] if x), None)
+        if sensors:
+            steer, pitch, turn = (math.degrees(v) for v in state['pose'] or (0, 0, 0))
+            facts = [('Held', f'roll {steer:+.0f}°   tilt {pitch:+.0f}°   turn {-turn:+.0f}°'),
+                     ('Turning', '   '.join(f'{round(v):d}°/s' for v in sensors['gyro'])),
+                     ('Tilt', '   '.join(f'{v:.1f} g' for v in sensors['accel']))]
+            for i, (label, value) in enumerate(facts):
+                s.text(label, 930, 506 + i * 26, 90, 14, True, MUTED)
+                s.text(value, 1020, 506 + i * 26, 240, 14, False, WHITE)
+    elif ui.controllers.is_ps5(ui.active_pad):
         state = ps5_pictures(s, info, (470, 382, .8), (1060, 300, .44))
         if state:
             facts = [('Touch', '   '.join(f'{round(x * 100)} , {round(y * 100)}' for _, x, y in state['touches']) or '–'),
@@ -2245,17 +2516,22 @@ def paint_padview(s):
                          info['link'])
     c.new_path()
     axes = list(ui.pad_state[1]) + [0] * (6 - len(ui.pad_state[1]))
-    for i, (label, v) in enumerate(zip(p['page'].split(' / '), axes[4:6])):
+    for i, (label, v) in enumerate(zip(p['page'].split(' / '), axes[4:6]) if p['page'] else ()):
         rtext(s, f'{label} {round(max(0, v) * 100)}%', 1000 + i * 150, 470, 14, True, MUTED, maxw=120)
     s.text((ui.controller_name or 'No controller') + (' · ' + pad_status(info) if ui.active_pad else ''), 52, 40, 800,
            15, True, MUTED)
     held = ui.padview_hold
-    progress = min(1, (GLib.get_monotonic_time() / 1e6 - held) / EXIT_SECONDS) if held else None
+    progress = min(1, (GLib.get_monotonic_time() / 1e6 - held) / exit_seconds(ui)) if held else None
     x = 52
-    for token in (p['view'], p['more']):
+    for token in leave_names(ui.profile):
         x += padart.draw_glyph(c, token, x, 664, 30, (*RAISED[:3], 1), (*WHITE[:3], 1), ACCENT[:3],
                                progress if progress is not None else 0) + 10
     s.text('Leave', x + 6, 670, 400, 15, False, MUTED)
+    if ui.controllers.is_switch(ui.active_pad):
+        x += measure(s, 'Leave', 15) + 36
+        x += padart.draw_glyph(c, 'Stick in', x, 664, 30, (*RAISED[:3], 1), (*WHITE[:3], 1), ACCENT[:3])
+        c.new_path()
+        s.text('Point it at the screen, then press the stick', x + 10, 670, 600, 15, False, MUTED)
 
 
 # ----- while a game or Steam opens -----
@@ -2291,7 +2567,10 @@ def paint_splash(s, splash):
     if splash.slow():
         middle('Still loading. Large games and first starts can take a minute.', 584, 17, False, WHITE)
         p = PROFILES[s.ui.profile]
-        middle(f"To cancel, hold {p['view']} and {p['more']} together.", 612, 15, False, MUTED)
+        words = 'To cancel, hold «{}» and «{}» together.'.format(*leave_names(s.ui.profile))
+        key_words(s, words, 640 - key_words_width(s, words, 15) / 2, 612, 15, False, MUTED)
+    if now.get('note'):
+        middle(now['note'], 638, 16, True, WHITE)
 
 
 # ----- the Consoles tab and a game's sheets -----

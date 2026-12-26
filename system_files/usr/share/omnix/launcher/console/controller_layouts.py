@@ -12,6 +12,9 @@ HOST_LABELS = {
                        ('A', 'B', 'X', 'Y', 'LB', 'RB', 'LT', 'RT', '−', '+', 'RS press'))),
     'Nintendo': dict(zip((*FACE_BUTTONS, 'lb', 'rb', 'lt', 'rt', 'select', 'start', 'r3'),
                          ('B', 'A', 'Y', 'X', 'L', 'R', 'ZL', 'ZR', '−', '+', 'Right stick press'))),
+    **{f'Joy-Con ({side})': dict(zip((*FACE_BUTTONS, 'lb', 'rb', 'lt', 'rt', 'select', 'start', 'r3'),
+                                     ('Bottom button', 'Right button', 'Left button', 'Top button', 'SL', 'SR', *['Not on this Joy-Con'] * 2,
+                                      side, start, 'Not on this Joy-Con'))) for side, start in (('L', '−'), ('R', '+'))},
     'PlayStation': dict(zip((*FACE_BUTTONS, 'lb', 'rb', 'lt', 'rt', 'select', 'start', 'r3'),
                             ('Cross', 'Circle', 'Square', 'Triangle', 'L1', 'R1', 'L2', 'R2', 'Share / Create', 'Options', 'R3'))),
 }
@@ -94,9 +97,10 @@ def host_label(control, family):
         if control in directions:
             return ('Left stick ' if index == 0 else 'Right stick ') + ARROWS[directions.index(control)]
     if control == 'l3':
-        return {'Nintendo': 'Left stick press', 'PlayStation': 'L3'}.get(family, 'LS press')
+        return {'Nintendo': 'Left stick press', 'PlayStation': 'L3', 'Joy-Con (L)': 'Stick press', 'Joy-Con (R)': 'Stick press'}.get(family, 'LS press')
     if control == 'guide':
-        return {'Xbox': 'Xbox', 'PlayStation': 'PS', 'Nintendo': 'Home', '8BitDo': 'Heart'}.get(family, 'Guide')
+        return {'Xbox': 'Xbox', 'PlayStation': 'PS', 'Nintendo': 'Home', '8BitDo': 'Heart', 'Joy-Con (L)': 'Capture',
+                'Joy-Con (R)': 'Home'}.get(family, 'Guide')
     return labels.get(control, control.upper())
 
 

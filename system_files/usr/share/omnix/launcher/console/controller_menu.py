@@ -6,6 +6,8 @@ import time
 
 import bitdo
 import dualsense
+import nintendo
+import sensitivity
 from controller_adapters import adapter_for
 from controller_slots import (SYSTEM_BACKENDS, assign, automatic_limit, default_assignments, load_assignments,
                               player_limit, scan_controllers, write_assignments)
@@ -15,6 +17,9 @@ from padart import TAGS
 
 def short_name(model):
     """A friendly starting name: '8BitDo Ultimate 2C Wireless Controller' -> 'Ultimate 2C'."""
+    switch = nintendo.short(model)
+    if switch:
+        return switch
     name = model
     for word in ('8BitDo ', 'Microsoft ', 'Sony Interactive Entertainment ', 'Nintendo '):
         if name.startswith(word) and len(name) > len(word):
@@ -38,6 +43,7 @@ class ControllerMenu:
         self.warned = set()  # paths whose low battery was mentioned
         self.unknown = set()  # pads pressed that the scan does not list
         self.there = None  # the input devices at the last look
+        self.lit = {}  # Switch controller path -> the lights it was given
 
     def backend(self, system):
         backends = {g.get('backend') for g in self.ui.groups.get(system, {}).get('games', [])}
@@ -61,14 +67,14 @@ class ControllerMenu:
         changed = False
         for pad in found:  # remember every pad, so a named one still appears when it is switched off
             model = re.sub(r' \(\d+\)$', '', pad.name)  # scan_controllers numbers identical models
-            if pad.key not in names:
+            if not (names.get(pad.key) or {}).get('name'):  # new, or a Joy-Con only known so far as half of a pair
                 used = {record.get('name') for record in names.values()}
                 base = name = short_name(model)
                 number = 2
                 while name in used:
                     name = f'{base} {number}'
                     number += 1
-                names[pad.key] = {'name': name}
+                names.setdefault(pad.key, {})['name'] = name
                 changed = True
             if 'color' not in names[pad.key]:
                 names[pad.key]['color'] = self.free_color(names, pad.key)
@@ -80,6 +86,10 @@ class ControllerMenu:
             if names[pad.key].get('model') != model:
                 names[pad.key]['model'] = model
                 changed = True
+        # a Joy-Con that was used alone goes back to its partner once it has been switched off
+        halves = {key for pad in found for key in nintendo.PAIRS.get(pad.key, (pad.key,))}
+        if nintendo.unsplit(names, [key for key in names if key not in halves]):
+            changed = True
         if changed:
             self.save_names(names)
         self.connected = [replace(pad, name=names[pad.key]['name']) for pad in found]
@@ -129,6 +139,20 @@ class ControllerMenu:
     def options(self, key):
         return bitdo.settings(self.names().get(key), self.ui.shell.sys.prefs)
 
+    def sensitivity(self, key):
+        return sensitivity.settings(self.names().get(key))
+
+    def set_sensitivity(self, key, name=None, value=None):
+        """One setting, or all of them back to the defaults without a name."""
+        record = self.names().get(key)
+        if record is None:
+            return
+        if name is None:
+            record.pop('sensitivity', None)
+        else:
+            record.setdefault('sensitivity', {})[name] = value
+        self.save_names(self.names())
+
     def set_option(self, key, name, value):
         record = self.names().get(key)
         if record is not None:
@@ -164,16 +188,18 @@ class ControllerMenu:
             if before != [pad.path for pad in self.connected]:
                 if not self.ui.active_pad and self.connected:  # show its buttons before the first press
                     pad = self.connected[0]
-                    self.ui.profile = family(self.models.get(pad.key, ''), vendor=dualsense.ids(pad.path)[1])
+                    self.ui.profile = nintendo.layout(pad.path) if self.is_switch(pad.path) else \
+                        family(self.models.get(pad.key, ''), vendor=dualsense.ids(pad.path)[1])
                 self.ui.area.queue_draw()
         present = {pad.path for pad in self.connected}
         self.warned &= present
         for path in set(self.used_at) - present:
             del self.used_at[path]
         for pad in list(self.connected):
-            if not bitdo.is_bluetooth(pad.path):
+            switch = nintendo.kind(pad.path) and any(dualsense.address(h) for h in nintendo.halves(pad.path))
+            if not bitdo.is_bluetooth(pad.path) and not switch:
                 continue
-            level = self.battery(pad.path)
+            level = None if switch else self.battery(pad.path)  # sync_switch looks after a Switch controller's battery
             if level is not None and level > 25:
                 self.warned.discard(pad.path)
             elif level is not None and level <= 15 and pad.path not in self.warned and not self.ui.external:
@@ -211,6 +237,8 @@ class ControllerMenu:
             dualsense.apply(pad, options, tag, self.player(key), again or late)
             if options['mute'] == 'Mute / unmute':
                 pad.set(mic=int(bool(self.ui.shell.sys.audio.get('muted'))))
+            elif options['mute'] == 'Microphone':  # lit: the microphone is off; pulsing: all sound is off
+                pad.set(mic={'on': 0, 'mic': 1, 'all': 2}[self.ui.shell.sys.voice])
             if options['speaker'] == 'Controller' and not pad.wireless and path == self.ui.active_pad:
                 speaker = 'DualSense'
             self.watch_battery(pad, key)
@@ -219,7 +247,98 @@ class ControllerMenu:
                 pad.active_at = now
                 self.turn_off(path)
         self.ui.feel.speaker = speaker
+        self.sync_switch(again)
         return True
+
+    # ----- Nintendo Switch controllers -----
+    def is_switch(self, path):
+        return bool(path) and nintendo.kind(path) is not None
+
+    def switch(self, key):
+        return nintendo.settings(self.names().get(key, {}))
+
+    def set_switch(self, key, name, value):
+        record = self.names().get(key)
+        if record is None:
+            return
+        record.setdefault('switch', {})[name] = value
+        self.save_names(self.names())
+        self.sync_switch(again=True)
+
+    def halves_of(self, path):
+        """The keys of the Joy-Cons behind a controller: both of a pair, else its own."""
+        key = self.key_for(path)
+        return nintendo.PAIRS.get(key, (key,) if key else ())
+
+    def partners(self, path):
+        """Joy-Cons used alone that this one could be put together with."""
+        mine = nintendo.kind(path)
+        other = {'left': 'right', 'right': 'left'}.get(mine)
+        return [pad for pad in self.connected if other and nintendo.kind(pad.path) == other]
+
+    def joycon(self, what, *paths):
+        """SL + SR held on a Joy-Con, or L and R held on two: use them apart or together. Never while a game runs: its
+        players would lose their controllers."""
+        if self.ui.running:
+            return False
+        names = self.names()
+        if what == 'split':
+            keys = self.halves_of(paths[0])
+            if not keys:
+                return False
+            was_pair = len(keys) > 1
+            nintendo.split(names, keys)
+            self.save_names(names)
+            self.refresh()
+            if was_pair:
+                self.ui.message('The Joy-Cons are two controllers now. Hold L and R together to join them again.', 5)
+            else:
+                self.ui.message('This Joy-Con stays a controller of its own.', 4)
+        elif what == 'join':
+            left, right = (self.key_for(p) for p in paths)
+            if not left or not right:
+                return False
+            nintendo.join(names, left, right)
+            self.save_names(names)
+            self.refresh()
+            self.ui.message('The two Joy-Cons are one controller now.', 4)
+        self.ui.feel('select')
+        self.ui.area.queue_draw()
+        return False
+
+    def split_pair(self, path):
+        self.joycon('split', path)
+
+    def join_with(self, path, other):
+        paths = (path, other) if nintendo.kind(path) == 'left' else (other, path)
+        self.joycon('join', *paths)
+
+    def sync_switch(self, again=False):
+        """Player lights and the Home light of every Switch controller, the way its page says. While a game runs, its
+        bridge shows the players instead."""
+        if self.ui.running:
+            self.lit.clear()
+            return
+        present = set()
+        for pad in self.connected:
+            if not nintendo.kind(pad.path):
+                continue
+            present.add(pad.path)
+            options = self.switch(pad.key)
+            wanted = (nintendo.pattern(options['lights'], self.player(pad.key)), options['home'] == 'On')
+            if again or self.lit.get(pad.path) != wanted:
+                self.lit[pad.path] = wanted
+                nintendo.set_lights(pad.path, wanted[0], wanted[1])
+            nintendo.learn(pad.path)
+            level, charging = nintendo.battery(pad.path)
+            warned = self.warned
+            if level is None or charging or level > 25:
+                warned.discard(pad.path)
+            elif level <= 25 and pad.path not in warned and not self.ui.external:
+                warned.add(pad.path)
+                self.ui.message(f'{pad.name}: battery low', 6)
+        for path in set(self.lit) - present:
+            del self.lit[path]
 
     def watch_battery(self, pad, key):
         state = pad.state
@@ -231,11 +350,12 @@ class ControllerMenu:
             self.ui.message(f"{name}: battery at {state['battery']} %", 6)
 
     def turn_off(self, path):
-        """A controller switches itself off when Bluetooth lets go of it."""
-        mac = dualsense.address(path)
-        if mac:
-            sysset = self.ui.shell.sys
-            sysset.blue.disconnect(mac.upper())
+        """A controller switches itself off when Bluetooth lets go of it; both Joy-Cons of a pair."""
+        for half in nintendo.halves(path):
+            mac = dualsense.address(half)
+            if mac:
+                sysset = self.ui.shell.sys
+                sysset.blue.disconnect(mac.upper())
 
     def names(self):
         prefs = self.ui.shell.sys.prefs
@@ -266,6 +386,7 @@ class ControllerMenu:
         record = names.pop(key, None) or {}
         if record.get('address'):  # paired by Bluetooth: otherwise it comes back by itself
             self.ui.shell.sys.blue.remove(record['address'], quiet=True)
+            nintendo.keep_calibration(record['address'].upper())
         self.save_names(names)
         self.refresh()
 

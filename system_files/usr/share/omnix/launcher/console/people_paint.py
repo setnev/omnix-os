@@ -2,8 +2,9 @@
 import math
 
 import brand
+import padart
 import shell_paint as P
-from gamepad import PROFILES
+from gamepad import PROFILES, SWAPPED
 from people_pages import AVATAR_COLORS
 
 NAMES = {11: '▲', 12: '▼', 13: '◀', 14: '▶'}
@@ -154,11 +155,11 @@ def token(profile, button):
     if button in NAMES:
         return NAMES[button]
     p = PROFILES[profile]
-    swap = profile == 'Nintendo'
+    swap = profile in SWAPPED
     known = {0: p['back'] if swap else p['accept'], 1: p['accept'] if swap else p['back'], 2: p['alt'], 3: p['consoles']}
     for names, numbers in ((p['shoulder'], (9, 10)), (p['page'], (17, 18))):
         known.update(zip(numbers, names.split(' / ')))
-    return known[button]
+    return known.get(button) or {17: 'ZL', 18: 'ZR'}[button]  # pressed on another controller than the one in use
 
 
 def paint_lock(s):
@@ -179,8 +180,11 @@ def paint_lock(s):
         if lock['show']:
             name = token(ui.profile, button)
             w = P.measure(s, name, 18, True)
-            s.box(cx - 20, 330, 40, 40, 12, P.RAISED)
-            s.text(name, cx - w / 2, 338, w + 4, 18, True)
+            if name in padart.POSITION:
+                P.key_glyphs(s, name, cx - 20, 330, 40)
+            else:
+                s.box(cx - 20, 330, 40, 40, 12, P.RAISED)
+                s.text(name, cx - w / 2, 338, w + 4, 18, True)
         else:
             s.box(cx - 9, 341, 18, 18, 9, P.ACCENT)
     if not pressed:

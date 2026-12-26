@@ -47,5 +47,8 @@ governor file above 1700 MHz, with untested voltages or with a later heat limit.
 It lives in `system_files/usr/share/omnix/launcher`; `locks/launcher.sha256` lists its files. After a change there:
 
 ```bash
+scripts/sync-launcher.sh FOLDER    # copies it from a development folder and does the next line
 (cd system_files/usr/share/omnix/launcher && find . -type f ! -name FILES.sha256 -print0 | sort -z | xargs -0 sha256sum) > locks/launcher.sha256
 ```
+
+A changed file reaches consoles only through an update: see [UPDATES.md](UPDATES.md). The tests fail while a changed file is in none.

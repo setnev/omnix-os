@@ -13,11 +13,14 @@ import time
 
 from controller_adapters import ADAPTERS
 from console_preferences import console_preferences, effective_bindings, title_bindings
-from controller_bridge import ControllerBridge
+from controller_bridge import ControllerBridge, short_turns
 from controller_config import ConfigLease
 from controller_slots import automatic_limit, default_assignments, load_assignments, player_limit, scan_controllers
 from emulator_preferences import apply_graphics, graphics_values
+import fits
 from game_display import apply_volume, apply_window_mode, ensure_ryujinx_window_fullscreen, fullscreen
+from guide_input import VARIABLE
+import memory
 from touch_controls import TouchControls
 
 STATE = Path.home() / '.local/state/omnix/controllers'
@@ -99,6 +102,7 @@ def run_emulator(command, done, backend, bridge=None, overrides=None, display='d
     else:
         volume = None
     child = subprocess.Popen(command, env=env)
+    memory.first_to_go(child.pid)
     monitor = None
     finished = threading.Event()
     try:
@@ -107,6 +111,9 @@ def run_emulator(command, done, backend, bridge=None, overrides=None, display='d
                                        args=(child, finished, session, backend, display, volume),
                                        name='game-presentation', daemon=True)
             monitor.start()
+        if bridge:
+            short_turns()
+            bridge.keep_in_memory()  # after the game has started: what it starts is never kept
         with (TouchControls() if bridge and bridge.touch else nullcontext()) as touch:
             while child.poll() is None and not done.wait(.01 if bridge else .1):
                 if bridge:
@@ -159,17 +166,20 @@ def launch(system, backend, command):
             if backend == 'generic' and not (game_override or bindings or deadzone or stick_dpad):
                 return run()
             limit = player_limit(system, backend) or 2
-            assignments = {port: record for port, record in saved.items() if port.isdecimal() and int(port) <= limit}
+            without = os.environ.get(fits.LEAVE_OUT, '').split()  # they have too few buttons for this console
+            assignments = {port: record for port, record in saved.items() if port.isdecimal() and int(port) <= limit
+                           and record['key'] not in without}
             automatic = not assignments
             if automatic:
-                assignments = default_assignments(scan_controllers(), automatic_limit(system, backend) or limit,
+                assignments = default_assignments([pad for pad in scan_controllers() if pad.key not in without], automatic_limit(system, backend) or limit,
                                                    os.environ.get('OMNIX_ACTIVE_PAD', ''))
                 if not assignments:
                     assignments = {'1': {'key': None}}
             with ControllerBridge(assignments, contiguous=backend in {'xenia', 'shadps4', 'kyty', 'blastem'},
                                   automatic=automatic, stick_dpad=stick_dpad,
                                   touch=backend if backend in {'melonds', 'azahar'} else None,
-                                  bindings=bindings, deadzone=deadzone) as bridge:
+                                  bindings=bindings, deadzone=deadzone,
+                                  gate=os.environ.get(VARIABLE), backend=backend, digital=fits.digital(system, backend)) as bridge:
                 try:
                     overrides = ADAPTERS[backend](config, bridge.players, system) if backend in ADAPTERS else {}
                 except (OSError, ValueError, KeyError) as error:

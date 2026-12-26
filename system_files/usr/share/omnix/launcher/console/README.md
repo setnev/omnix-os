@@ -33,6 +33,48 @@ A disconnected controller keeps its slot and can reconnect during play. Omnix pa
 
 Some titles require their multiplayer option or a multitap. Assigning Player 3 or 4 enables the port-one multitap for PlayStation and PlayStation 2 and the port-two multitap for Super Nintendo. NES multiplayer support depends on the title’s controller configuration. Windows games and Steam use their own input settings.
 
+### Vibration
+
+A game shakes its virtual player pad; `vibration.py` answers it and passes the strength on to the controller in the player's hands. While a game stores an effect, the kernel keeps that pad locked until the answer comes, for up to 30 seconds. Three rules follow, and `test/ffstall.py` checks them:
+
+- **Nothing in the bridge's process opens a player's pad while a game runs.** python-evdev asks a device what it is without letting go of Python's lock, so the bridge and the game would wait for each other: until 21 December 2026 a game could freeze for 30 seconds this way. `controller_slots.is_player_pad` knows these pads from `/sys` without opening them, and every other device is opened once and remembered.
+- **Every message is answered by itself.** One that the game has given up on must not take the next one with it.
+- **A bridge that stands still for more than a second says so in the log:** `Controllers: the bridge stood still for … s`.
+
+The 8BitDo Ultimate 2C cannot vibrate over Bluetooth: it describes its motors, but does not offer them on that connection. Its page says so. On its own receiver (switch on the back) Linux drives it like an Xbox 360 controller, with vibration.
+
+## The Guide
+
+A panel at the right over a running game, for what is wanted without leaving it. It is **off** until somebody switches it on in Control Center › Games › Guide (hold). Off, the Apps and Quick Menu buttons do over a game what they always did.
+
+| Button over a game | Guide on |
+| --- | --- |
+| Apps, short | opens the Guide on Session, closes it again |
+| Apps, held, and Apps with another button | as before |
+| Quick Menu | opens it on Quick; from another tab it changes to Quick |
+| Tabs / Select / Back / Options | the five tabs / use a row / one step back, then the game / hold time of that row |
+
+- **Session:** resume, screenshot, Control Center (Back returns to the same tab and row), Apps, Home, restart and close. Closing asks first, then asks the game's window to close, and waits 6 seconds. A game that stays is never ended by itself: the Guide asks, and *Force close* is a question of its own.
+- **Quick:** volume, mute, output, overlay, network, Bluetooth. **Performance:** what the board measures, the four profiles, overlay, frame limit. **Controllers:** link, charge, player. **Media:** the last pictures, when the game last saved, when that was backed up.
+- **Never made up:** what cannot be measured says N/A. The launcher cannot read a game's frame rate; the overlay inside the game shows it. A BC-250 gives no graphics load or power either. The overlay and the frame limit say "next start" when the running game was started without them.
+- **Where it opens:** over games that Omnix started, whose window it knows, on a desktop that can show see-through windows. In every other case (Steam, a game that reads a controller past the kernel's input devices, something that stays pressed for two seconds) the usual menus open. One line per case is in the journal: `journalctl --user -u app-net.omnix.Console@autostart.service | grep Guide:`. It holds no names.
+- **Who has the controllers** (`guide_input.py`): the launcher takes the pads only when nothing is pressed, sticks and triggers included, tells the game's `ControllerBridge` to hold still and waits for its answer. Only then is the Guide shown. The way back is the same in reverse, so the button that closes the Guide never reaches the game. The two processes tell each other with file locks, which the kernel drops when either of them dies.
+- **Files:** `guide.py` (what it does), `guide_paint.py` (how it looks), `guide_input.py` (the controllers), `guide_session.py` (readings, pictures, saves). The preference is `guide` in `~/.config/omnix/system.json`: `{"version": 1, "on": false}`. To take it back, switch it off; anything that is not exactly this counts as off.
+- **Tests:** `test/guidelease.py` (hand-over, on its own), `test/guide.py` (all actions), `test/guidepads.py sdl|raw` (software pads, the real reader and the real bridge), `test/hud.sh 1920 1080 guidehud` (real windows), `test/hud.sh 1920 1080 guidecost` (what it costs in frames).
+
+Measured on a BC-250 with software controllers over an OpenGL test program, in a private desktop session (22 December 2026):
+
+| | Result | Target |
+| --- | --- | --- |
+| Button to first picture, 95 % of 40 | 40 ms | 220 ms |
+| Taking the controllers, 95 % of 100 | 25 ms | |
+| Closing to the first press in the game, 95 % of 100 | 102 ms | 200 ms |
+| Frame time while open, median / slowest 1 % | up to +0.3 % / up to +3.7 % | 2 % / 5 % |
+| Memory | +14 MB | 30 MB |
+| Timers while closed | none | none |
+
+**First evening in a real game** (21 December 2026, an 8BitDo pad, Dolphin): it opened and closed over the game. Three times it did not, because the game's controller bridge stood still; that was the fault described under Vibration, not the Guide's. **Not tested yet:** other emulators and more than one player. That is why it stays off.
+
 ## Game cards
 
 Open a game’s **Options → Game info → Download card** for one ROM. Use **Choose match** to pick a different result or resolve an ambiguous match. Game info displays the release year, genre, developer, publisher, player count, and community rating when available.

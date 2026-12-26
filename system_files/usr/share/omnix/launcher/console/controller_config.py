@@ -82,10 +82,19 @@ def dump_document(document, kind):
     return json.dumps(document, ensure_ascii=False, indent=2) + '\n'
 
 
+def still_there(current, installed):
+    """Everything that was written is still the same; an emulator may have added fields of its own to it."""
+    if isinstance(installed, dict):
+        return isinstance(current, dict) and all(key in current and still_there(current[key], value) for key, value in installed.items())
+    if isinstance(installed, list):
+        return isinstance(current, list) and len(current) == len(installed) and all(map(still_there, current, installed))
+    return current == installed
+
+
 def matches(current, installed, kind):
     if kind == 'sections':
         return comparable(current) == comparable(installed)
-    return current == installed
+    return still_there(current, installed)
 
 
 class ConfigLease:

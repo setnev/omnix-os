@@ -10,8 +10,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0  # updates are built from the history
       - name: Scripts
-        run: shellcheck -S warning build_files/*.sh scripts/*.sh system_files/usr/bin/omnix-console system_files/usr/libexec/omnix/load-*
+        run: shellcheck -S warning build_files/*.sh scripts/*.sh system_files/usr/bin/omnix-console system_files/usr/libexec/omnix/load-* system_files/usr/libexec/omnix/omnix-bluetooth-wake
       - name: Python
         run: python3 -m compileall -q system_files/usr/share/omnix/launcher/console build_files
       - name: Locked files

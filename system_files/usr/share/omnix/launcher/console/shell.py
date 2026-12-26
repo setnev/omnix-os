@@ -12,14 +12,20 @@ from pathlib import Path
 
 from gi.repository import GLib
 
+import cable
 import finder as find
+import fits
 import guard
+import memory
+import timing
 import profiles
 import units
 import saves as save_data
 from cards import PLATFORMS
-from console_preferences import assign_binding, effective_bindings, save_mapping, title_bindings
+from console_preferences import assign_binding, console_preferences, effective_bindings, save_mapping, title_bindings
+from controller_adapters import adapter_for
 from controller_layouts import control_labels, host_label
+from controller_slots import load_assignments
 from console_editor import ConsoleEditor
 from control_center import ControlCenter
 from drive_pages import DrivePages
@@ -33,14 +39,18 @@ from library_screens import DISK_SORTS
 from shell_data import ALL, GONE, NEEDS, OFFLINE, SHELF_TITLES, SHOW, SORT, Catalog, Query, duration, genres, library, own_game, recently, shelves
 from storage import human_size, title_id
 from system_settings import FPS_LIMITS, OVERLAY, SCALES, SystemSettings
+from update_pages import UpdatePages
 import brand
+import bluetooth
+import dualsense
+import nintendo
 from bluetooth import PS5, signal
 from feel import LEVELS
 import sounds
 from theme import (COLOR_FIELDS, COVER_SIZES, FONTS, HERO, PRESETS, STANDARD, STARTS, SWATCHES, Theme, from_hsv, load_theme, preset, to_hsv)
 
 PAGES = {'home', 'library', 'details', 'quick', 'sysset', 'textentry', 'pick', 'display-confirm', 'center', 'padview',
-         'saves', 'color', 'timeedit', 'finder', 'signin', 'lock', 'collections', 'consoles'}
+         'saves', 'color', 'timeedit', 'finder', 'signin', 'lock', 'collections', 'consoles', 'guide'}
 BASE_PAGES = ('home', 'library', 'collections', 'consoles', 'details', 'sysset', 'saves')
 TABS = [('home', 'Home'), ('library', 'Library'), ('collections', 'Collections'), ('consoles', 'Consoles')]
 TOP_ICONS = ['search', 'activity', 'sysset', 'people']
@@ -50,7 +60,7 @@ CATEGORIES = [('people', 'User profiles'), ('controllers', 'Controllers'), ('con
               ('network', 'Network'), ('bluetooth', 'Bluetooth'), ('performance', 'Performance'), ('security', 'Security'),
               ('power', 'Power'), ('system', 'System')]  # in the order of control_center.GROUPS
 # The pages inside a category that hold settings of their own: search and the list of buttons know them too.
-SUBPAGES = {'sound': (('Menu sounds', 'menu_sounds'),), 'storage': (('Downloads', 'downloads'), ('Network drives', 'drives')), 'personalize': (('Colours', 'colours'), ('Home rows', 'shelves'), ('Saved themes', 'themes')),
+SUBPAGES = {'controllers': (('Timing', 'timing'),), 'sound': (('Menu sounds', 'menu_sounds'),), 'storage': (('Downloads', 'downloads'), ('Network drives', 'drives')), 'personalize': (('Colours', 'colours'), ('Home rows', 'shelves'), ('Saved themes', 'themes')),
             'system': (('Updates', 'updates'), ('Date & time', 'time'), ('Desktop tools', 'tools'))}
 LOADS = {'display': 'display', 'sound': 'audio', 'network': 'network', 'bluetooth': 'bluetooth', 'updates': 'updates',
          'system': 'info', 'time': 'time', 'storage': 'storage'}
@@ -62,6 +72,7 @@ QU, QG, QX = 90, 12, 858  # drawer tile unit and gap, and the left edge of the Q
 MX = 26                   # left edge of the Apps menu's tiles
 FOUND_ROWS = 8             # search results on screen
 DRAWER_OPEN, DRAWER_CLOSE = 13, 17  # spring stiffness (1/s): higher is quicker
+GUIDE_OPEN, GUIDE_CLOSE = 26, 32
 
 # Buttons with a name of their own, the same wherever they show up: id -> (id, name, default level).
 BUTTON_GROUPS = {
@@ -134,7 +145,7 @@ def lib_cols(theme):
     return {'small': 9, 'medium': 8, 'large': 7}.get(theme['cover_size'], 8)
 
 
-class Shell(ConsoleEditor, ControlCenter, PeoplePages, ParentalPages, DrivePages):
+class Shell(ConsoleEditor, ControlCenter, PeoplePages, ParentalPages, DrivePages, UpdatePages):
     def __init__(self, ui):
         self.ui = ui
         self.theme = Theme()
@@ -382,7 +393,7 @@ class Shell(ConsoleEditor, ControlCenter, PeoplePages, ParentalPages, DrivePages
     def drawer_out(self, name):
         """True when the drawer should be out: its own page is up, or a picker opened from it."""
         page = self.ui.overlay
-        return page == name or name == 'quick' and page == 'pick' and self.pick_parent == 'quick' \
+        return page == name or name in ('quick', 'guide') and page == 'pick' and self.pick_parent == name \
             or name in ('center', 'keys') and (page == 'finder' or page == 'pick' and self.pick_parent == 'finder') \
             or name == 'center' and page == 'pick' and self.pick_parent == 'center'
 
@@ -402,7 +413,7 @@ class Shell(ConsoleEditor, ControlCenter, PeoplePages, ParentalPages, DrivePages
         dt = min(now - self.drawer_time, .034) if self.drawers_moving else .016
         self.drawer_time = now
         moving = False
-        for name in ('center', 'quick', 'keys'):
+        for name in ('center', 'quick', 'keys', 'guide'):
             out = self.drawer_out(name)
             state = self.drawers.setdefault(name, [0.0, 0.0])
             goal = 1.0 if out else 0.0
@@ -412,7 +423,7 @@ class Shell(ConsoleEditor, ControlCenter, PeoplePages, ParentalPages, DrivePages
             x, v = state
             if x == goal:
                 continue
-            w = DRAWER_OPEN if out else DRAWER_CLOSE
+            w = ((GUIDE_OPEN, GUIDE_CLOSE) if name == 'guide' else (DRAWER_OPEN, DRAWER_CLOSE))[not out]
             d = x - goal
             k = v + w * d
             e = math.exp(-w * dt)
@@ -547,7 +558,7 @@ class Shell(ConsoleEditor, ControlCenter, PeoplePages, ParentalPages, DrivePages
         (in Settings and the Quick Menu a choice changes a setting). Values in `hold` are MAJOR. id: for titles that vary. sound(value): what is heard when the focus gets there."""
         parent = self.ui.overlay if self.ui.overlay != 'pick' else self.pick_parent
         if secs is None:
-            secs = CHANGE if parent in ('sysset', 'quick') else NORMAL
+            secs = CHANGE if parent in ('sysset', 'quick', 'guide') else NORMAL
         self.picker = {'title': title, 'options': options, 'cursor': next(
             (i for i, o in enumerate(options) if o[2] == current), 0), 'done': done, 'detail': detail,
             'current': current, 'hold': set(hold), 'secs': secs or NORMAL, 'sound': sound,
@@ -620,6 +631,8 @@ class Shell(ConsoleEditor, ControlCenter, PeoplePages, ParentalPages, DrivePages
             return self.row_button(r) if r and r['kind'] not in ('header', 'info', 'meter') else None
         if page == 'quick':
             return self.quick_button(self.quick_item)
+        if page == 'guide':
+            return ui.guide.focused_button()
         if page == 'center':
             items = self.menu_items()
             return self.menu_button(items[min(ui.cursor, len(items) - 1)][0])
@@ -700,6 +713,10 @@ class Shell(ConsoleEditor, ControlCenter, PeoplePages, ParentalPages, DrivePages
             else:
                 self.open_quick()
             return
+        if action == 'properties' and page == 'guide':
+            if b := self.focused_button():
+                ui.guide.options(b)
+            return
         if action == 'properties' and page in ('sysset', 'quick', 'center', 'pick'):
             if (b := self.focused_button()) and not self.menu_moving:
                 self.open_options(b)
@@ -721,6 +738,10 @@ class Shell(ConsoleEditor, ControlCenter, PeoplePages, ParentalPages, DrivePages
             return
         if page == 'quick':
             return self.quick_action(action)
+        if page == 'guide':
+            return ui.guide.action(action)
+        if action == 'back' and ui.guide.back and ui.guide.step_back():
+            return
         if page == 'center':
             return self.menu_action(action)
         if page == 'finder':
@@ -1302,7 +1323,10 @@ class Shell(ConsoleEditor, ControlCenter, PeoplePages, ParentalPages, DrivePages
         consoles = self.category('consoles')
         pads = next(i for i, c in enumerate(CATEGORIES) if c[0] == 'controllers')
         ps5 = ui.controllers.is_ps5(ui.active_pad)
+        still = not ps5 and self.pad_stays_still(ui.active_pad)
         for name in find.HUB_PS5 if ps5 else find.HUB:
+            if still and name == 'Test vibration':
+                continue
             out.append(item('setting', name + (' button' if len(name) == 2 else ''),
                             'Control Center  ›  Controllers  ›  Your controller',
                             lambda name=name: self.go_setting(pads, name, self.open_hub), 'controllers',
@@ -1645,7 +1669,8 @@ class Shell(ConsoleEditor, ControlCenter, PeoplePages, ParentalPages, DrivePages
             self.pop()
 
     def live(self):
-        """'mapping' or 'order' while a live controller page is showing (Console.input_mode uses this)."""
+        """'mapping', 'order', 'scope' (a controller's own page) or 'test' (its Sensitivity) while a live controller page is
+        showing (Console.input_mode uses this)."""
         if self.stack and self.ui.overlay == 'sysset' and self.set_focus == 'rows':
             return self.stack[-1]['live']
         return None
@@ -1775,7 +1800,7 @@ class Shell(ConsoleEditor, ControlCenter, PeoplePages, ParentalPages, DrivePages
         modes = [(f"{m['w']} × {m['h']}", f"{m['hz']} Hz", m['id']) for m in out['modes']]
         return [row('Resolution and refresh rate', f"{cur['w']} × {cur['h']} · {cur['hz']} Hz",
                     act=lambda: self.pick('Resolution and refresh rate', modes, cur['id'], s.set_mode, secs=MAJOR,
-                                          detail='You can keep or undo the change for 15 seconds')),
+                                          detail=f'You can keep or undo the change for {timing.words("display")}')),
                 row('Interface scale', f"{round(out['scale'] * 100)} %",
                     act=lambda: self.pick('Interface scale', [(f'{round(x * 100)} %', '', x) for x in SCALES],
                                           out['scale'], s.set_scale, secs=MAJOR)),
@@ -1815,7 +1840,11 @@ class Shell(ConsoleEditor, ControlCenter, PeoplePages, ParentalPages, DrivePages
         n = s.network
         rows = [row('Wi-Fi', '', 'header')]
         if n['wifi_device']:
-            rows.append(row('Wi-Fi', 'On' if n['wifi_on'] else 'Off', 'toggle', s.toggle_wifi, on=n['wifi_on']))
+            rules, now = list(cable.RULES), cable.rule(s.prefs)
+            rows.append(row('Wi-Fi', cable.RULES[now], 'cycle',
+                            adjust=lambda d: s.choose_wifi(rules[(rules.index(now) + d) % len(rules)]),
+                            detail='Off now, so controllers get a better signal' if now == 'auto' and not n['wifi_on'] else
+                            'It shares its radio with Bluetooth controllers'))
             if n['wifi_on']:
                 active = next((x for x in n['networks'] if x['active']), None)
                 rows.append(row('Network', active['ssid'] if active else
@@ -1909,7 +1938,7 @@ class Shell(ConsoleEditor, ControlCenter, PeoplePages, ParentalPages, DrivePages
         rows += [row('', '', 'header'),
                  row('Apply', 'You will be asked to keep the new settings', act=self.apply_ip, do='Apply', hold=MAJOR),
                  row('These settings are saved to the connection and used every time it connects. If the console '
-                     'loses its connection, the previous settings come back after 20 seconds.', '', 'info')]
+                     f'loses its connection, the previous settings come back after {timing.words("network")}.', '', 'info')]
         return rows
 
     def apply_ip(self):
@@ -2041,7 +2070,33 @@ class Shell(ConsoleEditor, ControlCenter, PeoplePages, ParentalPages, DrivePages
             row('All controllers', '', 'header'),
             self.level_row('Vibration', 'haptics', LEVELS, 'Medium'),
             self.level_row('Vibration in games', 'game_haptics', LEVELS, 'Medium'),
-            row('Button help', f'{ui.profile} layout', act=self.open_guide)]
+            row('Button help', f'{ui.profile} layout', act=self.open_guide),
+            row('When a controller has too few buttons', fits.RULES[fits.rule(self.sys.prefs)], 'cycle', adjust=self.step_pad_rule,
+                detail='Checked before a game starts, for every player'),
+            row('Timing', 'How long to hold, wait and show', act=lambda: self.open_sub('timing'))]
+
+    def step_pad_rule(self, d):
+        rules = list(fits.RULES)
+        self.sys.prefs['pad_rule'] = rules[(rules.index(fits.rule(self.sys.prefs)) + d) % len(rules)]
+        self.sys.save_prefs()
+
+    def rows_timing(self):
+        """Every time that a person notices: the table in timing.py."""
+        prefs = self.sys.prefs
+
+        def change(todo, *what):
+            todo(prefs, *what)
+            self.sys.save_prefs()
+            self.ui.feel('move')
+        rows = []
+        for title, part in timing.PARTS:
+            rows.append(row(title, '', 'header'))
+            rows += [row(label, timing.words(key), 'cycle', adjust=lambda d, key=key: change(timing.step, key, d))
+                     for key, (label, _, _) in part.items()]
+        if timing.now != timing.USUAL:
+            rows += [row('', '', 'header'), row('Everything as usual', act=lambda: change(lambda p: p.pop('timing', None)), do='Reset',
+                                                hold=CHANGE)]
+        return rows
 
     def open_pair(self, controllers=True):
         """Connect something new. It searches as soon as it opens, and lists what it hears at once."""
@@ -2059,6 +2114,7 @@ class Shell(ConsoleEditor, ControlCenter, PeoplePages, ParentalPages, DrivePages
                 return out + [row('Bluetooth', 'Off', 'toggle', s.toggle_bluetooth, on=False, id='bluetooth.on')]
             if controllers:
                 out.append(row('PS5 controller', act=self.open_pair_ps5))
+                out.append(row('Switch controller', 'Joy-Con or Pro Controller', act=self.open_pair_switch))
             near = [d for mac in blue.found if (d := blue.get(mac)) and not d['paired']]
             others = [d for d in near if d['kind'] != 'Controller'] if controllers else []
             if controllers and not more:
@@ -2105,6 +2161,197 @@ class Shell(ConsoleEditor, ControlCenter, PeoplePages, ParentalPages, DrivePages
         self.stack[-1]['blue'] = True
         self.set_row = next(i for i, r in enumerate(rows()) if r['do'])
 
+    def open_pair_switch(self, partner=False):
+        """A Joy-Con or Pro Controller in pairing mode, found and connected in one go. After a Joy-Con, the page offers its
+        partner at once: two Joy-Cons become one controller by themselves."""
+        if not self.ui.controllers.bluetooth_available():
+            self.ui.message('No Bluetooth adapter found. Connect a Pro Controller by USB.', 4)
+            return
+        blue, c = self.sys.blue, self.ui.controllers
+        page = {}
+
+        def begin(again=False):
+            blue.cancel()
+            blue.begin(name='Switch controller', match=bluetooth.SWITCH)
+
+        def lonely():
+            """A Joy-Con that is here without its other half."""
+            kinds = [nintendo.kind(p.path) for p in c.connected]
+            return 'left' if 'left' in kinds and 'right' not in kinds else 'right' if 'right' in kinds and 'left' not in kinds else None
+
+        def rows():
+            if blue.job:
+                out = self.pairing_rows(begin, self.pop)
+                alone = lonely() if blue.job['step'] == 'done' else None
+                if alone:
+                    other = {'left': 'Joy-Con (R)', 'right': 'Joy-Con (L)'}[alone]
+                    out[-2:-1] = [row(f'Now the {other}, if you have it', 'The two become one controller', 'info'),
+                                  row(f'Find the {other}', act=begin, do='Search', hold=CHANGE, id='bluetooth.pair'),
+                                  row('Use it alone', 'Held sideways, like a small controller', act=self.pop, do='Done')]
+                return out
+            return [row('Press the small sync button', 'On the rail of a Joy-Con, on top of a Pro Controller', 'info'),
+                    row('Its green lights run back and forth', 'It is in pairing mode now, for about 30 s', 'info'),
+                    row('', '', 'header'),
+                    row('Find the controller', act=begin, do='Search', hold=CHANGE, id='bluetooth.pair')]
+        blue.cancel()
+        self.push('Pair a Switch controller', rows, leave=blue.cancel, paint='pair-switch', height=170)
+        self.stack[-1]['blue'] = True
+        self.set_row = next(i for i, r in enumerate(rows()) if r['do'])
+        if partner:
+            begin()
+
+    def rows_switch(self, key, path):
+        """A Switch controller's page: one Joy-Con, two used together, or a Pro Controller. path: None when it is not
+        connected. Every choice belongs to this one controller."""
+        import bitdo
+        ui, c = self.ui, self.ui.controllers
+        if not key:
+            return []
+        now = c.switch(key)
+        record = c.names().get(key, {})
+        kind = nintendo.kind(path) if path else nintendo.model_kind(record.get('model', ''))
+
+        def choose(label, name, options, setter=None, current=None):
+            options = list(options)
+            value = now.get(name) if current is None else current
+            i = options.index(value) if value in options else 0
+
+            def step(d):
+                (setter or (lambda n, v: c.set_switch(key, n, v)))(name, options[max(0, min(len(options) - 1, i + d))])
+                ui.feel('move')
+            return row(label, options[i], 'cycle', adjust=step)
+        rows = [row('Full-screen view', act=ui.open_padview)] if path and path == ui.active_pad else []
+        shell = choose('Shell colour', 'shell', nintendo.SHELLS)
+        rows.append(shell)
+        if kind in ('left', 'right', 'pair'):
+            rows.append(row('Joy-Cons', '', 'header'))
+            if kind == 'pair':
+                rows += [row('Use them apart', 'Two players, each holds one sideways', act=lambda: c.split_pair(path), do='Apart',
+                              hold=CHANGE) if path else row('Two Joy-Cons used as one controller', '', 'info'),
+                         row('Or hold SL and SR on one of them', '', 'info')]
+            elif path:
+                for other in c.partners(path):
+                    rows.append(row(f'Use together with {other.name}', 'One controller for one player',
+                                    act=lambda o=other.path: c.join_with(path, o), do='Together', hold=CHANGE))
+                if c.partners(path):
+                    rows.append(row('Or hold L on one and R on the other', '', 'info'))
+                else:
+                    rows.append(row('Pair the other Joy-Con', 'The two become one controller', act=lambda: self.open_pair_switch(True)))
+        rows.append(row('Lights', '', 'header'))
+        lights = choose('Player lights', 'lights', nintendo.LIGHT_CHOICES)
+        rows.append(lights)
+        if kind in ('right', 'pair', 'pro'):
+            rows.append(choose('Home button light', 'home', ('On', 'Off')))
+        if path and not nintendo.lights_writable(nintendo.halves(path)[-1]):
+            rows.append({**row('The lights need the Switch permission that comes with Omnix updates', '', 'info'), 'note': True})
+        rows += [row('Sticks, motion and vibration', '', 'header'), row('Sensitivity', self.sensitivity_words(key), act=lambda: self.open_sensitivity(key)),
+                 choose('Motion in games', 'motion', ('On', 'Off'))]
+        if path and kind != 'retro':
+            at = nintendo.calibrated(path)
+            rows.append(row('Calibrate motion', time.strftime('Done on %-d %B', time.localtime(at)) if at else 'Not yet',
+                            act=lambda: self.open_calibration(path)))
+        options = c.options(key)
+        rows.append(choose('Vibration strength', 'vibration', bitdo.STRENGTHS, lambda n, v: c.set_option(key, n, v),
+                           options['vibration']))
+        if path:
+            rows.append(row('Test vibration', act=lambda: ui.feel.identify(path), do='Vibrate'))
+        if path and any(dualsense.address(h) for h in nintendo.halves(path)):
+            level, charging = nintendo.battery(path)
+            rows += [row('Bluetooth', '', 'header'),
+                     row('Battery', 'Not reported' if level is None else f'{level} %' + (' · Charging' if charging else ''), 'info'),
+                     choose('Turn off when not used', 'idle', bitdo.IDLE, lambda n, v: c.set_option(key, n, v), options['idle']),
+                     row('Turn off the controller', 'Both Joy-Cons' if kind == 'pair' else '', act=lambda: c.turn_off(path),
+                         do='Turn off', hold=CHANGE)]
+        rows += [row('Controller', '', 'header'), row('Button help', act=self.open_guide)]
+        return rows
+
+    calibrating = None  # {'path', 'parts': [{'half', 'name', 'motion', 'rest'}], 'step', 'progress', 'words', 'wrong', 'off'}
+
+    def open_calibration(self, path):
+        """Lay it down, let go: what its sensors say then is their own error, which is taken off from then on, in games too."""
+        ui = self.ui
+        names = {'left': 'Joy-Con (L)', 'right': 'Joy-Con (R)'}
+
+        def begin():
+            parts = []
+            for half in nintendo.halves(path):
+                motion = nintendo.motion(half)
+                rest = nintendo.Rest(nintendo.kind(half), motion.scale) if motion else None
+                if motion:
+                    motion.rest = rest
+                parts.append({'half': half, 'name': names.get(nintendo.kind(half), 'Pro Controller'), 'motion': motion, 'rest': rest})
+            now.update(parts=parts, step=0, progress=0., words='', wrong=False, saved=False)
+
+        def stop():
+            for part in now['parts']:
+                if part['motion']:
+                    part['motion'].rest = None
+
+        def leave():
+            stop()
+            if self.calibrating is now:
+                self.calibrating = None
+
+        def tick():
+            if self.calibrating is not now:
+                return False
+            rests = [part['rest'] for part in now['parts']]
+            for part in now['parts']:
+                if part['motion']:
+                    part['motion'].read()
+            now['wrong'] = False
+            if not all(rests) or any(time.monotonic() - part['motion'].seen > 2 for part in now['parts']):
+                now.update(words='Nothing comes from its motion sensor', wrong=True, progress=0. if not now['saved'] else 1.)
+            elif now['saved']:
+                now.update(words=now['end'], progress=1.)
+            elif any(rest.state == 'odd' for rest in rests):
+                now.update(step=0, progress=0., words='That cannot be right. Is the table level? Choose Start again', wrong=True)
+            elif all(rest.state == 'done' for rest in rests):
+                stop()
+                kept = [nintendo.keep_calibration(part['motion'].address, own=part['rest'].result) for part in now['parts']]
+                now.update(step=2, progress=1., saved=True, end='Done. Games use it from now on' if all(kept) else 'It could not be saved')
+                now['words'] = now['end']
+                for part in now['parts']:
+                    part['motion'].checked = 0  # at once
+                    part['motion'].read()
+                nintendo.face(path)
+                ui.feel('hello')
+            else:
+                least = min(rest.progress for rest in rests)
+                measuring = all(rest.state in ('measure', 'done') for rest in rests)
+                now.update(step=1 if measuring else 0, progress=least if measuring else 0.,
+                           words='Measuring…' if measuring else 'Waiting until it lies flat and still')
+            ui.area.queue_draw()
+            return True
+
+        def status(part):
+            rest = part['rest']
+            if not rest:
+                return 'No motion'
+            if rest.state == 'done':
+                return f'Its turning was off by {rest.off:.1f}° a second'
+            return {'place': 'Waiting', 'measure': f'{round(rest.progress * 100)} %', 'odd': 'Not right'}[rest.state]
+
+        def remove():
+            for part in now['parts']:
+                nintendo.keep_calibration(nintendo.address(part['half']), own=None)
+                if part['motion']:
+                    part['motion'].checked = 0
+            ui.message('Calibration removed. The controller’s own values count again.', 4)
+            begin()
+
+        def rows():
+            out = [row(part['name'], status(part), 'info') for part in now['parts']]
+            out.append(row('Start again', act=begin, do='Start'))
+            if nintendo.calibrated(path):
+                out.append(row('Remove this calibration', 'Goes back to what the controller has stored', act=remove, do='Remove', hold=CHANGE))
+            return out
+        now = {'path': path}
+        begin()
+        self.calibrating = now
+        self.push('Calibrate motion', rows, leave=leave, paint='calibrate', height=290)
+        GLib.timeout_add(40, tick)
+
     def open_pad(self, key):
         """A controller's own page. The one in use opens the live controller page."""
         c = self.ui.controllers
@@ -2118,7 +2365,9 @@ class Shell(ConsoleEditor, ControlCenter, PeoplePages, ParentalPages, DrivePages
             record = names.get(key, {})
             live = next((p for p in c.connected if p.key == key), None)
             out = [self.name_row(key), self.color_row(key), self.owner_row(key)]
-            if 'DualSense' not in record.get('model', ''):
+            if nintendo.model_kind(record.get('model', '')) or (live and c.is_switch(live.path)):
+                out += self.rows_switch(key, live.path if live else None)
+            elif 'DualSense' not in record.get('model', ''):
                 out += self.rows_pad(key, live.path if live else None)
             elif live:
                 out.append(row('Find it', 'Vibrates this controller', act=lambda: self.ui.feel.identify(live.path), do='Vibrate'))
@@ -2158,6 +2407,7 @@ class Shell(ConsoleEditor, ControlCenter, PeoplePages, ParentalPages, DrivePages
         r = row('Overlay colour', now, 'cycle', adjust=step)
         r['tag'] = TAGS[now]
         r['ps5'] = 'DualSense' in record.get('model', '')
+        r['switch'] = nintendo.model_kind(record.get('model', ''))
         return r
 
     def console_page(self, system, parent=None):
@@ -2191,12 +2441,19 @@ class Shell(ConsoleEditor, ControlCenter, PeoplePages, ParentalPages, DrivePages
             named = [self.name_row(key), self.color_row(key), self.owner_row(key)] if key else []
             if ui.controllers.is_ps5(ui.active_pad):
                 return named + self.rows_ps5(key, cycle)
+            if ui.controllers.is_switch(ui.active_pad):
+                return named + self.rows_switch(key, ui.active_pad)
             return named + [row('Full-screen view', act=ui.open_padview), *self.rows_pad(key, ui.active_pad),
                             row('Button help', act=self.open_guide)]
         if key is None:
             key = next((p.key for p in ui.controllers.connected if p.path == ui.active_pad), None)
         title = ui.controllers.names().get(key, {}).get('name') if key else None
         self.push(title or 'Your controller', rows, live='scope', paint='hub', height=300)
+
+    def pad_stays_still(self, path):
+        import bitdo
+        c = self.ui.controllers
+        return bitdo.stays_still(c.names().get(c.key_for(path), {}))
 
     def rows_pad(self, key, path):
         """What any controller but a PS5 one can be set to. All of it belongs to this one controller. path: None when it is
@@ -2219,11 +2476,16 @@ class Shell(ConsoleEditor, ControlCenter, PeoplePages, ParentalPages, DrivePages
             return row(label, options[i], 'cycle', adjust=step)
         if not key:
             return []
-        rows = [choose('Shell colour', 'shell', SHELLS), row('Back buttons', '', 'header')]
+        rows = [choose('Shell colour', 'shell', SHELLS), row('Sensitivity', self.sensitivity_words(key), act=lambda: self.open_sensitivity(key)),
+                row('Back buttons', '', 'header')]
         rows += [choose(side, side, PADDLE_ACTIONS) for side in ('L4', 'R4')]
         rows += [choose(side + ' in games', 'game_' + side, bitdo.GAME) for side in ('L4', 'R4')]
-        rows += [row('Vibration', '', 'header'), choose('Vibration strength', 'vibration', bitdo.STRENGTHS)]
-        if path:
+        still = bitdo.stays_still(record)
+        rows += [row('Vibration', '', 'header'), row('Vibration strength', 'Not over Bluetooth', 'info') if still
+                 else choose('Vibration strength', 'vibration', bitdo.STRENGTHS)]
+        if still:
+            rows.append(row('This controller cannot vibrate over Bluetooth. It can through its own wireless receiver.', '', 'info'))
+        if path and not still:
             rows.append(row('Test vibration', act=lambda: ui.feel.identify(path), do='Vibrate'))
         if blue:
             rows += [row('Bluetooth', '', 'header')]
@@ -2234,6 +2496,49 @@ class Shell(ConsoleEditor, ControlCenter, PeoplePages, ParentalPages, DrivePages
             if path:
                 rows.append(row('Turn off the controller', act=lambda: c.turn_off(path), do='Turn off', hold=CHANGE))
         return rows
+
+    def sensitivity_words(self, key):
+        import sensitivity
+        now = self.ui.controllers.sensitivity(key)
+        if now == {**now, **sensitivity.DEFAULTS}:
+            return 'As it comes'
+        curves = {now['left_curve'], now['right_curve']} - {'Default'}
+        return ' · '.join(sorted(curves)) or 'Changed'
+
+    def open_sensitivity(self, key):
+        """Sticks, triggers and motion of one controller, as a DualSense Edge has them, with a live picture of both
+        sticks and triggers going through them. Those only test here: the D-pad moves the menu (gamepad.TRYING)."""
+        import sensitivity as S
+        ui, c = self.ui, self.ui.controllers
+
+        def rows():
+            now = c.sensitivity(key)
+
+            def choose(label, name, detail=''):
+                options = S.CHOICES[name]
+                i = options.index(now[name])
+
+                def step(d):
+                    c.set_sensitivity(key, name, options[max(0, min(len(options) - 1, i + d))])
+                    ui.feel('move')
+                return row(label, options[i], 'cycle', adjust=step, detail=detail)
+            out = []
+            for side, title in (('left', 'Left stick'), ('right', 'Right stick')):
+                out += [row(title, '', 'header'), choose(f'{title[:-6]} curve', side + '_curve', S.ABOUT[now[side + '_curve']]),
+                        choose(f'Adjust the {side} curve', side + '_adjust', 'Lower gives less on the way, higher gives more'),
+                        choose(f'{title} dead zone', side + '_dead', 'How far it moves before a game notices'),
+                        choose(f'{title} full at', side + '_full', 'From here on a game gets all of it')]
+            out += [row('Triggers', '', 'header'), choose('L2 starts at', 'l2_start', 'A lighter press than this counts as none'),
+                    choose('L2 full at', 'l2_end', 'Pressed this far counts as all the way'),
+                    choose('R2 starts at', 'r2_start'), choose('R2 full at', 'r2_end')]
+            path = next((p.path for p in c.connected if p.key == key), None)
+            if c.is_ps5(path) or c.is_switch(path):
+                out += [row('Motion', '', 'header'), choose('Motion sensitivity', 'motion', 'How far a turn of the controller turns in a game')]
+            out += [row('Only in games: the menus stay as they are.', '', 'info'),
+                    row('Back to the defaults', act=lambda: c.set_sensitivity(key), do='Reset', hold=CHANGE)]
+            return out
+        self.push('Sensitivity', rows, live='test', paint='sensitivity', height=300)
+        self.stack[-1]['key'] = key
 
     def rows_ps5(self, key, cycle):
         """The rest of a PS5 controller's page. Everything here belongs to this one controller, except vibration and
@@ -2257,6 +2562,17 @@ class Shell(ConsoleEditor, ControlCenter, PeoplePages, ParentalPages, DrivePages
             return row(label, options[i], 'cycle', adjust=step)
 
         edge = dualsense.model(path) == 'DualSense Edge'
+        mute = choose('Mute button', 'mute', PS5_ACTIONS['mute'])
+        if now['mute'] == 'Microphone':
+            mute['detail'] = 'Press: microphone off. Hold: all sound off too, as on a PS5'
+        import bitdo
+        level = c.options(key)['vibration']
+        names = list(bitdo.STRENGTHS)
+
+        def louder(d):
+            c.set_option(key, 'vibration', names[max(0, min(len(names) - 1, names.index(level) + d))])
+            ui.feel('move')
+        strength = row('Vibration strength', level, 'cycle', adjust=louder)
         rows = [row('Full-screen view', act=ui.open_padview), choose('Shell colour', 'shell', padps.SHELLS)]
         if not pad:
             rows.append(row('Lights, triggers and touchpad', 'No permission to use them', 'info'))
@@ -2269,10 +2585,13 @@ class Shell(ConsoleEditor, ControlCenter, PeoplePages, ParentalPages, DrivePages
                      row('Adaptive triggers', '', 'header'),
                      choose('L2 trigger', 'l2', dualsense.TRIGGERS), choose('R2 trigger', 'r2', dualsense.TRIGGERS),
                      choose('Triggers in games', 'shake', ('As chosen', 'Shake with the game')),
+                     row('Sticks and vibration', '', 'header'),
+                     row('Sensitivity', self.sensitivity_words(key), act=lambda: self.open_sensitivity(key)),
+                     strength,
                      row('Touchpad and buttons', '', 'header'),
                      choose('Swipe to move', 'touch', ('On', 'Off')),
                      choose('Press the touchpad', 'press', PS5_ACTIONS['press']),
-                     choose('Mute button', 'mute', PS5_ACTIONS['mute'])]
+                     mute]
             if edge:
                 rows += [choose('Left Fn', 'fn1', PS5_ACTIONS['fn1']), choose('Right Fn', 'fn2', PS5_ACTIONS['fn2'])]
         if edge:
@@ -2350,9 +2669,12 @@ class Shell(ConsoleEditor, ControlCenter, PeoplePages, ParentalPages, DrivePages
             rows.append(self.need_row(system))
         if c.backend(system):
             rows.append(row('Players', '', 'header'))
+            seats = (self.pads_for(system) or ({},))[0]
             for label, detail, value in c.choices('controller-ports'):
                 if value.startswith('player-'):
-                    rows.append(row(label, detail, act=lambda v=value: self.pick_player(system, int(v[7:]))))
+                    less = seats.get(int(value[7:]), (None, ()))[1]
+                    rows.append(row(label, detail + ' · Too few buttons' * bool(less), detail='It has no ' + fits.words(less).replace(' and ', ' or ')
+                                    if less else '', act=lambda v=value: self.pick_player(system, int(v[7:]))))
                 elif value == 'controller-order':
                     rows.append(row('Join in order', f'Each player presses {self.shoulders()} together', act=self.open_order))
                 elif value == 'controller-auto':
@@ -2484,11 +2806,14 @@ class Shell(ConsoleEditor, ControlCenter, PeoplePages, ParentalPages, DrivePages
 
     def open_guide(self):
         """What every button does, in one list."""
-        from gamepad import PROFILES
+        from gamepad import ALONE, PROFILES, SWAPPED, leave_names
         ui = self.ui
         p = PROFILES[ui.profile]
-        south, east = (p['back'], p['accept']) if ui.profile == 'Nintendo' else (p['accept'], p['back'])
-        both = p['view'] + ' and ' + p['more']
+        alone = ui.profile in ALONE
+        if alone:  # its buttons go by their place, which a word cannot show: drawn
+            p = {name: key and f'«{key}»' for name, key in p.items()}
+        south, east = (p['back'], p['accept']) if ui.profile in SWAPPED else (p['accept'], p['back'])
+        both = ' and '.join(f'«{key}»' if alone else key for key in leave_names(ui.profile))
         twin = lambda name: ''.join(' / ' + side for side in self.twins(name))
         parts = [('', [('Select', p['accept']), ('Back', p['back']), ('Options', p['view'] + twin('Options')),
                        ('Quick Menu', p['more'] + twin('Quick Menu')), ('Apps', p['guide'] + twin('Apps')), ('Home', 'Hold ' + p['guide']),
@@ -2500,11 +2825,15 @@ class Shell(ConsoleEditor, ControlCenter, PeoplePages, ParentalPages, DrivePages
                  ('In desktop programs', [('Pointer', 'Left stick (press to drag)'), ('Scroll', 'Right stick'),
                                           ('Click / right click', p['accept'] + ' / left trigger'),
                                           ('Leave', p['guide'] + ', or hold ' + both)])]
-        if not ui.controllers.is_ps5(ui.active_pad):
+        if alone:  # one stick, no page buttons
+            parts = [(title, [(a, b) for a, b in pairs if a not in ('A page up or down', 'Move the cursor', 'Scroll')])
+                     for title, pairs in parts]
+            parts[-1] = (parts[-1][0], [('Pointer', 'Stick (press to drag)'), ('Click', p['accept']), *parts[-1][1][-1:]])
+        elif not ui.controllers.is_ps5(ui.active_pad):
             parts.append(('Back buttons', [('Set up L4 / R4', 'Back button + both sticks + − (L4) or + (R4), then Mapping')]))
         rows = [row('Detected', f'{ui.controller_name} · {ui.profile} layout', 'info')]
         for title, pairs in parts:
-            rows += [row(title, '', 'header')] + [row(a, b, 'info') for a, b in pairs]
+            rows += [row(title.translate({171: None, 187: None}), '', 'header')] + [row(a, b, 'info') for a, b in pairs]
         self.push('Button help', lambda: rows)
 
     def open_folder(self, start):
@@ -2597,6 +2926,11 @@ class Shell(ConsoleEditor, ControlCenter, PeoplePages, ParentalPages, DrivePages
             rows.append(row(mode_label(mode), kind='choice', act=lambda mode=mode: ui.launch.set_default(mode),
                             on=ui.launch.default == mode,
                             detail=MODES[mode][1] if mode else 'Choose when you press Play.'))
+        from gamepad import PROFILES
+        g = ui.guide
+        rows += [row('In a game', '', 'header'),
+                 row('Guide', 'On' if g.on else 'Off', 'toggle', act=g.switch, on=g.on,
+                     detail=f"New: {PROFILES[ui.profile]['guide']} in a game opens a panel at the right instead of Apps")]
         return rows + self.card_rows()
 
     def card_rows(self):
@@ -2780,9 +3114,16 @@ class Shell(ConsoleEditor, ControlCenter, PeoplePages, ParentalPages, DrivePages
         def step(d):
             self.sys.prefs['profile_match'] = modes[(modes.index(p.match) + d) % len(modes)]
             self.sys.save_prefs()
+
+        def rule(d):
+            rules = list(memory.RULES)
+            self.sys.prefs['memory_rule'] = rules[(rules.index(memory.rule(self.sys.prefs)) + d) % len(rules)]
+            self.sys.save_prefs()
         rows = [row('Performance profile', '', 'header'), strip, row('Graphics now', now, 'info'), *self.units_row(),
                 row('When a game needs another profile', profiles.MATCH[p.match], 'cycle', adjust=step,
                     detail='What its console needs is set under Consoles'),
+                row('When a game needs more memory than is free', memory.RULES[memory.rule(self.sys.prefs)], 'cycle', adjust=rule,
+                    detail='Omnix learns what each game takes while you play'),
                 row('Customize', '', 'header')]
         for name in profiles.IDS:
             rows.append(row(profiles.NAMES[name], p.summary(name) + (' · Changed' if p.changed(name) and name != 'custom'
@@ -2826,6 +3167,128 @@ class Shell(ConsoleEditor, ControlCenter, PeoplePages, ParentalPages, DrivePages
             self.sys.prefs.setdefault('profile_needs', {})[system] = ids[(ids.index(p.needed(system)) + d) % 3]
             self.sys.save_prefs()
         return row('Performance profile', profiles.NAMES[p.needed(system)], 'cycle', adjust=step)
+
+    pad_note = ''  # said once the game is opening
+
+    def pads_for(self, system, game=None):
+        """Who would play, and what their controllers lack: ({port: (controller, what most games use, what some use)},
+        automatic), or None where Omnix does not hand out the controllers."""
+        ui = self.ui
+        c = ui.controllers
+        backend = compatible_backend(system, game['path'], game.get('backend')) if game else None
+        adapter = adapter_for(system, backend) if game else c.backend(system)
+        values = console_preferences(system)
+        key = title_id(system, game) if game else None
+        saved = load_assignments().get(system, {})
+        if not adapter or saved.get('_native') and title_bindings(values, key) is None:
+            return None
+        lost = lambda pad: fits.missing(system, adapter, fits.has(pad.path), effective_bindings(values, key),
+                                        values.get('stick_dpad', False), game['name'] if game else '')
+        seats, automatic = fits.seats(c.connected, system, adapter, saved, ui.active_pad or '')
+        return {port: (pad, *self.not_on_switch(system, game, key, pad, lost(pad))) for port, pad in seats.items()}, automatic, lost
+
+    def not_on_switch(self, system, game, key, pad, lost):
+        """Nintendo's own controllers are themselves on the Switch and the Wii, not a pad with everything on it."""
+        kind = nintendo.kind(pad.path)
+        if system == 'switch' and kind in ('left', 'right', 'pair', 'pro'):
+            return ((), ()) if not game or self.ui.styles.takes(key, game['name'], kind) else (('kind',), ())
+        if system == 'wii' and kind in ('left', 'right'):  # a Wii Remote held sideways
+            return (), ('Nunchuk', 'pointer')
+        return lost
+
+    def pad_gate(self, system, game, go):
+        """Before a game starts: the keys of controllers that stay out of it, or None when it waits for an answer, because
+        a controller has too few buttons for this console. go(keys) starts it; go(None) looks again."""
+        ui, rule = self.ui, fits.rule(self.sys.prefs)
+        c, spec = ui.controllers, game.get('spec') or {}
+        saved = ui.storage.get(title_id(system, game))
+        self.pad_note = ''
+        if rule == 'off' or 'command' in spec or 'desktop' in spec or saved and saved[1].get('native'):
+            return ()
+        c.refresh()
+        found = self.pads_for(system, game)
+        if not found or not found[0]:
+            return ()
+        seats, automatic, lost = found
+        bad = {port: entry for port, entry in seats.items() if entry[1]}
+        console = ui.console_name(system)
+        if not bad:
+            some = next(((pad, less) for _, (pad, _, less) in sorted(seats.items()) if less), None)
+            if some:
+                self.pad_note = f'{some[0].name} has no {fits.words(some[1]).replace(" and ", " or ")}. Some games need that.'
+            return ()
+
+        def fit(pad):
+            key = title_id(system, game)
+            return not self.not_on_switch(system, game, key, pad, lost(pad))[0]
+        fitting = [pad for pad in c.connected if fit(pad)]
+        unfit = tuple(pad.key for pad in c.connected if pad not in fitting)
+        first = min(bad)
+        pad, less, _ = bad[first]
+        kind = nintendo.kind(pad.path)
+        if automatic and first != 1:  # whoever pressed Play can play; the others would only be in the way
+            names = fits.words([entry[0].name for entry in bad.values()])
+            self.pad_note = f'{names} {"stay" if len(bad) > 1 else "stays"} out of this game' + (
+                '.' if any(entry[1] == ('kind',) for entry in bad.values()) else f': not made for {console}.')
+            return unfit
+        wrong = less == ('kind',)
+        takes = ui.styles.of(title_id(system, game), game['name']) or set() if wrong else set()
+        singles = bool(takes) and takes <= fits.SINGLE
+        partner = next(iter(c.partners(pad.path)), None) if kind in ('left', 'right') and not singles else None
+        options = []
+        if partner:
+            options.append(('Put both Joy-Cons together', 'One controller with every button', 'join'))
+        if wrong and singles and kind == 'pair':
+            options.append(('Use the Joy-Cons apart', 'One for each player', 'split'))
+        if automatic and fitting:
+            options.append((f'Play with {fitting[0].name}', 'It becomes Player 1', 'other'))
+        elif not automatic:
+            if first != 1:
+                options.append((f'Play without {pad.name}', '', 'other'))
+            options.append(('Choose the players', '', 'players'))
+        home = ('Go back', '', 'back')
+        options = (options or [home]) + [('Check again', 'After you have connected another controller', 'again')] + (
+            [('Start anyway', 'The game may not accept it' if wrong else 'What is missing cannot be pressed', 'run')] if rule == 'ask' else []) + ([home] if options else [])
+
+        def answer(value):
+            if value == 'join':
+                c.join_with(pad.path, partner.path)
+            elif value == 'split':
+                c.split_pair(pad.path)
+            elif value == 'players':
+                ui.overlay = 'sysset'
+                self.cat = [name for name, _ in CATEGORIES].index('consoles')
+                self.load_category()
+                self.open_console(system)
+                return
+            if value != 'back':
+                go({'other': unfit, 'run': ()}.get(value))
+        if ui.overlay not in BASE_PAGES:
+            ui.overlay = self.page
+        self.pick(f'{pad.name} does not fit this game' if wrong else f'{pad.name} has too few buttons', id='controller for a game', options=options,
+                  current=None, done=answer, detail=('This game is played with one Joy-Con for each player.' if singles else
+                  'This game cannot be played with this kind of controller.' if wrong else
+                  f'{console} games also need {fits.words(less)}.') + (f' It is set as Player {first}.' if not automatic else ''))
+        return None
+
+    def memory_gate(self, system, game, key, go):
+        """Before a game starts: True when it must not, or waits for an answer, because it needs more memory than is free."""
+        rule, ui = memory.rule(self.sys.prefs), self.ui
+        found = ui.needs.missing(key, game.get('backend')) if rule != 'off' else None
+        if not found:
+            return False
+        gb = lambda x: f'{x:.1f}'.removesuffix('.0') + ' GB'
+        free, need = found
+        graphics = memory.graphics() or 0
+        if ui.overlay not in BASE_PAGES:
+            ui.overlay = self.page
+        self.pick('Not enough memory for this game', id='memory for a game', options=[
+            ('Go back', '', 'back'), ('Start anyway', 'It may close by itself', 'run') if rule == 'ask' else
+            ('Check again', 'After you have closed something else', 'again')], current=None,
+            done=lambda v: go(v == 'run') if v != 'back' else None,
+            detail=f'It needs about {gb(need)} of free memory, and {gb(free)} is free.' + (
+                f' {gb(graphics)} is set aside for graphics in the BIOS. 512 MB there leaves the most for games.' if graphics > 1 else ' You can change this rule under Performance.' if rule == 'stop' else ''))
+        return True
 
     def profile_gate(self, system, game, go):
         """Before a game starts: True when it has to wait for an answer about the performance profile."""
@@ -3255,7 +3718,8 @@ class Shell(ConsoleEditor, ControlCenter, PeoplePages, ParentalPages, DrivePages
     def rows_updates(self):
         ui, s = self.ui, self.sys
         u = s.update
-        rows = [row('Installed version', u['version'] or '…', 'info'), ]
+        rows = self.rows_omnix_updates(row, MAJOR) + [row('Bazzite, the system under Omnix', '', 'header')]
+        rows += [row('Installed version', u['version'] or '…', 'info')]
         if u['staged']:
             rows.append(row('Ready to install', f"{u['staged']} · Restart to finish", 'info'))
             rows.append(row('Restart now', act=lambda: self.power('reboot'), do='Restart', hold=MAJOR, id='power.restart'))
@@ -3270,8 +3734,10 @@ class Shell(ConsoleEditor, ControlCenter, PeoplePages, ParentalPages, DrivePages
         rows = [row('System name', name, act=lambda: self.keyboard('System name', name, on_done=self.sys.set_hostname,
                                                                    hint='Letters, numbers and hyphens'))]
         u = self.sys.update
-        return rows + [row('Updates', f"{u['staged']} is ready" if u['staged'] else u['version'], act=lambda: self.open_sub('updates')),
+        return rows + [row('Updates', f"{u['staged']} is ready" if u['staged'] else self.update_words()[0] if self.news else u['version'], act=lambda: self.open_sub('updates')),
                        row('Date & time', self.clock('%a %b %-d  %H:%M'), act=lambda: self.open_sub('time')),
+                       row('Linux notifications', 'On' if self.sys.prefs.get('linux_notices') else 'Off', 'toggle', self.sys.toggle_notices,
+                           on=bool(self.sys.prefs.get('linux_notices')), detail='Pop-ups from the desktop and its programs'),
                        row('Desktop tools', 'Terminal, disks, firewall and more', act=lambda: self.open_sub('tools')),
                        row('About Omnix', f'OMNIX {brand.MODEL}', act=self.open_about)]
 
@@ -3525,8 +3991,8 @@ class Shell(ConsoleEditor, ControlCenter, PeoplePages, ParentalPages, DrivePages
             try:
                 job()
                 text = done_text
-            except (OSError, ValueError) as error:
-                text = 'Could not finish: ' + str(error)
+            except Exception as error:  # whatever went wrong: 'Working…' must not stay
+                text = 'Could not finish: ' + (str(error) or type(error).__name__)
             GLib.idle_add(finish, text)
 
         def finish(text):
@@ -3806,6 +4272,8 @@ class Shell(ConsoleEditor, ControlCenter, PeoplePages, ParentalPages, DrivePages
             self.finder['focus'] = 'keys'
             self.finder['entry'].cursor = value
             ui.press()
+        elif kind == 'guide':
+            ui.guide.click(value)
         elif kind == 'quick':
             self.quick_item = value
             self.quick_adjust = False

@@ -215,8 +215,29 @@ Game cards, covers and ESRB ratings come from the LaunchBox Games Database and p
 
 ## Update
 
+**Control Panel › System › Updates** gets updates of Omnix and lets you choose which kinds you want:
+
+| Track | Brings | At first |
+|---|---|---|
+| Security updates | Closes holes in Omnix | On |
+| Patches | Repairs | On |
+| Controller updates | Support, feel and connection of controllers | On |
+| Drivers | Graphics, clock, wake and other hardware parts | On |
+| New features | Finished new parts of Omnix | On |
+| Emulators | Starting games, emulator settings, the library | On |
+| System image | A new Bazzite under Omnix (only on the OMNIX OS image) | On |
+| Experimental features | Unfinished things to try. They can break | Off |
+
+An update that is built on one from another track brings that one along, and the page says so. Every update is signed by this repository's
+workflow and checked before anything is written. **Undo the last installation** goes back one step, and a launcher that does not start after an
+update goes back by itself. In a terminal: `/usr/libexec/omnix/omnix-update status`. More: [docs/UPDATES.md](docs/UPDATES.md).
+
+On plain Bazzite with the launcher in the home folder, run `sudo scripts/install-updater.sh` once, then `scripts/install-updater.sh`.
+
+### The whole image, by hand
+
 The image is fixed to one tested Bazzite version, because the 40-unit driver fits exactly one kernel. **Bazzite's automatic updates do
-not update Omnix.** New versions, including security fixes, come through this repository:
+not update Omnix.** To build a newer one yourself:
 
 ```bash
 cd omnix-os

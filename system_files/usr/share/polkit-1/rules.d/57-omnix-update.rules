@@ -1,0 +1,12 @@
+// Omnix installs its updates without a password prompt of its own. An administrator who sits at the console may run this one
+// helper without a password. It takes no files from the caller: it fetches the list of updates itself and installs only what
+// the Omnix repository signed. Other users, and logins over the network, are still asked.
+polkit.addRule(function(action, subject) {
+    var program = action.lookup("program");
+    if (action.id == "org.freedesktop.policykit.exec" &&
+        (program == "/usr/libexec/omnix/omnix-update" || program == "/usr/local/libexec/omnix/omnix-update" ||
+         program == "/var/usrlocal/libexec/omnix/omnix-update") &&
+        subject.isInGroup("wheel") && subject.local && subject.active) {
+        return polkit.Result.YES;
+    }
+});

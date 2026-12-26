@@ -30,6 +30,8 @@ t "Bluetooth listens often" grep -qx FastConnectable=true /etc/bluetooth/main.co
 t "user units are correct" env XDG_RUNTIME_DIR="$(mktemp -d)" HOME=/tmp systemd-analyze --user verify /usr/lib/systemd/user/omnix-{seed,display-wake}.service
 t "menu entry is correct" desktop-file-validate /usr/share/applications/net.omnix.Console.desktop
 t "the launcher compiles" python3 -c 'import ast,glob; [ast.parse(open(f).read()) for f in glob.glob("/usr/share/omnix/launcher/console/*.py")]'
+t "the updater runs and knows what the image has" bash -c 'python3 -I /usr/libexec/omnix/omnix-update --help && jq -e ".updates > 0" /usr/share/omnix/release.json'
+t "the updater can check signatures" test -x /usr/bin/cosign
 t "omnixctl runs" omnixctl status --json
 t "this build machine gets no hardware profile" bash -c 'omnixctl profile apply ox-01 --confirm-board; [[ $? == 3 ]]'
 t "no private keys" no grep -rIlE -- '-----BEGIN (RSA |EC |OPENSSH |ENCRYPTED )?(SIGSTORE )?PRIVATE KEY' /usr/share/omnix /usr/lib/omnix /etc/pki/containers

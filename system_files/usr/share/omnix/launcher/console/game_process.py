@@ -77,6 +77,68 @@ def exited(process, timeout):
         return False
 
 
+def identity(pid):
+    """(pid, when it started): the same number given to a later process does not match."""
+    try:
+        with open(f'/proc/{pid}/stat') as f:
+            return pid, int(f.read().rsplit(')', 1)[1].split()[19])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def still(process, ident):
+    """Whether this is the very process that was started, and it still runs."""
+    return process.poll() is None and ident is not None and identity(process.pid) == ident
+
+
+def request_close(process, ident, window):
+    """What the close button of the window does, and nothing else. True when the window was asked."""
+    if not window or not still(process, ident) or not owns_window(process, window):
+        return False
+    try:
+        return subprocess.run(['wmctrl', '-ic', window], timeout=2, check=False).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def session_of(leader):
+    """Every process of the session the launcher started, also those that made a group of their own."""
+    found = []
+    for name in os.listdir('/proc'):
+        if name.isdecimal():
+            try:
+                if os.getsid(int(name)) == leader:
+                    found.append(int(name))
+            except OSError:
+                pass
+    return found
+
+
+def force(process, ident, *, timeout=4):
+    """End this game without its consent: only what the launcher itself started, checked again before each signal."""
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        if process.poll() is not None:
+            return True
+        if not still(process, ident):
+            return False
+        others = [pid for pid in session_of(process.pid) if pid != process.pid]
+        try:
+            os.killpg(process.pid, sig)
+        except ProcessLookupError:
+            pass
+        gone = exited(process, timeout)
+        if sig == signal.SIGKILL:  # what left the group lives on after its leader
+            for pid in others:
+                try:
+                    if os.getsid(pid) == process.pid:
+                        os.kill(pid, sig)
+                except OSError:
+                    pass
+        if gone:
+            return True
+    return False
+
+
 def stop(process, window=None, *, timeout=4):
     """Try the normal window close before signalling the game's private group."""
     if process.poll() is not None:

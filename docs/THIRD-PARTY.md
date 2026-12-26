@@ -16,6 +16,9 @@
 If you give a finished image to others, you also give them the compiled graphics module. The GPL then requires that you offer its source: the
 kernel commit and the patch in `locks/inputs.json`, with `build_files/build-gpu-module.sh`.
 
+The 3D shapes of the Switch controllers come from *3D Controller Overlay* by Larf (MIT). The license is in
+`system_files/usr/share/omnix/launcher/console/padnx_models.py`.
+
 Games, console firmware, keys and emulators are not part of Omnix. `omnix-emulators` installs emulators from Flathub at your request.
 The names of consoles, companies and controllers belong to their owners and are used only to say what works with what.
 

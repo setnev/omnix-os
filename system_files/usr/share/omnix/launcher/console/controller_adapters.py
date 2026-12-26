@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 import json
+import os
 from pathlib import Path
 import re
 import tomllib
@@ -20,7 +21,9 @@ CEMU_MOTION = ('<controller><api>DSUController</api><uuid>{slot}</uuid><display_
 
 HOME = Path.home()
 RETRODECK = HOME / '.var/app/net.retrodeck.retrodeck/config'
-RYUJINX = HOME / '.var/app/io.github.ryubing.Ryujinx/config/Ryujinx'
+# Flathub renamed Ryujinx to app.ryujinx.Ryujinx (Dec 2026) and left the old folder as a link; the old name for older installs
+RYUJINX = next((p for p in (HOME / '.var/app/app.ryujinx.Ryujinx/config/Ryujinx', HOME / '.var/app/io.github.ryubing.Ryujinx/config/Ryujinx')
+                if p.exists()), HOME / '.var/app/app.ryujinx.Ryujinx/config/Ryujinx')
 SUPER_MARIO_PARTY_ID = '010036b0034e4000'
 
 SWITCH_LEFT = {
@@ -55,6 +58,50 @@ def switch_default():
     }
 
 
+# What a Switch controller is in Ryujinx: the same as in the player's hands
+SWITCH_TYPES = {'pair': 'JoyconPair', 'left': 'JoyconLeft', 'right': 'JoyconRight', 'pro': 'ProController',
+                'retro': 'ProController'}
+TAKES = 'OMNIX_SWITCH_TAKES'  # the types that the game accepts, as far as it is known (fits.Styles)
+# A whole controller in a game for single Joy-Cons: a Joy-Con (R) held sideways, its buttons where they lie on that
+SOLO = {'right_joycon': {'button_plus': 'Start', 'button_r': 'LeftTrigger', 'button_zr': 'RightTrigger',
+                         'button_sl': 'LeftShoulder', 'button_sr': 'RightShoulder',
+                         'button_a': 'A', 'button_b': 'X', 'button_x': 'B', 'button_y': 'Y'},
+        'right_joycon_stick': switch_stick('Left')}
+
+
+def play_as(kind, takes):
+    """What a controller is in a Switch game that accepts these types (empty: not known), or None when it cannot be played
+    with it. kind: that of nintendo.py; everything else is a whole controller, which can stand in for the others."""
+    ways = {'left': ('JoyconLeft',), 'right': ('JoyconRight',), 'pair': ('JoyconPair', 'ProController')}.get(
+        kind, ('ProController', 'JoyconPair', 'JoyconRight'))
+    return next((way for way in ways if way in takes), None) if takes else ways[0]
+
+
+# A Joy-Con alone comes upright from the bridge (nintendo.alone_upright): SL and SR sit on the other side's buttons
+ALONE = {
+    'left': {'left_joycon': {**SWITCH_LEFT, 'button_sl': 'RightShoulder', 'button_sr': 'RightTrigger'}},
+    'right': {'right_joycon': {**SWITCH_RIGHT, 'button_sl': 'LeftShoulder', 'button_sr': 'LeftTrigger'}},
+    'pair': {'left_joycon': {**SWITCH_LEFT, 'button_sl': 'Unbound', 'button_sr': 'Unbound'},
+             'right_joycon': {**SWITCH_RIGHT, 'button_sl': 'Unbound', 'button_sr': 'Unbound'}},
+}
+
+
+def switch_controller(value, pad):
+    """A Switch controller as itself: its own type, its own buttons, and the motion of each Joy-Con."""
+    value['controller_type'] = SWITCH_TYPES[pad.kind]
+    for part, buttons in ALONE.get(pad.kind, {}).items():
+        value[part] = dict(buttons)
+    value['left_joycon_stick'] = switch_stick('Left')
+    value['right_joycon_stick'] = switch_stick('Right')
+    if pad.slot is not None:
+        pair = pad.kind == 'pair'
+        value['motion'] = {'motion_backend': 'CemuHook', 'slot': pad.alt_slot if pair and pad.alt_slot is not None else pad.slot,
+                           'alt_slot': pad.slot, 'mirror_input': pair and pad.alt_slot is None,
+                           'dsu_server_host': '127.0.0.1', 'dsu_server_port': MOTION_PORT, 'sensitivity': 100,
+                           'gyro_deadzone': 1, 'enable_motion': True}
+    return value
+
+
 def ryujinx_id(guid):
     # Ryujinx removes SDL's mapping CRC and formats the remaining bytes as a .NET Guid.
     raw = bytearray.fromhex(guid)
@@ -62,8 +109,14 @@ def ryujinx_id(guid):
     return '0-' + str(uuid.UUID(bytes_le=bytes(raw)))
 
 
-def switch_inputs(existing, players, game_profile=False):
+def left_over(entry):
+    """An entry that Omnix wrote for a Joy-Con and that stayed there: it must not decide what the next controller is."""
+    return bool(entry) and str(entry.get('name', '')).startswith('Omnix Player') and entry.get('controller_type') != 'ProController'
+
+
+def switch_inputs(existing, players, game_profile=False, takes=()):
     indexed = {x.get('player_index'): x for x in existing if isinstance(x, dict)}
+    indexed = {port: entry for port, entry in indexed.items() if not left_over(entry)}
     primary = indexed.get('Player1', {})
     shared_joycon = primary if (game_profile and primary.get('controller_type') in
                                 {'JoyconLeft', 'JoyconRight'}) else None
@@ -78,10 +131,18 @@ def switch_inputs(existing, players, game_profile=False):
         value.update(id=ryujinx_id(pad.guid), name=f'{pad.name} (0)', player_index=player)
         if pad.rumble:
             value['rumble'] = {'strong_rumble': 1, 'weak_rumble': 1, **(value.get('rumble') or {}), 'enable_rumble': True}
-        if pad.motion is not None:
+        kind = getattr(pad, 'kind', '')
+        if kind in SWITCH_TYPES:
+            value = switch_controller(value, pad)
+        elif pad.motion is not None:
             value['motion'] = {'motion_backend': 'CemuHook', 'slot': port - 1, 'alt_slot': port - 1, 'mirror_input': False,
                                'dsu_server_host': '127.0.0.1', 'dsu_server_port': MOTION_PORT, 'sensitivity': 100,
                                'gyro_deadzone': 1, 'enable_motion': True}
+        way = play_as(kind, takes)
+        if takes and way and kind not in ('left', 'right') and value['controller_type'] not in takes:
+            value['controller_type'] = way
+            if way == 'JoyconRight':
+                value.update(deepcopy(SOLO))
         result.append(value)
     return result
 
@@ -90,13 +151,14 @@ def ryujinx(settings, players, system):
     profiles = [RYUJINX / 'Config.json', *sorted((RYUJINX / 'games').glob('*/Config.json'))]
     if not profiles[0].is_file():
         raise OSError('Ryujinx has to be opened once before assigning controllers.')
+    takes = tuple(filter(None, os.environ.get(TAKES, '').split(',')))
     for path in profiles:
         original = json.loads(path.read_text())
         prior = original.get('input_config', [])
         if path != profiles[0] and original.get('use_input_global_config'):
             # This game's settings already inherit its controller layout.
             continue
-        inputs = switch_inputs(prior, players, game_profile=path != profiles[0])
+        inputs = switch_inputs(prior, players, game_profile=path != profiles[0], takes=takes)
         if path.parent.name.casefold() == SUPER_MARIO_PARTY_ID:
             for profile in inputs:
                 buttons = profile.get('right_joycon', {})
@@ -184,10 +246,58 @@ def dolphin(settings, players, system):
                                                            'Yaw Right'))):
                         sensor = 'Accel' if group == 'IMUAccelerometer' else 'Gyro'
                         fields.update({f'{group}/{name}': f'`{device}:{sensor} {name}`' for name in names})
+            if pad and getattr(pad, 'kind', ''):
+                fields.update(wii_remote(pad))
         elif pad and 'Buttons/A' not in body:
             body = document['GCPad1']
         changes[section] = set_keys(body, fields)
     settings.change(path, 'sections', changes)
+
+
+# The player pad's buttons as Dolphin names them. evdev calls the button on the left NORTH and the one on top WEST.
+SOUTH, EAST, LEFT, TOP = '`SOUTH`', '`EAST`', '`NORTH`', '`WEST`'
+ZL, ZR = '`Full Axis 2+`', '`Full Axis 5+`'
+IMU = (('IMUAccelerometer', 'Accel', ('Up', 'Down', 'Left', 'Right', 'Forward', 'Backward')),
+       ('IMUGyroscope', 'Gyro', ('Pitch Up', 'Pitch Down', 'Roll Left', 'Roll Right', 'Yaw Left', 'Yaw Right')))
+
+
+def wii_remote(pad):
+    """A Switch controller as the Wii's own: two Joy-Cons or a Pro Controller are a Wii Remote and Nunchuk, pointing with
+    the right Joy-Con's (or the Pro Controller's) gyroscope; one Joy-Con alone is a Wii Remote held sideways."""
+    dpad = {'D-Pad/Up': '`Axis 7-`', 'D-Pad/Down': '`Axis 7+`', 'D-Pad/Left': '`Axis 6-`', 'D-Pad/Right': '`Axis 6+`'}
+    moving = pad.motion is not None
+    if pad.kind in ('left', 'right'):
+        fields = {'Extension': 'None', 'Options/Sideways Wiimote': 'True', 'Options/Upright Wiimote': 'False',
+                  'Buttons/1': SOUTH, 'Buttons/2': EAST, 'Buttons/A': TOP, 'Buttons/B': f'{LEFT} | `TR`',
+                  'Buttons/-': '`TL`', 'Buttons/+': '`START`', 'Buttons/Home': '`THUMBL`',
+                  'D-Pad/Up': '`Axis 1-` | `Axis 7-`', 'D-Pad/Down': '`Axis 1+` | `Axis 7+`',
+                  'D-Pad/Left': '`Axis 0-` | `Axis 6-`', 'D-Pad/Right': '`Axis 0+` | `Axis 6+`',
+                  'IMUIR/Enabled': 'False', 'Shake/X': '', 'Shake/Y': '', 'Shake/Z': '',
+                  **{f'Tilt/{side}': '' for side in ('Forward', 'Backward', 'Left', 'Right')}}
+    else:
+        fields = {'Extension': 'Nunchuk', 'Options/Sideways Wiimote': 'False', 'Options/Upright Wiimote': 'False',
+                  'Buttons/A': EAST, 'Buttons/B': f'{ZR} | {SOUTH}', 'Buttons/1': LEFT, 'Buttons/2': TOP,
+                  'Buttons/-': '`SELECT`', 'Buttons/+': '`START`', 'Buttons/Home': '`THUMBR`', **dpad,
+                  'Shake/X': '`TR`', 'Shake/Y': '`TR`', 'Shake/Z': '`TR`',
+                  'Nunchuk/Buttons/C': '`TL`', 'Nunchuk/Buttons/Z': ZL,
+                  'Nunchuk/Stick/Up': '`Axis 1-`', 'Nunchuk/Stick/Down': '`Axis 1+`',
+                  'Nunchuk/Stick/Left': '`Axis 0-`', 'Nunchuk/Stick/Right': '`Axis 0+`',
+                  'Nunchuk/Shake/X': '`THUMBL`', 'Nunchuk/Shake/Y': '`THUMBL`', 'Nunchuk/Shake/Z': '`THUMBL`',
+                  **{f'Tilt/{side}': '' for side in ('Forward', 'Backward', 'Left', 'Right')}}
+        if moving:
+            # point with the gyroscope; Left stick in recentres it
+            fields.update({'IMUIR/Enabled': 'True', 'IMUIR/Recenter': '`THUMBL`', 'Nunchuk/Shake/X': '',
+                           'Nunchuk/Shake/Y': '', 'Nunchuk/Shake/Z': '',
+                           **{f'IR/{side}': '' for side in ('Up', 'Down', 'Left', 'Right')}})
+        if pad.alt_motion is not None:
+            device = f'DSUClient/{pad.alt_motion}/{MOTION_NAME}'
+            fields.update({f'Nunchuk/IMUAccelerometer/{name}': f'`{device}:Accel {name}`'
+                           for name in IMU[0][2]})
+    if moving:
+        device = f'DSUClient/{pad.motion}/{MOTION_NAME}'
+        for group, sensor, names in IMU:
+            fields.update({f'{group}/{name}': f'`{device}:{sensor} {name}`' for name in names})
+    return fields
 
 
 def sony_pads(settings, players, system):

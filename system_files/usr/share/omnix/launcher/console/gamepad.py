@@ -7,7 +7,11 @@ from pathlib import Path
 from evdev import InputDevice, ecodes as E, list_devices
 from gi.repository import GLib
 import dualsense
-from controller_slots import is_virtual
+import nintendo
+import timing
+from controller_slots import is_player_pad,is_virtual,scan_controllers
+from guide_input import GIVE,neutral
+from presses import HATS,Steps,held
 
 # The same over Bluetooth, where some pads (8BitDo, many Android ones) have the right stick on Z/RZ and the triggers on gas/brake
 BT_AXES=(E.ABS_X,E.ABS_Y,E.ABS_Z,E.ABS_RZ,E.ABS_BRAKE,E.ABS_GAS)
@@ -22,7 +26,20 @@ PROFILES={
  'Nintendo':dict(accept='A',back='B',more='+',guide='Home',alt='Y',consoles='X',shoulder='L / R',page='ZL / ZR',view='−'),
  # 8BitDo Ultimate 2C: reports as an Xbox pad but is printed − / + / a heart
  '8BitDo':dict(accept='A',back='B',more='+',guide='Heart',alt='X',consoles='Y',shoulder='LB / RB',page='LT / RT',view='−'),
- 'Gamepad':dict(accept='South',back='East',more='Start',guide='Guide',alt='West',consoles='North',shoulder='L / R',page='LT / RT',view='Select')}
+ 'Gamepad':dict(accept='South',back='East',more='Start',guide='Guide',alt='West',consoles='North',shoulder='L / R',page='LT / RT',view='Select'),
+ # One Joy-Con, held sideways: what is printed on its four buttons is on its side (and arrows on the left one), so they go by
+ # their place, as on the Switch itself. Only what it has: no page buttons, and Options on its L or R.
+ 'Joy-Con (L)':dict(accept='East',back='South',more='−',guide='Capture',alt='West',consoles='North',shoulder='SL / SR',page='',view='L'),
+ 'Joy-Con (R)':dict(accept='East',back='South',more='+',guide='Home',alt='West',consoles='North',shoulder='SL / SR',page='',view='R')}
+ALONE=('Joy-Con (L)','Joy-Con (R)')
+SWAPPED=('Nintendo',*ALONE)  # select is the button at the right, back the one at the bottom
+def leave_combo(profile):
+    """The two buttons that leave a game or the full-screen view when held: − and +. A Joy-Con alone: − and Capture, or + and
+    Home; never L and −, which after 3 s starts the Joy-Con's own vibration test, where most of its buttons are off."""
+    return frozenset({5,6} if profile in ALONE else {4,6})
+def leave_names(profile):
+    p=PROFILES[profile]
+    return (p['more'],p['guide']) if profile in ALONE else (p['view'],p['more'])
 RAW=[E.BTN_SOUTH,E.BTN_EAST,E.BTN_NORTH,E.BTN_WEST,E.BTN_SELECT,E.BTN_MODE,E.BTN_START,E.BTN_THUMBL,E.BTN_THUMBR,E.BTN_TL,E.BTN_TR,E.BTN_DPAD_UP,E.BTN_DPAD_DOWN,E.BTN_DPAD_LEFT,E.BTN_DPAD_RIGHT]
 AXES=(E.ABS_X,E.ABS_Y,E.ABS_RX,E.ABS_RY,E.ABS_Z,E.ABS_RZ)
 
@@ -47,6 +64,21 @@ PS5_BUTTONS={dualsense.TOUCH:'press',dualsense.MUTE:'mute',dualsense.FN1:'fn1',d
 PS5_ACTIONS={'press':{'Select':'play',**PADDLE_ACTIONS},'mute':{'Microphone':None,**PADDLE_ACTIONS},
              'fn1':PADDLE_ACTIONS,'fn2':PADDLE_ACTIONS}
 
+# The pages that show a controller as it is used: 'trying' is its own page, 'testing' its Sensitivity page, '-value' while a value
+# on it is being changed. Trying the controller out must not lead away from there: shoulder buttons, triggers and pressed sticks
+# only show. The stick still goes up and down on the first page. On the second it is what is being tested: there the D-pad moves the
+# menu, or SL and SR of a Joy-Con alone, which has none.
+TRYING=('trying','trying-value','testing','testing-value')
+ONLY_SHOWN={7,8,9,10}
+def pushes(mode):
+    """The ways in which a push of the stick, or a swipe, moves the menu."""
+    return {'trying':('up','down'),'testing':(),'testing-value':(),'settings':()}.get(mode,('up','down','left','right'))
+def has_dpad(profile,path):
+    if profile in ALONE: return False
+    import fits  # which needs this module
+    there=fits.has(path) if path else None
+    return there is None or set(fits.DIRECTIONS)<=there
+
 def decode_paddles(pressed):
     for combo,virtual in PADDLE_COMBOS:
         if combo<=pressed: pressed=(pressed-combo)|{virtual}
@@ -68,6 +100,12 @@ def event_path(path,hidraw=Path('/sys/class/hidraw')):
         if (event/'device/capabilities/abs').is_file() and (event/'device/capabilities/abs').read_text().strip()!='0': return '/dev/input/'+event.name
     return path
 
+MAPPINGS={}  # event path -> SDL's description of the controller there: which buttons and sticks it has
+
+class ButtonEvent(C.Structure):  # SDL_ControllerButtonEvent, as large as any SDL_Event
+    _fields_=[('type',C.c_uint32),('time',C.c_uint32),('which',C.c_int32),('button',C.c_uint8),('state',C.c_uint8),('rest',C.c_uint8*42)]
+BUTTON_DOWN,BUTTON_UP=0x651,0x652
+
 class SDL:
     def __init__(self):
         self.lib=C.CDLL(ctypes.util.find_library('SDL2-2.0') or 'libSDL2-2.0.so.0')
@@ -80,7 +118,9 @@ class SDL:
               'SDL_GameControllerGetVendor':(C.c_uint16,C.c_void_p),'SDL_GameControllerPath':(C.c_char_p,C.c_void_p),
               'SDL_GameControllerGetProduct':(C.c_uint16,C.c_void_p),
               'SDL_GameControllerGetButton':(C.c_uint8,C.c_void_p,C.c_int),'SDL_GameControllerGetAxis':(C.c_int16,C.c_void_p,C.c_int),
-              'SDL_SetHint':(C.c_int,C.c_char_p,C.c_char_p),'SDL_EventState':(C.c_uint8,C.c_uint32,C.c_int)}
+              'SDL_GameControllerMapping':(C.c_void_p,C.c_void_p),'SDL_free':(None,C.c_void_p),
+              'SDL_SetHint':(C.c_int,C.c_char_p,C.c_char_p),'SDL_EventState':(C.c_uint8,C.c_uint32,C.c_int),
+              'SDL_PeepEvents':(C.c_int,C.c_void_p,C.c_int,C.c_int,C.c_uint32,C.c_uint32),'SDL_FlushEvents':(None,C.c_uint32,C.c_uint32)}
         for name,(result,*args) in defs.items():
             fn=getattr(self.lib,name);fn.restype=result;fn.argtypes=args
         self.lib.SDL_SetHint(b'SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS',b'1')
@@ -92,12 +132,18 @@ class SDL:
         self.lib.SDL_SetHint(b'SDL_NO_SIGNAL_HANDLERS',b'1')
         self.lib.SDL_SetHint(b'SDL_GAMECONTROLLER_USE_BUTTON_LABELS',b'0')
         if self.lib.SDL_InitSubSystem(0x2000): raise OSError('SDL gamepad initialization failed')
-        # Poll state rather than filling the SDL application event queue.
-        for event in range(0x600,0x660): self.lib.SDL_EventState(event,0)
-        self.handles={}
+        # Sticks and triggers are asked for, which keeps SDL's queue of events short. Of the buttons every step counts; SDL makes
+        # those of a controller from the ones of its joystick: buttons, hats, and axes for a D-pad or trigger that is one.
+        for event in range(0x600,0x660): self.lib.SDL_EventState(event,int(event in (0x600,0x602,0x603,0x604,BUTTON_DOWN,BUTTON_UP)))
+        self.handles={};self.steps={};self.events=(ButtonEvent*32)()
 
     def update(self):
-        self.lib.SDL_PumpEvents();self.lib.SDL_GameControllerUpdate()
+        self.lib.SDL_PumpEvents();self.lib.SDL_GameControllerUpdate();now=time.monotonic()
+        while (n:=self.lib.SDL_PeepEvents(self.events,32,2,BUTTON_DOWN,BUTTON_UP))>0:  # 2: take them out of the queue
+            for e in self.events[:n]:
+                if handle:=self.handles.get(e.which): self.steps.setdefault(handle,Steps()).heard(e.button,e.type==BUTTON_DOWN,now)
+            if n<32: break
+        self.lib.SDL_FlushEvents(0x600,0x65f)
     def devices(self):
         lib=self.lib; found={}
         for i in range(lib.SDL_NumJoysticks()):
@@ -108,19 +154,22 @@ class SDL:
                 lib.SDL_GameControllerClose(self.handles.pop(ident))
             h=self.handles.get(ident) or lib.SDL_GameControllerOpen(i)
             if not h: continue
-            self.handles[ident]=h
+            new=self.handles.get(ident)!=h;self.handles[ident]=h
             name=(lib.SDL_GameControllerName(h) or b'Controller').decode(errors='replace')
             path=event_path((lib.SDL_GameControllerPath(h) or b'').decode())
             vendor=lib.SDL_GameControllerGetVendor(h)
+            if new and (text:=lib.SDL_GameControllerMapping(h)): MAPPINGS[path]=C.string_at(text).decode(errors='replace');lib.SDL_free(text)
             found[ident]=(name,family(name,lib.SDL_GameControllerGetType(h),vendor),vendor,path,h)
         for ident in set(self.handles)-set(found): lib.SDL_GameControllerClose(self.handles.pop(ident))
+        for handle in set(self.steps)-set(self.handles.values()): del self.steps[handle]
+        for path in set(MAPPINGS)-{d[3] for d in found.values()}: MAPPINGS.pop(path,None)
         return found
     def close(self):
         for handle in self.handles.values(): self.lib.SDL_GameControllerClose(handle)
         self.handles.clear()
         self.lib.SDL_QuitSubSystem(0x2000)
     def sample(self,h):
-        raw={i for i in range(20) if self.lib.SDL_GameControllerGetButton(h,i)}
+        raw=self.steps.setdefault(h,Steps()).look({i for i in range(20) if self.lib.SDL_GameControllerGetButton(h,i)},time.monotonic())
         buttons={i for i in raw if i<15}
         # Real back paddles (Elite, DualSense Edge, 8BitDo over Bluetooth): SDL 17 = upper left, 16 = upper right
         if 17 in raw: buttons.add(L4)
@@ -138,6 +187,10 @@ class Router:
     def announce(self,ident,name,profile,path=None):
         if self.profile!=(ident,name,profile):
             self.profile=(ident,name,profile);self.send(('profile',profile,name,path))
+    def mute(self,ident,pressed,axes):
+        """A pad that nobody listens to now: remember what is down, so that it does not count as a press later."""
+        state=self.state.setdefault(ident,{'pressed':set(),'repeat':{},'chord':None,'used':False,'guide':0})
+        state.update(pressed=decode_paddles(pressed),axes=axes,chord=None,used=True,guide=0);state['repeat'].clear()
     def sample(self,ident,name,profile,pressed,axes,mode,now,path=None,extra=()):
         pressed=decode_paddles(pressed)
         state=self.state.setdefault(ident,{'pressed':set(),'repeat':{},'chord':None,'used':False,'guide':0})
@@ -147,9 +200,14 @@ class Router:
             i for i,v in ((13,-axes[0]),(14,axes[0]),(11,-axes[1]),(12,axes[1])) if v>.53}
         if path and shown!=state.get('shown',frozenset()):
             state['shown']=shown;self.send(('buttons',path,shown))
-        nav=mode not in ('settings','keyboard')
+        if profile in ALONE:  # after 3 s of these two a Joy-Con stops telling about most of its buttons
+            if {4,6}<=before and not {4,6}&pressed and 2.8<=now-state.get('both',now)<=3.4:
+                self.send(('joycon-asleep','L and −' if profile=='Joy-Con (L)' else 'R and +'))
+            if not {4,6}<=pressed: state.pop('both',None)
+            else: state.setdefault('both',now)
+        trying=mode in TRYING
         actions={0:'play',1:'back',2:'steam',3:'consoles',7:'stick',8:'right-stick',9:'previous',10:'next',11:'up',12:'down',13:'left',14:'right'}
-        if profile=='Nintendo': actions.update({0:'back',1:'play'})
+        if profile in SWAPPED: actions.update({0:'back',1:'play'})
         previous_axes=state.get('axes',axes)
         state['axes']=axes
         if mode not in ('assignment','mapping-input','padview'):
@@ -167,7 +225,7 @@ class Router:
         if self.profile and self.profile[0]!=ident:
             state['repeat'].clear()
             return
-        if mode in ('mapping','mapping-input','padview'):
+        if trying or mode in ('mapping','mapping-input','padview'):
             snapshot = (frozenset(pressed), *(round(value * 12) for value in axes), extra)
             if snapshot != state.get('mapping-snapshot') or mode != state.get('mode'):
                 self.send(('controller-state',name,profile,path,
@@ -175,6 +233,15 @@ class Router:
                 state['mapping-snapshot'] = snapshot
         previous_mode = state.get('mode')
         state['mode'] = mode
+        # What is still pushed or pulled when a page for trying out opens or closes was meant for the page before: it moves the menu
+        # again once it was let go.
+        if previous_mode not in (None,mode) and (trying or 'padview' in (previous_mode,mode) or previous_mode in TRYING):
+            state['held-over']={'stick','triggers','sides'}
+        over=state.setdefault('held-over',set())
+        if over: over-={what for what,rest in (('stick',max(map(abs,axes[:2]))<.45),('triggers',max(axes[4:])<.45),('sides',not {9,10}&pressed)) if rest}
+        if mode.startswith('testing') and previous_mode!=mode: state['dpad']=has_dpad(profile,path)
+        leave=leave_combo(profile)
+        if previous_mode=='padview'!=mode and leave<=pressed: state['chord']=float('inf')  # the hold that left the view is used up
         if mode=='padview':  # full-screen controller view: show everything, act on nothing
             state['repeat'].clear();state['guide']=0;state['chord']=None;state['used']=True
             return
@@ -183,12 +250,12 @@ class Router:
             if 5 in down: state['guide'] = now
             if 5 not in pressed:
                 state['guide'] = 0
-            elif state['guide'] and now-state['guide'] >= .65:
+            elif state['guide'] and now-state['guide'] >= timing.now['home']:
                 state['guide'] = 0
                 self.send('mapping-back')
-            if {4,6} <= pressed:
+            if leave <= pressed:
                 since = state.setdefault('mapping-exit', now)
-                if now-since >= .65:
+                if now-since >= timing.now['home']:
                     state['mapping-exit'] = float('inf')
                     self.send('mapping-back')
             else:
@@ -197,10 +264,11 @@ class Router:
         if previous_mode=='mapping-input':
             state['used'] = bool({4,6} & pressed or {4,6} & up)
             state['guide'] = 0
-        if {4,6}<=pressed and state['chord'] is None: state['chord']=now;state['used']=True
-        if state['chord'] is not None and {4,6}<=pressed and now-state['chord']>=1.2:
+        if leave<=pressed and state['chord'] is None: state['chord']=now;state['used']=True
+        if state['chord'] is not None and leave<=pressed and now-state['chord']>=timing.now['game']:
             self.send('return');state['chord']=float('inf')
         if 5 in down: state['guide']=now;state['chorded']=False
+        if 5 in leave and state['chord'] is not None: state['guide']=0  # it is held to leave, not to open Apps
         if 5 in pressed and (state['guide'] or state.get('chorded')):
             # Guide + button shortcuts work everywhere, including inside games
             for button,name in ((0,'quick-access'),(11,'volume-up'),(12,'volume-down'),(2,'screenshot'),
@@ -211,23 +279,24 @@ class Router:
                 pressed=pressed-{0,1,2,3,11,12}
         if 5 not in pressed: state['chorded']=False
         if 5 in up and state['guide']:
-            self.send('center' if now-state['guide']<.65 else 'guide-home');state['guide']=0
+            self.send('center' if now-state['guide']<timing.now['home'] else 'guide-home');state['guide']=0
         if not state['used']:
             if 6 in up: self.send('activity')    # + : the Quick Menu
             if 4 in up: self.send('properties')  # − : options
-        if not ({4,6}&pressed): state['chord']=None;state['used']=False
+        if not (({4,6}|leave)&pressed): state['chord']=None;state['used']=False
         for i in down:
-            if i in actions and i<11: self.send(actions[i])
+            if i in actions and i<11 and not (trying and i in ONLY_SHOWN): self.send(actions[i])
         for i in up:
             if actions.get(i) in ('play','back','steam','consoles'): self.send(actions[i]+'-up')  # ends a hold
         holds={actions[i] for i in pressed if 11<=i<=14}
-        if nav or mode=='keyboard':
-            for v,neg,pos in ((axes[0],'left','right'),(axes[1],'up','down')):
-                if abs(v)>.53: holds.add(pos if v>0 else neg)
+        for v,neg,pos in ((axes[0],'left','right'),(axes[1],'up','down')):
+            if abs(v)>.53 and 'stick' not in over and (pos if v>0 else neg) in pushes(mode): holds.add(pos if v>0 else neg)
+        if mode.startswith('testing') and not state['dpad'] and 'sides' not in over:
+            holds|={way for i,way in ({9:'left',10:'right'} if mode=='testing-value' else {9:'up',10:'down'}).items() if i in pressed}
         if mode=='settings' and max(abs(v) for v in axes[:4])>.18:
             self.send(('motion',*axes[:4]))
         for v,a in zip(axes[4:],('pageup','pagedown')):
-            if v>.56: holds.add(a)
+            if v>.56 and 'triggers' not in over and not trying: holds.add(a)
         since=state.setdefault('since',{})
         deep=max(abs(axes[0]),abs(axes[1]))>.92
         for a in holds:
@@ -235,20 +304,20 @@ class Router:
             if now>=state['repeat'].get(a,0):
                 self.send(a)
                 if a not in state['repeat']:
-                    since[a]=now;gap=.34
+                    since[a]=now;gap=timing.now['repeat']
                 else:
                     held=now-since.get(a,now)  # accelerate the longer a direction is held
-                    gap=.13 if held<.9 else .085 if held<2 else .055
+                    gap=(.13 if held<.9 else .085 if held<2 else .055)*timing.now['speed']
                     if deep and a in ('up','down','left','right'): gap*=.8
                 state['repeat'][a]=now+gap
         for a in set(state['repeat'])-holds:
             del state['repeat'][a];since.pop(a,None)
 
 def raw_sample(dev):
-    active=set(dev.active_keys())
+    # asked for one by one: what capabilities() says about them is from the moment the pad was opened
+    values={axis:dev.absinfo(axis) for axis in dev.capabilities(absinfo=False).get(E.EV_ABS,[]) if axis in (*AXES,*BT_AXES,*HATS)}
+    active,hats=held(dev,{a:values[a].value for a in HATS if a in values})
     pressed={i for i,code in enumerate(RAW) if code in active}
-    codes=dev.capabilities().get(E.EV_ABS,[])
-    values={axis:info for axis,info in codes}
     pressed|=back_buttons(dev.info.vendor,active)
     axes=[]
     for idx,a in enumerate(axes_of(values)):
@@ -256,8 +325,7 @@ def raw_sample(dev):
         n=(info.value-info.min)/max(1,info.max-info.min) if info else (.5 if idx<4 else 0)
         axes.append(n*2-1 if idx<4 else n)
     for a,lo,hi in ((E.ABS_HAT0X,13,14),(E.ABS_HAT0Y,11,12)):
-        info=values.get(a)
-        if info and info.value: pressed.add(lo if info.value<0 else hi)
+        if way:=hats.get(a): pressed.add(lo if way<0 else hi)
     return pressed,axes
 
 class Holder:
@@ -268,41 +336,78 @@ class Holder:
     def __init__(self): self.devs={}
     @staticmethod
     def read(dev,profile):
-        active=set(dev.active_keys());pressed={i for i,code in enumerate(RAW) if code in active}
+        there=dev.capabilities(absinfo=False).get(E.EV_ABS,[])
+        active,hats=held(dev,{a:dev.absinfo(a).value for a in HATS if a in there})
+        pressed={i for i,code in enumerate(RAW) if code in active}
         if profile in ('PlayStation','Nintendo'):  # these drivers name the left and top buttons the other way round
             pressed={{2:3,3:2}.get(i,i) for i in pressed}
         pressed|=back_buttons(dev.info.vendor,active)
         axes=[]
-        for idx,a in enumerate(axes_of(dev.capabilities(absinfo=False).get(E.EV_ABS,[]))):
+        for idx,a in enumerate(axes_of(there)):
             try: info=dev.absinfo(a)
             except OSError: axes.append(0);continue
             n=(info.value-info.min)/max(1,info.max-info.min)
             axes.append(n*2-1 if idx<4 else n)
         for a,lo,hi in ((E.ABS_HAT0X,13,14),(E.ABS_HAT0Y,11,12)):
-            try: value=dev.absinfo(a).value
-            except OSError: continue
-            if value: pressed.add(lo if value<0 else hi)
+            if way:=hats.get(a): pressed.add(lo if way<0 else hi)
         return pressed,axes
-    def sample(self,wanted,path,profile,fallback):
+    def sample(self,wanted,path,profile,fallback,strict=False):
+        """strict (with the Guide switched on): look again after taking a pad, and give it back only with its sticks and
+        triggers at rest as well."""
+        if nintendo.kind(path): return self.sample_switch(wanted,path,fallback,strict)
         dev=self.devs.get(path)
         if not dev:
             buttons,axes=fallback()
             if wanted and not buttons and max(map(abs,axes))<.3 and path.startswith('/dev/input/event'):
                 try:
-                    dev=InputDevice(path);dev.grab();self.devs[path]=dev
+                    dev=InputDevice(path);dev.grab()
+                    if strict and not neutral(*self.read(dev,profile)): dev.close()  # pressed in this very moment: the game heard it, so it has to hear the end too
+                    else: self.devs[path]=dev
                 except (OSError,SystemError):
                     if dev: dev.close()
             return buttons,axes
         try: buttons,axes=self.read(dev,profile)
         except (OSError,SystemError):
             self.drop(path);return fallback()
-        if not wanted and not buttons: self.drop(path)
+        if not wanted and (neutral(buttons,axes,GIVE) if strict else not buttons): self.drop(path)
+        return buttons,axes
+    def sample_switch(self,wanted,path,fallback,strict):
+        """A Switch controller is grabbed half by half. Its state can still be asked for while it is grabbed, so it is always
+        read the same way."""
+        buttons,axes=fallback()
+        grab=self.devs.get(path)
+        if wanted and not grab and not buttons and max(map(abs,axes))<.3:
+            grab=Grab(nintendo.halves(path))
+            if grab.ok and (not strict or neutral(*fallback())): self.devs[path]=grab
+            else: grab.close()
+        elif not wanted and grab and (neutral(buttons,axes,GIVE) if strict else not buttons): self.drop(path)
         return buttons,axes
     def drop(self,path):
         dev=self.devs.pop(path,None)
         if dev: dev.close()  # closing ends the grab
     def close(self):
         for path in list(self.devs): self.drop(path)
+
+class Grab:
+    """Both halves of a pair of Joy-Cons, taken from everyone else together."""
+    def __init__(self,paths):
+        self.devs=[];self.ok=True
+        for p in paths:
+            try:
+                d=InputDevice(p);d.grab();self.devs.append(d)
+            except (OSError,SystemError):
+                self.ok=False
+        if not self.ok: self.close()
+    def close(self):
+        for d in self.devs:
+            try: d.close()
+            except OSError: pass
+        self.devs=[]
+
+def switch_extras(path,mode):
+    """How a Switch controller is held, for the pictures that show it, only while a page shows it live."""
+    if mode not in ('padview','mapping','trying','trying-value'): return ()
+    return tuple(round(v*200) for q in nintendo.state(path)['turned'] if q for v in q)
 
 def ps5_extras(router,ident,path,profile,buttons,mode,front):
     """What the standard mapping leaves out of a PS5 pad: (buttons with its extra ones, a snapshot of touch and motion).
@@ -314,26 +419,31 @@ def ps5_extras(router,ident,path,profile,buttons,mode,front):
     state=pad.read()
     if not state: return buttons,()
     steps=pad.swipe.feed(state['touches'])
-    if steps and pad.swipes and menus and mode in ('library','mapping') and router.profile and router.profile[0]==ident:
-        for step in steps: router.send(step)
+    if steps and pad.swipes and menus and mode in ('library','mapping',*TRYING) and router.profile and router.profile[0]==ident:
+        for step in steps:
+            if step in pushes(mode): router.send(step)
     extra=tuple((round(x*60),round(y*34)) for _,x,y in state['touches'])+tuple(round(v*30) for v in dualsense.tilt(state['accel']))
     return buttons|{i for i in state['pressed'] if i>=15},extra
 
-def poll_pads(router,mode,reopen,raw,sdl,holder,hold,front):
-    devices={};scan=0
+def poll_pads(router,mode,reopen,raw,sdl,holder,hold,front,lease=None,switch=None):
+    """lease: guide_input.Lease, the Guide's way to the pads. Without it, or while it is not asked for anything, all is as before.
+    switch: {path: nintendo.Source}, the Switch controllers, read here without SDL; two Joy-Cons together are one of them."""
+    devices={};scan=0;switch={} if switch is None else switch;names={};gestures=nintendo.Gestures()
+    taking=lambda: hold() or lease is not None and lease.wanted()
     while not reopen.is_set():
         now=time.monotonic()
         if sdl: sdl.update()
-        if now>=scan:
+        if now>=scan+(.3 if lease and lease.busy() else 0):  # looking for new pads takes a while: not while they change hands
             found=sdl.devices() if sdl else {}
             matched={d[3] for d in found.values()}
             devices={i:d for i,d in found.items()
-                     if not is_virtual(d[2],sdl.lib.SDL_GameControllerGetProduct(d[-1]))}
+                     if not is_virtual(d[2],sdl.lib.SDL_GameControllerGetProduct(d[-1])) and not is_player_pad(d[3]) and not nintendo.kind(d[3])}
             available=set(list_devices())-matched
             for p in set(raw)-available:
                 raw.pop(p).close()
                 router.state.pop(p,None)
             for p in available-set(raw):
+                if is_player_pad(p) or nintendo.kind(p): continue  # never to be opened while its game may be shaking it
                 d=None
                 try:
                     d=InputDevice(p)
@@ -342,7 +452,17 @@ def poll_pads(router,mode,reopen,raw,sdl,holder,hold,front):
                     pass
                 finally:
                     if d is not None and p not in raw: d.close()
-            present=set(devices)|set(raw)
+            try: now_switch={c.path:c for c in scan_controllers() if nintendo.kind(c.path)}
+            except OSError: now_switch={}
+            for p in set(switch)-set(now_switch):
+                switch.pop(p).close();router.state.pop(p,None)
+            for p,c in now_switch.items():
+                names[p]=c.name
+                if p not in switch:
+                    try: switch[p]=nintendo.Source(p)
+                    except (OSError,SystemError): continue
+            nintendo.keep(switch)
+            present=set(devices)|set(raw)|set(switch)
             dualsense.keep({d[3] for d in devices.values()}|set(raw))
             for old in set(router.state)-present: del router.state[old]
             if not present and router.profile is not None:
@@ -352,37 +472,50 @@ def poll_pads(router,mode,reopen,raw,sdl,holder,hold,front):
         physical=any(d[2]!=0x28de for d in devices.values()) or any(d.info.vendor!=0x28de for d in raw.values())
         for ident,(name,profile,vendor,path,h) in devices.items():
             if physical and vendor==0x28de: continue
-            if router.profile is None or router.profile[0] not in (set(devices)|set(raw)): router.announce(ident,name,profile,path)
-            buttons,axes=holder.sample(hold(),path,profile,lambda: sdl.sample(h))
+            if router.profile is None or router.profile[0] not in (set(devices)|set(raw)|set(switch)): router.announce(ident,name,profile,path)
+            buttons,axes=holder.sample(taking(),path,profile,lambda: sdl.sample(h),bool(lease and lease.strict))
+            if lease and lease.muted(path): router.mute(ident,buttons,axes);continue
             buttons,extra=ps5_extras(router,ident,path,profile,buttons,mode(),front)
             router.sample(ident,name,profile,buttons,axes,mode(),now,path,extra)
         for p,d in list(raw.items()):
             if physical and d.info.vendor==0x28de: continue
             try:
                 profile=family(d.name,vendor=d.info.vendor)
-                buttons,axes=holder.sample(hold(),p,profile,lambda: raw_sample(d))
+                buttons,axes=holder.sample(taking(),p,profile,lambda: raw_sample(d),bool(lease and lease.strict))
             except (OSError,SystemError):
                 # Some python-evdev ioctls raise SystemError when a pad vanishes.
                 raw.pop(p).close()
                 router.state.pop(p,None)
                 continue
-            if router.profile is None or router.profile[0] not in (set(devices)|set(raw)): router.announce(p,d.name,profile,p)
+            if lease and lease.muted(p): router.mute(p,buttons,axes);continue
+            if router.profile is None or router.profile[0] not in (set(devices)|set(raw)|set(switch)): router.announce(p,d.name,profile,p)
             buttons,extra=ps5_extras(router,p,p,profile,buttons,mode(),front)
             router.sample(p,d.name,profile,buttons,axes,mode(),now,p,extra)
-        reopen.wait(.027)
+        for p,src in list(switch.items()):
+            try: buttons,axes=holder.sample(taking(),p,'Nintendo',src.sample,bool(lease and lease.strict))
+            except (OSError,SystemError):
+                switch.pop(p).close();router.state.pop(p,None);holder.drop(p)
+                continue
+            if lease and lease.muted(p): router.mute(p,buttons,axes);continue
+            if router.profile is None or router.profile[0] not in (set(devices)|set(raw)|set(switch)): router.announce(p,names.get(p,'Switch controller'),nintendo.layout(p),p)
+            router.sample(p,names.get(p,'Switch controller'),nintendo.layout(p),buttons,axes,mode(),now,p,switch_extras(p,mode()))
+        for event in gestures.feed(switch,now): router.send(('joycon',*event))
+        if lease: lease.report(holder.devs,{d[3] for d in devices.values()}|set(raw)|set(switch))
+        reopen.wait(.008 if lease and lease.busy() else .027)
 
-def listen(callback,mode,reopen,hold=lambda: False,front=lambda: True):
+def listen(callback,mode,reopen,hold=lambda: False,front=lambda: True,lease=None):
     while True:
         reopen.clear()
-        raw={};sdl=None;holder=Holder()
+        raw={};sdl=None;holder=Holder();switch={}
         try:
             try: sdl=SDL()
             except (AttributeError,OSError): pass
-            poll_pads(Router(callback),mode,reopen,raw,sdl,holder,hold,front)
+            poll_pads(Router(callback),mode,reopen,raw,sdl,holder,hold,front,lease,switch)
         except Exception:
             logging.exception('Controller reader failed; reopening input devices')
             reopen.wait(1)
         finally:
-            holder.close();dualsense.keep(())
+            holder.close();dualsense.keep(());nintendo.keep(())
             for pad in raw.values(): pad.close()
+            for pad in switch.values(): pad.close()
             if sdl: sdl.close()

@@ -9,6 +9,7 @@ from gi.repository import GLib
 
 import people
 from controller_slots import load_assignments
+from gamepad import SWAPPED
 from people import LONGEST, MOST, NAME, SHORTEST, Lock
 from shell_data import Query
 
@@ -177,7 +178,7 @@ class PeoplePages:
         key = ui.controllers.key_for(path)
         owner = self.people.owner(key)
         if not owner or owner['id'] == self.people.current or key in self.stay or ui.overlay in (*DIALOGS, 'display-confirm', 'lock') \
-                or self.live() in ('order', 'mapping', 'scope') or ui.overlay == 'padview':
+                or self.live() in ('order', 'mapping', 'scope', 'test') or ui.overlay == 'padview':
             return
         self.hush()
 
@@ -602,7 +603,7 @@ class PeoplePages:
             return
         ui = self.ui
         self.hush()
-        back = 0 if ui.profile == 'Nintendo' else 1
+        back = 0 if ui.profile in SWAPPED else 1
         key = ui.controllers.key_for(path)
         if key is None:
             ui.controllers.refresh()

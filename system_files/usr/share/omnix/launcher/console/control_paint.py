@@ -324,7 +324,10 @@ def controllers(s, x, y, w, h):
         if roomy:
             live = P.pad_scene(s) if used else {}
             pressed, axes = live.get('pressed', frozenset()), live.get('axes', (0,) * 6)
-            if c.is_ps5(pad.path):
+            if c.is_switch(pad.path):
+                import padnx
+                padnx.live(s.c, ui, pad.path, px + 12, y + 10, 190, h - 20, pressed, axes, P.ACCENT[:3], still=not used)
+            elif c.is_ps5(pad.path):
                 padps.draw_front(s.c, px + 106, y + h / 2 + 2, .17, pressed=pressed, axes=axes, accent=P.ACCENT[:3],
                                  shell_name=c.ps5(pad.key)['shell'])
             else:

@@ -12,6 +12,7 @@ COPY assets /assets
 COPY locks /locks
 COPY LICENSE /
 COPY docs /docs
+COPY updates /updates
 COPY --from=inputs /out /inputs
 
 FROM ghcr.io/ublue-os/bazzite-deck@sha256:21dd3c159f3ea0b0a146f968b7661f4b672ba9425218fddcb0d974e169d4afbd
