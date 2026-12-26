@@ -1,0 +1,15 @@
+{
+ "id": 4,
+ "track": "controllers",
+ "title": "Display wakes with the controller",
+ "notes": [
+  "The display wakes when a PlayStation or Nintendo controller connects over Bluetooth."
+ ],
+ "date": "2026-12-26",
+ "needs": [
+  1
+ ],
+ "files": {
+  "console/display_wake.py": "4cc821271128fd843d351d5303f1ec0fca5884e7af611dc64d7a4abfc5237805"
+ }
+}

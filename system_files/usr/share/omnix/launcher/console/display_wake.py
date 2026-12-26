@@ -7,6 +7,12 @@ from evdev import InputDevice, ecodes
 from gi.repository import Gio, GLib
 
 
+# Sony and Nintendo controllers connect over Bluetooth only when someone presses a button, and that press is used up by the
+# connecting: it never arrives as a button. An 8BitDo Ultimate 2C reconnects by itself, so its connecting means nothing.
+CALLERS = {0x054c, 0x057e}
+BLUETOOTH = 5
+
+
 class DisplayWake:
     def __init__(self):
         self.session = Gio.bus_get_sync(Gio.BusType.SESSION, None)
@@ -77,6 +83,7 @@ class DisplayWake:
         watch = GLib.io_add_watch(pad.fd, GLib.PRIORITY_DEFAULT,
                                   GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR, self.read_pad, pad, axes)
         self.pads[node] = (pad, watch)
+        return pad
 
     def hotplug(self, fd, condition):
         while (device := self.monitor.poll(timeout=0)) is not None:
@@ -86,7 +93,10 @@ class DisplayWake:
                 GLib.source_remove(watch)
                 pad.close()
             elif device.action in ('add', 'change', 'bind'):
-                self.attach(device)
+                pad = self.attach(device)
+                if pad and pad.info.bustype == BLUETOOTH and pad.info.vendor in CALLERS:
+                    logging.info('%s connected: waking the display', pad.name)
+                    self.activity(guide=True)
         return GLib.SOURCE_CONTINUE
 
     def read_pad(self, fd, condition, pad, axes):
