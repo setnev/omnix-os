@@ -4,8 +4,9 @@ controller is connected, only for SEARCH seconds out of every timing 'rejoin': s
 controllers in use, which the console's Wi-Fi/Bluetooth chip shares between everything. (26 December 2026: a DualSense
 on a nearly empty battery got 7 reports a second through in the menus while the search ran without a pause.)
 
-While another trusted controller is switched off, the search pauses half of the time. A DualSense or Joy-Con is not found
-by searching: it calls the console when its button is pressed, and the one radio has to be free to hear it."""
+While another trusted controller is switched off, the same short windows apply. A DualSense or Joy-Con is not found by
+searching: it calls the console when its button is pressed, and the one radio has to be free to hear it. (26 December 2026:
+searching 4 s of every 8 s, two of three PS presses went unheard; with no search at all, six of six were heard.)"""
 
 import json
 from pathlib import Path
@@ -25,7 +26,6 @@ HID_CLASSIC = '00001124-0000-1000-8000-00805f9b34fb'
 DEVICE_PROPERTIES = {'Paired', 'Trusted', 'Blocked', 'Connected', 'Modalias', 'UUIDs'}
 PREFS = Path.home() / '.config/omnix/system.json'
 SEARCH = 5  # seconds: an Ultimate 2C that is switched on advertises all the time, so this is enough to find it
-LISTEN = 4  # seconds of searching, then as many of listening, while a controller that calls by itself is away
 REJOIN = (10, 20, 30, 60, 120)  # what the Timing page offers for 'rejoin'; 30 as usual
 
 
@@ -135,9 +135,9 @@ class Reconnect:
             self.schedule()
 
     def may_search(self):
-        if self.controllers or playing():
+        if self.controllers or self.callers or playing():
             return time.monotonic() % self.every() < SEARCH
-        return not self.callers or time.monotonic() % (2 * LISTEN) < LISTEN
+        return True
 
     def tick(self):
         allowed = self.may_search()

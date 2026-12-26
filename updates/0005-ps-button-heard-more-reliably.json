@@ -1,0 +1,19 @@
+{
+ "id": 5,
+ "track": "controllers",
+ "title": "PS button heard more reliably",
+ "notes": [
+  "Controllers that call the console are missed less often while another one is away.",
+  "Waking with the PS button copes with a Bluetooth receiver that was reset."
+ ],
+ "date": "2026-12-26",
+ "needs": [
+  1,
+  2
+ ],
+ "files": {
+  "root-libexec/omnix-bluetooth-wake": "91d55b2a938395a8205fe96558f879b1155db99c80f065221c0860a514e8e2a2",
+  "user-libexec/omnix-controller-reconnect": "2c3293fa364672162f3dd68666d091e8104b9cf56274f5e6f278768760fac5db"
+ },
+ "hardware": "bc250"
+}

@@ -4,14 +4,16 @@
 # it then resets the chip, Bluetooth included, after Bluetooth was told whom to listen for. "sleep" detaches it earlier and
 # waits until Bluetooth is ready again; "wake" attaches it again. Nothing here may ever keep the console from sleeping.
 SYS=${OMNIX_SYS:-/sys}; RUN=${OMNIX_RUN:-/run}/omnix-bluetooth-wake; DRIVER=$SYS/bus/usb/drivers/rtw88_8821cu
-ready() { [ "$(timeout 2 busctl get-property org.bluez /org/bluez/hci0 org.bluez.Adapter1 Powered 2>/dev/null)" = "b true" ]; }
+# The receiver is hci0, or hci1 and so on after a reset while something still held the old one.
+adapter() { local a; a=$(ls "$SYS/class/bluetooth" 2>/dev/null | grep -m1 -xE 'hci[0-9]+'); echo "${a:-hci0}"; }
+ready() { [ "$(timeout 2 busctl get-property org.bluez "/org/bluez/$(adapter)" org.bluez.Adapter1 Powered 2>/dev/null)" = "b true" ]; }
 # Listen for calls for 11 ms of every 160 ms instead of every 1280 ms ("fast connectable", the kernel's own values): with the
 # slow setting many presses of a PS button went unheard. Sleep keeps what is set here.
 listen() {
   [ -z "$OMNIX_SYS" ] || return 0
-  timeout 5 python3 -I - <<'P'
-import socket, struct, time
-s = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_RAW, socket.BTPROTO_HCI); s.bind((0,)); s.settimeout(1)
+  timeout 5 python3 -I - "$(adapter)" <<'P'
+import socket, struct, sys, time
+s = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_RAW, socket.BTPROTO_HCI); s.bind((int(sys.argv[1][3:]),)); s.settimeout(1)
 s.setsockopt(0, 2, struct.pack('<LLLH2x', 1 << 4, 0xffffffff, 0xffffffff, 0))
 def ask(op, data=b''):
     s.send(struct.pack('<BHB', 1, op, len(data)) + data); end = time.time() + 1
