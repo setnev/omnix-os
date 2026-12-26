@@ -1,0 +1,193 @@
+#!/usr/bin/python3
+"""Keep LE discovery running while a trusted Ultimate 2C is waiting to reconnect. While a game runs or another Bluetooth
+controller is connected, only for SEARCH seconds out of every timing 'rejoin': searching takes the radio from the
+controllers in use, which the console's Wi-Fi/Bluetooth chip shares between everything. (26 December 2026: a DualSense
+on a nearly empty battery got 7 reports a second through in the menus while the search ran without a pause.)
+
+While another trusted controller is switched off, the search pauses half of the time. A DualSense or Joy-Con is not found
+by searching: it calls the console when its button is pressed, and the one radio has to be free to hear it."""
+
+import json
+from pathlib import Path
+import time
+
+from gi.repository import Gio, GLib
+
+
+BLUEZ = 'org.bluez'
+ADAPTER = 'org.bluez.Adapter1'
+DEVICE = 'org.bluez.Device1'
+MANAGER = 'org.freedesktop.DBus.ObjectManager'
+PROPERTIES = 'org.freedesktop.DBus.Properties'
+MODEL = '8BitDo Ultimate 2C Wireless'
+HID = '00001812-0000-1000-8000-00805f9b34fb'
+HID_CLASSIC = '00001124-0000-1000-8000-00805f9b34fb'
+DEVICE_PROPERTIES = {'Paired', 'Trusted', 'Blocked', 'Connected', 'Modalias', 'UUIDs'}
+PREFS = Path.home() / '.config/omnix/system.json'
+SEARCH = 5  # seconds: an Ultimate 2C that is switched on advertises all the time, so this is enough to find it
+LISTEN = 4  # seconds of searching, then as many of listening, while a controller that calls by itself is away
+REJOIN = (10, 20, 30, 60, 120)  # what the Timing page offers for 'rejoin'; 30 as usual
+
+
+def playing():
+    """A game runs: Omnix starts every game with an emulator through controller_runtime.py."""
+    for cmdline in Path('/proc').glob('[0-9]*/cmdline'):
+        try:
+            if b'controller_runtime.py' in cmdline.read_bytes():
+                return True
+        except OSError:
+            continue
+    return False
+
+
+class Every:
+    """The person's choice for 'rejoin', read again when the preferences change."""
+    def __init__(self):
+        self.stamp, self.seconds = None, 30
+
+    def __call__(self):
+        try:
+            stamp = PREFS.stat().st_mtime_ns
+            if stamp != self.stamp:
+                self.stamp = stamp
+                chosen = json.loads(PREFS.read_text()).get('timing', {}).get('rejoin')
+                self.seconds = chosen if chosen in REJOIN else 30
+        except (OSError, ValueError, AttributeError):
+            pass
+        return self.seconds
+
+
+def waiting_adapters(objects):
+    powered = {path for path, interfaces in objects.items() if interfaces.get(ADAPTER, {}).get('Powered')}
+    waiting = set()
+    for interfaces in objects.values():
+        device = interfaces.get(DEVICE, {})
+        if (device.get('Paired') and device.get('Trusted') and not device.get('Blocked')
+                and not device.get('Connected') and device.get('Adapter') in powered
+                and device.get('Modalias', '').lower().startswith('usb:v2dc8p301b')
+                and HID in device.get('UUIDs', ())):
+            waiting.add(device['Adapter'])
+    return waiting
+
+
+def controller_connected(objects):
+    """A Bluetooth controller is connected: someone may be holding it, and every search slows it down."""
+    for interfaces in objects.values():
+        device = interfaces.get(DEVICE, {})
+        if device.get('Connected') and (device.get('Icon') == 'input-gaming'
+                                        or {HID, HID_CLASSIC} & set(device.get('UUIDs', ()))):
+            return True
+    return False
+
+
+def caller_away(objects):
+    """A trusted controller that calls the console by itself (classic Bluetooth) is not connected."""
+    for interfaces in objects.values():
+        device = interfaces.get(DEVICE, {})
+        if (device.get('Paired') and device.get('Trusted') and not device.get('Blocked') and not device.get('Connected')
+                and device.get('Icon') == 'input-gaming' and HID_CLASSIC in device.get('UUIDs', ())):
+            return True
+    return False
+
+
+class Reconnect:
+    controllers = False  # a Bluetooth controller is connected (update_scans)
+    callers = False  # one that calls by itself is away (update_scans)
+
+    def __init__(self, bus):
+        self.bus = bus
+        self.scanning = set()
+        self.pending = 0
+        self.every = Every()
+        self.allowed = True
+        GLib.timeout_add_seconds(1, self.tick)
+        for member in ('InterfacesAdded', 'InterfacesRemoved'):
+            bus.signal_subscribe(BLUEZ, MANAGER, member, '/', None, Gio.DBusSignalFlags.NONE, self.objects_changed)
+        bus.signal_subscribe(BLUEZ, PROPERTIES, 'PropertiesChanged', None, None,
+                             Gio.DBusSignalFlags.NONE, self.properties_changed)
+        bus.signal_subscribe('org.freedesktop.DBus', 'org.freedesktop.DBus', 'NameOwnerChanged',
+                             '/org/freedesktop/DBus', BLUEZ, Gio.DBusSignalFlags.NONE, self.owner_changed)
+        self.schedule()
+
+    def call(self, path, interface, method, args=None):
+        return self.bus.call_sync(BLUEZ, path, interface, method, args, None,
+                                  Gio.DBusCallFlags.NO_AUTO_START, 3000, None).unpack()
+
+    def owner_changed(self, *args):
+        self.scanning.clear()
+        self.schedule()
+
+    def objects_changed(self, _bus, _sender, _path, _interface, member, args):
+        path, interfaces = args.unpack()
+        if ADAPTER in interfaces and member == 'InterfacesRemoved':
+            self.scanning.discard(path)
+        if ADAPTER in interfaces or DEVICE in interfaces:
+            self.schedule()
+
+    def properties_changed(self, _bus, _sender, path, _interface, _member, args):
+        interface, changed, dropped = args.unpack()
+        keys = changed.keys() | set(dropped)
+        if interface == ADAPTER and 'Powered' in keys:
+            if not changed.get('Powered'):
+                self.scanning.discard(path)
+            self.schedule()
+        elif interface == DEVICE and DEVICE_PROPERTIES & keys:
+            self.schedule()
+
+    def may_search(self):
+        if self.controllers or playing():
+            return time.monotonic() % self.every() < SEARCH
+        return not self.callers or time.monotonic() % (2 * LISTEN) < LISTEN
+
+    def tick(self):
+        allowed = self.may_search()
+        if allowed != self.allowed:
+            self.allowed = allowed
+            self.schedule()
+        return GLib.SOURCE_CONTINUE
+
+    def schedule(self):
+        if not self.pending:
+            self.pending = GLib.timeout_add(150, self.refresh)
+
+    def refresh(self):
+        self.pending = 0
+        try:
+            self.update_scans()
+        except GLib.Error as error:
+            name = Gio.DBusError.get_remote_error(error)
+            if name not in ('org.freedesktop.DBus.Error.NameHasNoOwner', 'org.freedesktop.DBus.Error.ServiceUnknown'):
+                print(f'Bluetooth discovery will retry: {error.message}', flush=True)
+                self.pending = GLib.timeout_add_seconds(3, self.refresh)
+        return GLib.SOURCE_REMOVE
+
+    def update_scans(self):
+        objects, = self.call('/', MANAGER, 'GetManagedObjects')
+        found = controller_connected(objects), caller_away(objects)
+        if found != (self.controllers, self.callers):
+            self.controllers, self.callers = found
+            self.allowed = self.may_search()
+        wanted = waiting_adapters(objects) if self.allowed else set()
+        self.scanning.intersection_update(path for path in objects if objects[path].get(ADAPTER, {}).get('Powered'))
+        for path in sorted(self.scanning - wanted):
+            try:
+                self.call(path, ADAPTER, 'StopDiscovery')
+            except GLib.Error as error:
+                if (Gio.DBusError.get_remote_error(error) != 'org.bluez.Error.Failed'
+                        or not error.message.endswith('No discovery started')):
+                    raise
+            self.scanning.remove(path)
+        for path in sorted(wanted - self.scanning):
+            filters = {
+                'Transport': GLib.Variant('s', 'le'),
+                'Pattern': GLib.Variant('s', MODEL),
+                'DuplicateData': GLib.Variant('b', False),
+            }
+            self.call(path, ADAPTER, 'SetDiscoveryFilter', GLib.Variant('(a{sv})', (filters,)))
+            self.call(path, ADAPTER, 'StartDiscovery')
+            self.scanning.add(path)
+
+
+if __name__ == '__main__':
+    Reconnect(Gio.bus_get_sync(Gio.BusType.SYSTEM))
+    GLib.MainLoop().run()

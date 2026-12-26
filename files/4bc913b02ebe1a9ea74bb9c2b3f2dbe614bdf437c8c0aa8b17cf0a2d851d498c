@@ -1,0 +1,10 @@
+[Unit]
+Description=Omnix Bluetooth controller reconnect
+
+[Service]
+ExecStart=/usr/bin/python3 %h/.local/libexec/omnix/omnix-controller-reconnect
+Restart=on-failure
+RestartSec=3s
+
+[Install]
+WantedBy=default.target

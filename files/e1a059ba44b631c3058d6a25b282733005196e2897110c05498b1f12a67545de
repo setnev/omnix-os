@@ -1,0 +1,51 @@
+#!/bin/bash
+# Keeps the Bluetooth receiver listening while the console sleeps, so that a controller's PS button can wake it.
+# Wi-Fi and Bluetooth share one USB chip (0bda:c820). The Wi-Fi driver cannot sleep: Linux detaches it on the way down, and
+# it then resets the chip, Bluetooth included, after Bluetooth was told whom to listen for. "sleep" detaches it earlier and
+# waits until Bluetooth is ready again; "wake" attaches it again. Nothing here may ever keep the console from sleeping.
+SYS=${OMNIX_SYS:-/sys}; RUN=${OMNIX_RUN:-/run}/omnix-bluetooth-wake; DRIVER=$SYS/bus/usb/drivers/rtw88_8821cu
+ready() { [ "$(timeout 2 busctl get-property org.bluez /org/bluez/hci0 org.bluez.Adapter1 Powered 2>/dev/null)" = "b true" ]; }
+# Listen for calls for 11 ms of every 160 ms instead of every 1280 ms ("fast connectable", the kernel's own values): with the
+# slow setting many presses of a PS button went unheard. Sleep keeps what is set here.
+listen() {
+  [ -z "$OMNIX_SYS" ] || return 0
+  timeout 5 python3 -I - <<'P'
+import socket, struct, time
+s = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_RAW, socket.BTPROTO_HCI); s.bind((0,)); s.settimeout(1)
+s.setsockopt(0, 2, struct.pack('<LLLH2x', 1 << 4, 0xffffffff, 0xffffffff, 0))
+def ask(op, data=b''):
+    s.send(struct.pack('<BHB', 1, op, len(data)) + data); end = time.time() + 1
+    while time.time() < end:
+        b = s.recv(300)
+        if b[1] == 0x0e and struct.unpack('<H', b[4:6])[0] == op: return b[6:]
+    raise OSError('no answer')
+ask(0x0c1c, struct.pack('<HH', 0x0100, 0x0012)); ask(0x0c47, b'\x01')
+every, length = struct.unpack('<HH', ask(0x0c1b)[1:5])
+print(f'listening {length * .625:.0f} ms of every {every * .625:.0f} ms, state {ask(0x0c19)[1]}')
+P
+}
+case "$1" in
+  sleep)
+    rm -f "$RUN"
+    for i in "$DRIVER"/*:*; do
+      [ -e "$i" ] || continue
+      n=$(basename "$i"); d=$SYS/bus/usb/devices/${n%%:*}
+      [ "$(cat "$d/idVendor" 2>/dev/null):$(cat "$d/idProduct" 2>/dev/null)" = 0bda:c820 ] || continue
+      [ "$(cat "$d/power/wakeup" 2>/dev/null)" = enabled ] || { echo "waking over Bluetooth is off, nothing to do"; continue; }
+      echo "$n" >> "$RUN"
+      echo "$n" > "$DRIVER/unbind" || continue
+      sleep 0.5
+      for _ in $(seq 40); do ready && break; sleep 0.2; done
+      if ready; then sleep 1.5; listen || echo "fast listening could not be set"; echo "Wi-Fi detached, Bluetooth ready, receiver wake $(cat "$d/power/wakeup")"
+      else echo "Wi-Fi detached, Bluetooth did not come back in time"; fi
+    done;;
+  wake)
+    [ -f "$RUN" ] || exit 0
+    while read -r n; do
+      [ -e "$DRIVER/$n" ] || echo "$n" > "$DRIVER/bind" || echo "Wi-Fi $n could not be attached"
+    done < "$RUN"
+    rm -f "$RUN"; echo "Wi-Fi attached again";;
+  listen) listen;;
+  *) echo "usage: $0 sleep|wake|listen"; exit 2;;
+esac
+exit 0

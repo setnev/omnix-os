@@ -1,0 +1,70 @@
+#!/usr/bin/python3
+"""Leave just the omnix session, then ask the main Steam client to navigate."""
+import os, re, signal, subprocess, sys, time
+from pathlib import Path
+
+home = Path.home()
+library = (home/".local/share/omnix-emulators/library").resolve()
+manager_id = int((home/".local/share/omnix-library/manager-id").read_text()) >> 32
+target = sys.argv[1]
+time.sleep(.5)
+for proc in Path("/proc").glob("[0-9]*"):
+    try:
+        if proc.stat().st_uid != os.getuid() or (proc/"comm").read_text().strip().lower() != "es-de":
+            continue
+        args = (proc/"cmdline").read_bytes().decode().rstrip("\0").split("\0")
+        if "--home" not in args or Path(args[args.index("--home")+1]).resolve() != library:
+            continue
+        scope = re.search(rf"(?<![^/])(app-steam-app{manager_id}-[0-9]+\.scope)(?:/|$)", (proc/"cgroup").read_text().strip())
+        os.kill(int(proc.name), signal.SIGTERM)
+        for _ in range(40):
+            if not proc.exists():
+                break
+            time.sleep(.1)
+        if proc.exists() and scope:
+            subprocess.run(["systemctl","--user","stop",scope.group(1)],check=False,timeout=15)
+    except (OSError, ValueError, IndexError, subprocess.TimeoutExpired):
+        continue
+uri = "steam://open/games" if target=="library" else "steam://rungameid/"+str(int(target))
+# Let the compositor switch back to the Steam window before issuing the next
+# request. This also covers a graphics-session restart during a handoff.
+def steam_home_ready():
+    for _ in range(100):
+        focused = subprocess.run(["xprop", "-root", "GAMESCOPE_FOCUSED_APP"],
+                                 text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        if focused.stdout.rstrip().endswith("= 769"):
+            time.sleep(.8)
+            return True
+        time.sleep(.4)
+    return False
+
+if not steam_home_ready():
+    if subprocess.run(["pgrep","-u",str(os.getuid()),"-x","steam"], stdout=subprocess.DEVNULL).returncode:
+        sys.exit(1)
+subprocess.run(["/usr/bin/steam",uri],check=True)
+
+if target != "library":
+    # Steam starts a separate session for the selected title. Return to the
+    # frontend when that title closes, as long as this Gaming Mode session still owns the screen.
+    appid = int(target)
+    if appid > 0xffffffff:
+        appid >>= 32
+    def scopes(pattern):
+        return subprocess.check_output(["systemctl","--user","list-units","--type=scope","--state=running",
+                                        "--plain","--no-legend",pattern],text=True).strip()
+    def session():
+        return subprocess.check_output(["systemctl","--user","show","gamescope-session-plus@ogui-steam.service",
+                                        "-p","InvocationID","--value"],text=True).strip()
+    started_in = session()
+    game_scope = f"app-steam-app{appid}-*.scope"
+    for _ in range(50):
+        if scopes(game_scope): break
+        time.sleep(1)
+    else:
+        sys.exit(0)
+    while scopes(game_scope) and session()==started_in:
+        time.sleep(2)
+    time.sleep(2)
+    if session()==started_in and not scopes("app-steam-app*.scope"):
+        launcher = (home/".local/share/omnix-library/manager-id").read_text().strip()
+        subprocess.run(["/usr/bin/steam", "steam://rungameid/"+launcher],check=True)

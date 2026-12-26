@@ -1,0 +1,98 @@
+#!/usr/bin/python3
+import configparser
+import hashlib
+import json
+import os
+import re
+from pathlib import Path
+import vdf
+
+home = Path.home()
+base = home / ".local/share/omnix-library/titles"
+catalog = home / ".local/share/omnix-emulators/catalog.tsv"
+excluded = {"steam", "net.lutris.Lutris", "com.vysp3r.ProtonPlus", "kytyps5-native", "org.libretro.RetroArch"}
+for row in catalog.read_text().splitlines():
+    if row and not row.startswith("#"):
+        excluded.add(row.split("|")[5])
+titles = {kind: {} for kind in ("steam", "linux", "windows")}
+
+def register(kind, title, details):
+    name = re.sub(r"[/\x00-\x1f]", "_", title).strip().strip(".") or "Game"
+    if name in titles[kind] and titles[kind][name] != details:
+        name += " (" + hashlib.sha256(str(details).encode()).hexdigest()[:7] + ")"
+    titles[kind][name] = details
+
+register("steam", "Open Steam Library", {"steam": "library"})
+steam = home / ".local/share/Steam"
+folders = steam / "steamapps/libraryfolders.vdf"
+if folders.is_file():
+    with folders.open() as stream:
+        libraries = vdf.load(stream)["libraryfolders"]
+    for library in libraries.values():
+        if not isinstance(library, dict) or "path" not in library:
+            continue
+        for manifest in (Path(library["path"]) / "steamapps").glob("appmanifest_*.acf"):
+            try:
+                with manifest.open() as stream:
+                    app = vdf.load(stream)["AppState"]
+                title, appid = app["name"], app["appid"]
+                if not (int(app["StateFlags"]) & 4) or not appid.isdecimal():
+                    continue
+                if re.match(r"^(Proton(?: |$)|Steam (?:Linux Runtime|Controller|Deck|Cloud)|Steamworks Common|SteamVR$)", title, re.I):
+                    continue
+                folder = manifest.parent / "common" / app["installdir"]
+                if folder.is_dir():
+                    register("steam", title, {"steam": appid, "install_root": str(folder)})
+            except (OSError, ValueError, KeyError, SyntaxError):
+                continue
+
+roots = [home/".local/share/applications", home/".local/share/flatpak/exports/share/applications",
+         Path("/var/lib/flatpak/exports/share/applications"), Path("/usr/local/share/applications"),
+         Path("/usr/share/applications")]
+seen = set()
+shortcut_ids = {}
+for path in (steam/"userdata").glob("*/config/shortcuts.vdf"):
+    with path.open("rb") as stream:
+        for item in vdf.binary_load(stream).get("shortcuts", {}).values():
+            desktop = item.get("ShortcutPath", "")
+            if desktop and item.get("appid") is not None:
+                shortcut_ids[str(Path(desktop).resolve())] = str(((item["appid"] & 0xffffffff) << 32) | 0x02000000)
+for folder in roots:
+    for entry in sorted(folder.glob("*.desktop")):
+        if entry.name in seen:
+            continue
+        seen.add(entry.name)
+        data = configparser.ConfigParser(interpolation=None, strict=False)
+        try:
+            data.read(entry)
+            app = data["Desktop Entry"]
+            categories = set(app.get("Categories", "").split(";"))
+            if app.get("Type") != "Application" or "Game" not in categories or "Emulator" in categories:
+                continue
+            if app.getboolean("NoDisplay", False) or app.getboolean("Hidden", False):
+                continue
+            if entry.stem in excluded or entry.stem.startswith(("omnix-", "net.retrodeck.", "steam_app_")):
+                continue
+            if not app.get("Exec") or "steam://rungameid" in app["Exec"]:
+                continue
+            kind = "windows" if entry.stem == "beamng-drive-tdf" else "linux"
+            if str(entry.resolve()) in shortcut_ids:
+                register(kind, app["Name"], {"steam": shortcut_ids[str(entry.resolve())]})
+            else:
+                register(kind, app["Name"], {"desktop": str(entry)})
+        except (OSError, ValueError, KeyError, configparser.Error):
+            continue
+for kind, games in titles.items():
+    folder = base / kind
+    folder.mkdir(parents=True, exist_ok=True)
+    expected = set()
+    for name, details in games.items():
+        target = folder / (name + ".omnixgame")
+        expected.add(target)
+        content = json.dumps(details, ensure_ascii=False) + "\n"
+        if not target.exists() or target.read_text() != content:
+            tmp = target.with_suffix(".tmp")
+            tmp.write_text(content)
+            tmp.replace(target)
+    for old in set(folder.glob("*.omnixgame")) - expected:
+        old.unlink()

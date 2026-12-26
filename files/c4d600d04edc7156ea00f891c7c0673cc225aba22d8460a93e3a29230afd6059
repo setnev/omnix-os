@@ -1,0 +1,16 @@
+[Unit]
+Description=Omnix: keep Bluetooth listening for controllers during sleep
+DefaultDependencies=no
+Before=sleep.target
+StopWhenUnneeded=yes
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/libexec/omnix/omnix-bluetooth-wake sleep
+ExecStop=/usr/local/libexec/omnix/omnix-bluetooth-wake wake
+TimeoutStartSec=20
+TimeoutStopSec=20
+
+[Install]
+WantedBy=sleep.target

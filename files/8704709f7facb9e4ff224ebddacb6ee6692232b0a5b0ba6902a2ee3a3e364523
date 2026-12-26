@@ -1,0 +1,127 @@
+#!/usr/bin/python3
+"""Launch one title. Hold the controller's Back and Start buttons to return."""
+import configparser
+import json
+import os
+import selectors
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+from evdev import InputDevice, ecodes, list_devices
+from gi.repository import GLib
+
+home = Path.home()
+tools = home / ".local/share/omnix-library/bin"
+target_root = (tools.parent / "titles").resolve()
+keys = {ecodes.BTN_SELECT, ecodes.BTN_START}
+
+def handoff(target):
+    subprocess.run(["/usr/bin/systemd-run", "--user", "--quiet", "--collect",
+                    "--setenv=DISPLAY=:0", str(tools/"steam-handoff"), target], check=True)
+
+def desktop_command(path):
+    config = configparser.ConfigParser(interpolation=None, strict=False)
+    config.read(path)
+    app = config["Desktop Entry"]
+    _, words = GLib.shell_parse_argv(app["Exec"])
+    args = []
+    for word in words:
+        if word in ("%f", "%F", "%u", "%U"):
+            continue
+        if word == "%i":
+            if app.get("Icon"):
+                args.extend(["--icon", app["Icon"]])
+        else:
+            args.append(word.replace("%c", app["Name"]).replace("%k", str(path)).replace("%%","%"))
+    return args, app.get("Path") or None
+
+def close_game(child):
+    # Give the focused game a normal window-close event before ending its process group.
+    try:
+        win = subprocess.check_output(["xdotool", "getwindowfocus"], text=True, stderr=subprocess.DEVNULL).strip()
+        owner = int(subprocess.check_output(["xdotool","getwindowpid",win], text=True, stderr=subprocess.DEVNULL))
+        if os.getpgid(owner) == child.pid:
+            subprocess.run(["wmctrl","-i","-c",hex(int(win))], check=False)
+            try:
+                child.wait(timeout=4)
+                return
+            except subprocess.TimeoutExpired:
+                pass
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        pass
+    if child.poll() is None:
+        try:
+            os.killpg(child.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+
+def play(command, cwd):
+    # Omnix already handles controller input and supervises this session.
+    # Keep the emulator in its process group so the confirmed exit reaches it.
+    if os.environ.pop("OMNIX_OWNS_GAME", None) == "1":
+        if cwd:
+            os.chdir(cwd)
+        os.execvpe(command[0], command, os.environ)
+    child = subprocess.Popen(command, cwd=cwd, start_new_session=True)
+    with selectors.DefaultSelector() as selector:
+        devices, pressed, held = {}, {}, {}
+        refresh_at = 0
+        try:
+            while child.poll() is None:
+                now = time.monotonic()
+                if now >= refresh_at:
+                    for path in set(list_devices())-set(devices):
+                        try:
+                            dev = InputDevice(path)
+                            codes = dev.capabilities().get(ecodes.EV_KEY, [])
+                            if not keys.issubset(codes) or ecodes.BTN_SOUTH not in codes:
+                                dev.close()
+                                continue
+                            selector.register(dev, selectors.EVENT_READ)
+                            devices[path], pressed[path] = dev, set()
+                        except (PermissionError, FileNotFoundError, OSError):
+                            continue
+                    refresh_at = now+4
+                for entry, mask in selector.select(0.15):
+                    dev = entry.fileobj
+                    try:
+                        for event in dev.read():
+                            if event.type == ecodes.EV_KEY and event.code in keys:
+                                if event.value:
+                                    pressed[dev.path].add(event.code)
+                                else:
+                                    pressed[dev.path].discard(event.code)
+                                if pressed[dev.path] == keys:
+                                    held.setdefault(dev.path,time.monotonic())
+                                else:
+                                    held.pop(dev.path,None)
+                    except BlockingIOError:
+                        pass
+                    except OSError:
+                        selector.unregister(dev)
+                        devices.pop(dev.path,None)
+                        held.pop(dev.path,None)
+                        dev.close()
+                if any(time.monotonic()-start >= 1.2 for start in held.values()):
+                    close_game(child)
+                    break
+        finally:
+            for dev in devices.values():
+                dev.close()
+    return child.wait()
+
+args = sys.argv[1:]
+if len(args)==1:
+    item = Path(args[0]).resolve()
+    if not item.is_relative_to(target_root) or item.suffix != ".omnixgame":
+        sys.exit("Unknown game entry")
+    spec = json.loads(item.read_text())
+    if "steam" in spec:
+        handoff(spec["steam"])
+        sys.exit(0)
+    command, cwd = desktop_command(Path(spec["desktop"]))
+else:
+    command, cwd = [str(home/".local/share/omnix-emulators/launch"), *args], None
+sys.exit(play(command,cwd))

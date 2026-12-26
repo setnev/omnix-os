@@ -1,0 +1,5 @@
+# Omnix: whoever sits at the console may set the player lights and the Home light of Nintendo Switch controllers, which the
+# kernel's hid-nintendo driver offers as LEDs in /sys. A charging grip's raw reports may be read like a Joy-Con's over
+# Bluetooth (Steam's rules forget the grip). Nothing else is opened.
+ACTION!="remove", SUBSYSTEM=="leds", KERNEL=="*:057E:20*", RUN+="/usr/bin/chmod 0666 /sys%p/brightness"
+ACTION!="remove", SUBSYSTEM=="hidraw", KERNELS=="*:057E:200E.*", TAG+="uaccess"

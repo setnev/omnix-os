@@ -1,0 +1,637 @@
+"""Drawing for the Control Center: the list at the left, Overview, and the live readings of Performance."""
+import math
+
+import cairo
+import brand
+import control_center as C
+import shell_paint as P
+from gi.repository import GLib
+
+RAIL, RAIL_ROW = 117, 42
+
+
+def panel(s, x, y, w, h, r=14, strong=False):
+    P.fill_gradient(s, x, y, w, h, x, y, x, y + h, [(0, (*P.CARD[:3], .95 if strong else .72)), (1, (*P.PANEL[:3], .9))], r)
+    s.box(x, y, w, h, r, (*P.DIM[:3], .34), 1)
+
+
+def rail(s, focus_here):
+    """Overview and the four groups. The group in use shows its categories, so that everything fits without scrolling."""
+    from shell import CATEGORIES
+    sh = s.ui.shell
+    P.spaced(s, 'CONTROL CENTER', 54, 88, 13, 2.2, P.MUTED)
+    names = dict(CATEGORIES)
+    now = None if sh.overview else CATEGORIES[sh.cat][0]
+    y = RAIL
+
+    def line(icon, label, at, on, inner, kind, value):
+        lit = on and sh.set_focus == 'cats' and focus_here
+        x = 62 if inner else 40
+        if on:
+            s.box(x, y, 330 - x, 38, 10, P.FOCUS if lit else P.SEL)
+            if not lit:
+                s.box(x, y + 7, 4, 24, 2, P.ACCENT)
+        col = P.INK if lit else P.WHITE if on or at else P.MUTED
+        P.glyph(s, icon, x + 16, y + (9 if inner else 8), 20 if inner else 22, col)
+        s.text(label, x + 50, y + (9 if inner else 8), 330 - x - 56, 16 if inner else 17, True, col)
+        P.hit(s, 40, y, 290, 38, kind, value)
+
+    line('grid', 'Overview', False, sh.overview, False, 'overview', None)
+    y += RAIL_ROW + 6
+    for _, label, icon, keys in C.GROUPS:
+        here = now in keys
+        line(icon, label, here, False, False, 'cat', sh.category(keys[0]))
+        y += RAIL_ROW
+        if here:
+            for key in keys:
+                line(key, names[key], False, key == now, True, 'cat', sh.category(key))
+                y += RAIL_ROW
+    s.box(343, 92, 1, 572, 0, (*P.DIM[:3], .25))
+
+
+def overview(s, focus_here):
+    from shell import CATEGORIES
+    sh = s.ui.shell
+    names, places = dict(CATEGORIES), C.spots()
+    at = sh.over_at if focus_here and sh.set_focus == 'over' else None
+    s.text('Control Center', C.X, 80, 500, 28, True)
+    P.rtext(s, 'Your console at a glance', C.X + C.WIDE - 4, 92, 15, False, P.MUTED)
+    hero(s, places['hero'], at == 'hero')
+    facts(s, places, at)
+    each = (C.WIDE - 3 * C.GAP) / 4
+    for i, (_, label, icon, keys) in enumerate(C.GROUPS):
+        x = C.X + i * (each + C.GAP)
+        panel(s, x, C.COLUMNS, each, 340)
+        P.glyph(s, icon, x + 16, C.COLUMNS + 12, 22, P.ACCENT)
+        s.text(label, x + 46, C.COLUMNS + 14, each - 50, 15, True)
+        for j, key in enumerate(keys):
+            bx, by, bw, bh = places[key]
+            on = at == key
+            s.box(bx + 8, by - 2, bw - 16, 1, 0, (*P.DIM[:3], .28))
+            if on:
+                s.box(bx, by, bw, bh, 10, P.FOCUS)
+            col = P.INK if on else P.WHITE
+            P.glyph(s, key, bx + 11, by + 15, 21, col)
+            s.text(names[key], bx + 44, by + 6, bw - 68, 16, True, col)
+            s.text(sh.overview_state(key), bx + 44, by + 29, bw - 62, 12.5, False, (*P.INK[:3], .8) if on else P.MUTED)
+            s.text('›', bx + bw - 18, by + 12, 14, 20, False, col if on else P.MUTED)
+            P.hit(s, bx, by, bw, bh, 'overitem', key)
+
+
+def hero(s, button, on):
+    sh, c = s.ui.shell, s.c
+    dark = P.THEME.palette()['DARK']
+    x, y, w, h = C.HERO
+    panel(s, x, y, w, h, 16, True)
+    c.save()
+    s.box(x, y, w, h, 16, None)
+    c.clip()
+    glow = cairo.RadialGradient(x + w - 130, y + h / 2, 10, x + w - 130, y + h / 2, 250)
+    glow.add_color_stop_rgba(0, *P.ACCENT[:3], .26)
+    glow.add_color_stop_rgba(1, *P.ACCENT[:3], 0)
+    c.set_source(glow)
+    c.paint()
+    brand.draw(c, brand.SYMBOL, x + w - 130 - brand.width(brand.SYMBOL, 120) / 2, y + (h - 120) / 2, 120, dark)
+    c.restore()
+    c.new_path()
+    brand.draw(c, brand.WORDMARK, x + 27, y + 22, 13, dark)
+    s.text(brand.MODEL, x + 25, y + 38, 260, 34, True)
+    icon, words, fine = sh.readiness()
+    P.glyph(s, icon, x + 27, y + 91, 18, P.ACCENT if fine else P.WARN)
+    s.text(words, x + 54, y + 90, 300, 16, True, P.WHITE if fine else P.WARN)
+    bx, by, bw, bh = button
+    s.box(bx, by, bw, bh, 11, P.FOCUS if on else (*P.RAISED[:3], .9))
+    if not on:
+        s.box(bx, by, bw, bh, 11, (*P.ACCENT[:3], .8), 1.5)
+    col = P.INK if on else P.WHITE
+    P.glyph(s, 'performance', bx + 14, by + 10, 22, col)
+    s.text('Performance', bx + 46, by + 11, bw - 52, 16, True, col)
+    s.text(sh.overview_state('performance'), bx + bw + 16, by + 12, 160, 14, False, P.MUTED)
+    P.hit(s, *button, 'overitem', 'hero')
+
+
+def facts(s, places, at):
+    ui, sh = s.ui, s.ui.shell
+    info = ui.controllers.link(ui.active_pad) if ui.active_pad else None
+    charge = info['battery'] if info else None
+    pad = f'{charge} %' if charge is not None else info['link'] if info else 'Not connected'
+    values = {'storage': ('Free storage', sh.overview_state('storage').removesuffix(' free')),
+              'controllers': ('Controller battery' if charge is not None else 'Controller', pad),
+              'display': ('Display', sh.screen_words())}
+    for key, (label, value) in values.items():
+        x, y, w, h = places['card.' + key]
+        on = at == 'card.' + key
+        panel(s, x, y, w, h, 12)
+        if on:
+            s.box(x, y, w, h, 12, P.FOCUS)
+        col, soft = (P.INK, (*P.INK[:3], .8)) if on else (P.WHITE, P.MUTED)
+        P.glyph(s, key, x + 18, y + 16, 28, col)
+        s.text(label, x + 64, y + 7, 180, 13, False, soft)
+        s.text(value, x + 64, y + 25, 200, 21, True, col)
+        if key == 'controllers' and charge is not None:
+            bx = x + 78 + P.measure(s, value, 21, True)
+            s.box(bx, y + 31, 34, 16, 4, col, 1.5)
+            s.box(bx + 35.5, y + 36, 3, 6, 1, col)
+            s.box(bx + 3, y + 34, max(2, 28 * min(100, charge) / 100), 10, 2, col if on else P.ACCENT if charge > 15 else P.WARN)
+        s.text('›', x + w - 24, y + 14, 16, 22, False, soft)
+        P.hit(s, x, y, w, h, 'overitem', 'card.' + key)
+
+
+# ----- Performance: what the graphics and the memory do right now -----
+def readings(s, x, y, w, h):
+    sh, sys = s.ui.shell, s.ui.shell.sys
+    if P.time_due(sh):
+        sh.perf_at = GLib.get_monotonic_time()
+        sys.perf = sys.sample_perf()
+    keep_going(s)
+    past, perf = list(sys.perf_past), sys.perf or {}
+    each = (w - 2 * 12) / 3
+    top = sh.profiles.ceiling
+    for i, (icon, label, value, key, low, high) in enumerate((
+            ('chip', 'Graphics temperature', perf.get('gpu_temp'), 'temp', 30, 95),
+            ('performance', 'Graphics speed', perf.get('gpu_clock'), 'mhz', 0, top),
+            ('layers', 'Memory in use', (perf.get('ram') or '').split(' / ')[0] and perf['ram'].split(' / ')[0] + ' GiB', 'ram', 0, None))):
+        px = x + i * (each + 12)
+        panel(s, px, y, each, h)
+        P.glyph(s, icon, px + 16, y + 15, 28, P.ACCENT)
+        s.text(label, px + 60, y + 9, each - 70, 13, False, P.MUTED)
+        s.text(value or 'Not available', px + 60, y + 27, each - 70, 22 if value else 16, True, P.WHITE if value else P.MUTED)
+        seen = [p[key] for p in past if p.get(key) is not None]
+        if not value or not seen:
+            continue
+        high = high or past[-1].get('ram_total') or 1
+        part = lambda v: max(0, min(1, (v - low) / max(1e-9, high - low)))
+        gx, gy, gw, gh = px + 16, y + 62, each - 32, h - 76
+        if key == 'temp':
+            curve(s, gx, gy, gw, gh, [part(v) for v in seen], sys.perf_past.maxlen)
+        elif key == 'ram':
+            n = sys.perf_past.maxlen
+            bar = gw / n
+            for j, v in enumerate(seen):
+                tall = max(2, gh * part(v))
+                s.box(gx + (n - len(seen) + j) * bar, gy + gh - tall, bar - 2, tall, 1.5, (*P.ACCENT[:3], .45 + .5 * j / len(seen)))
+        else:
+            s.box(gx, gy + gh - 14, gw, 10, 5, (*P.MUTED[:3], .22))
+            s.box(gx, gy + gh - 14, max(10, gw * part(seen[-1])), 10, 5, P.ACCENT)
+
+
+def curve(s, x, y, w, h, values, room):
+    c = s.c
+    each = w / (room - 1)
+    points = [(x + (room - len(values) + i) * each, y + h - h * v) for i, v in enumerate(values)]
+    if len(points) < 2:
+        points = [(x + w - each, points[0][1]), points[0]]
+    c.save()
+    c.new_path()
+    c.move_to(points[0][0], y + h)
+    for p in points:
+        c.line_to(*p)
+    c.line_to(points[-1][0], y + h)
+    c.close_path()
+    shade = cairo.LinearGradient(0, y, 0, y + h)
+    shade.add_color_stop_rgba(0, *P.ACCENT[:3], .5)
+    shade.add_color_stop_rgba(1, *P.ACCENT[:3], .04)
+    c.set_source(shade)
+    c.fill()
+    c.move_to(*points[0])
+    for p in points[1:]:
+        c.line_to(*p)
+    c.set_source_rgba(*P.ACCENT[:3], 1)
+    c.set_line_width(2)
+    c.set_line_join(cairo.LINE_JOIN_ROUND)
+    c.stroke()
+    c.restore()
+
+
+def keep_going(s):
+    """Draw again in a second, for as long as the readings are on screen and nothing is played over them."""
+    ui, sh = s.ui, s.ui.shell
+    if sh.perf_timer or ui.behind():
+        return
+
+    def again():
+        sh.perf_timer = 0
+        if ui.overlay == 'sysset':
+            ui.area.queue_draw()
+        return False
+    sh.perf_timer = GLib.timeout_add(1000, again)
+
+
+# ----- Storage: what the drive is filled with -----
+def storage(s, x, y, w, h):
+    ui, sh = s.ui, s.ui.shell
+    st = sh.sys.storage
+    panel(s, x, y, w, h)
+    P.glyph(s, 'storage', x + 18, y + 17, 32, P.ACCENT)
+    if not st:
+        s.text('Reading…', x + 68, y + 22, 300, 20, True, P.MUTED)
+        return
+    size = P.human_size
+    s.text(size(st['free']) + ' free', x + 68, y + 9, 360, 24, True)
+    s.text('of ' + size(st['total']) + ' on this console', x + 68, y + 41, 360, 13, False, P.MUTED)
+    with ui.storage.mutex:
+        games = sum(rec.get('bytes', 0) for _, rec in ui.storage.entries.values())
+    saves = sum(v['size'] for v in sh.saves or [])
+    games = min(games, st['used'])
+    saves = min(saves, st['used'] - games)
+    parts = [('Cached games', games, P.ACCENT), ('Save data', saves, P.GOLD),
+             ('System and everything else', st['used'] - games - saves, (*P.MUTED[:3], .75)), ('Free', st['free'], (*P.MUTED[:3], .2))]
+    drives = sh.drives_label()
+    bad = 'not connected' in drives
+    if sh.drive_list:
+        words = 'Network drives: ' + ('connected' if not bad else drives)
+        P.rtext(s, words, x + w - 18, y + 16, 14, True, P.WARN if bad else P.MUTED, maxw=360)
+        if bad:
+            P.glyph(s, 'warning', x + w - 44 - min(360, P.measure(s, words, 14, True)), y + 15, 18, P.WARN)
+    bx, by, bw, total = x + 18, y + 68, w - 36, max(1, st['total'])
+    s.c.save()
+    s.box(bx, by, bw, 18, 9, None)
+    s.c.clip()
+    at = bx
+    for _, amount, col in parts:
+        wide = bw * amount / total
+        if amount:
+            wide = max(wide, 3)  # what is there can be seen, however little
+        s.box(at, by, wide + .5, 18, 0, col)
+        at += wide
+    s.c.restore()
+    s.c.new_path()
+    at = bx
+    for label, amount, col in parts[:3]:
+        s.box(at, y + 101, 11, 11, 3, col)
+        words = f'{label}  {size(amount)}'
+        s.text(words, at + 18, y + 97, 300, 13, False, P.MUTED)
+        at += 18 + P.measure(s, words, 13) + 26
+
+
+# ----- Display: the screen as it is set now -----
+def display(s, x, y, w, h):
+    sh = s.ui.shell
+    out = sh.sys.output()
+    panel(s, x, y, w, h)
+    tw, th = 152, 86
+    tx, ty = x + 20, y + (h - th - 12) / 2
+    s.box(tx, ty, tw, th, 6, (*P.BG[:3], 1))
+    s.box(tx, ty, tw, th, 6, P.MUTED if out else P.DIM, 2.5)
+    s.box(tx + tw / 2 - 26, ty + th + 6, 52, 4, 2, P.MUTED if out else P.DIM)
+    if out:
+        tall = 40
+        brand.draw(s.c, brand.SYMBOL, tx + (tw - brand.width(brand.SYMBOL, tall)) / 2, ty + (th - tall) / 2, tall, P.THEME.palette()['DARK'])
+        s.c.new_path()
+    left = tx + tw + 28
+    if not out:
+        s.text('Reading the display…' if 'display' in sh.sys.busy else 'No display information', left, y + 46, 400, 20, True, P.MUTED)
+        return
+    now = out['current']
+    s.text(sh.screen_words(), left, y + 14, 330, 28, True)
+    s.text(f"{now['w']} × {now['h']}  ·  Screen {out['name']}", left, y + 56, 340, 15, False, P.MUTED)
+    if out['modes']:
+        best = max(out['modes'], key=lambda m: (m['w'] * m['h'], m['hz']))
+        here = (best['w'], best['h'], best['hz']) == (now['w'], now['h'], now['hz'])
+        s.text('The best this screen offers' if here else f"Can go up to {best['w']} × {best['h']} · {best['hz']} Hz", left, y + 82, 340, 14,
+               False, P.ACCENT if here else P.MUTED)
+    level = sh.sys.idle.level
+    for i, (label, value) in enumerate((('Interface scale', f"{round(out['scale'] * 100)} %"),
+                                        ('Brightness', f'{level} %' if level is not None else 'Not adjustable'))):
+        px = x + w - 300 + i * 148
+        s.box(px - 16, y + 24, 1, h - 48, 0, (*P.DIM[:3], .35))
+        s.text(label, px, y + 32, 128, 13, False, P.MUTED)
+        s.text(value, px, y + 54, 134, 22 if len(value) < 8 else 15, True)
+
+
+# ----- Controllers: who is connected -----
+def controllers(s, x, y, w, h):
+    import padart
+    import padps
+    ui = s.ui
+    c = ui.controllers
+    pads = sorted(c.connected, key=lambda p: p.path != ui.active_pad)[:4]
+    if not pads:
+        panel(s, x, y, w, h)
+        P.glyph(s, 'controllers', x + 24, y + h / 2 - 24, 48, P.DIM)
+        s.text('No controller connected', x + 96, y + 34, 500, 20, True)
+        s.text('Press a button on yours to wake it, or choose Connect a controller below.', x + 96, y + 66, w - 120, 14, False, P.MUTED)
+        return
+    each = (w - 12 * (len(pads) - 1)) / len(pads)
+    roomy = each > 380
+    for i, pad in enumerate(pads):
+        px = x + i * (each + 12)
+        used = pad.path == ui.active_pad
+        panel(s, px, y, each, h, strong=used)
+        if used:
+            s.box(px, y, each, h, 14, (*P.ACCENT[:3], .8), 1.5)
+        left = px + 18
+        if roomy:
+            live = P.pad_scene(s) if used else {}
+            pressed, axes = live.get('pressed', frozenset()), live.get('axes', (0,) * 6)
+            if c.is_switch(pad.path):
+                import padnx
+                padnx.live(s.c, ui, pad.path, px + 12, y + 10, 190, h - 20, pressed, axes, P.ACCENT[:3], still=not used)
+            elif c.is_ps5(pad.path):
+                padps.draw_front(s.c, px + 106, y + h / 2 + 2, .17, pressed=pressed, axes=axes, accent=P.ACCENT[:3],
+                                 shell_name=c.ps5(pad.key)['shell'])
+            else:
+                padart.draw_front(s.c, px + 106, y + h / 2 + 2, .19, pressed=pressed, axes=axes, accent=P.ACCENT[:3],
+                                  shell=c.options(pad.key)['shell'])
+            s.c.new_path()
+            left = px + 206
+        room = px + each - left - 14
+        s.box(left, y + 22, 10, 10, 5, (*c.color(pad.path), 1))
+        s.text(pad.name, left + 18, y + 14, room - 18, 18 if roomy else 16, True)
+        info = c.link(pad.path)
+        s.text(info['link'] + (' · In use' if used else ''), left, y + 44, room, 14, False, P.MUTED)
+        charge = info['battery']
+        if charge is None:
+            s.text('Battery not reported', left, y + 78, room, 14, False, P.MUTED)
+            continue
+        low = charge <= 15 and not info.get('charging')
+        s.box(left, y + 80, 48, 22, 5, P.WARN if low else P.MUTED, 1.8)
+        s.box(left + 50, y + 87, 3.5, 8, 1.2, P.WARN if low else P.MUTED)
+        s.box(left + 4, y + 84, max(3, 40 * min(100, charge) / 100), 14, 2.5, P.WARN if low else P.ACCENT)
+        if info.get('charging') and not roomy:
+            P.glyph(s, 'bolt', left + room - 22, y + 80, 20, P.ACCENT)
+        s.text(f'{charge} %' + (' · Charging' if info.get('charging') and roomy else ' · Low' if low else ''), left + 64, y + 78, room - 64, 18, True,
+               P.WARN if low else P.WHITE)
+
+
+# ----- Network: from the console to the internet, and to the games -----
+def network(s, x, y, w, h):
+    sh = s.ui.shell
+    panel(s, x, y, w, h)
+    stops = sh.network_path()
+    each = (w - 24) / len(stops)
+    colors = {'ok': P.ACCENT, 'bad': P.WARN, 'wait': P.MUTED, 'none': P.DIM}
+    middle = lambda i: x + 12 + each * (i + .5)
+    for i, (icon, label, words, how) in enumerate(stops):
+        cx, col = middle(i), colors[how]
+        if i and label != 'Game share':  # the share is a way of its own
+            good = how == 'ok'
+            s.box(middle(i - 1) + 34, y + 37, each - 68, 2.5, 1, (*col[:3], .8 if good else .4))
+            if how == 'bad':
+                P.glyph(s, 'close', (middle(i - 1) + cx) / 2 - 8, y + 30, 16, P.WARN)
+        elif i:
+            s.box(cx - each / 2, y + 20, 1, h - 40, 0, (*P.DIM[:3], .35))
+        s.box(cx - 24, y + 14, 48, 48, 24, (*col[:3], .16))
+        s.box(cx - 24, y + 14, 48, 48, 24, col, 1.5)
+        P.glyph(s, icon, cx - 13, y + 25, 26, col)
+        P.ctext(s, label, cx, y + 69, 15, True)
+        wide = min(each - 10, P.measure(s, words, 13))
+        s.text(words, cx - wide / 2, y + 94, each - 8, 13, False, P.WARN if how == 'bad' else P.MUTED)
+
+
+# ----- Power -----
+BIG = 170  # the height of the row of large buttons
+
+
+def big_button(s, r, x, y, w, h, on, target):
+    """One of the large buttons. What it does and how long it is held is that of its row."""
+    sh = s.ui.shell
+    icon, col = r['big']
+    button = sh.row_button(r)
+    s.box(x, y, w, h, 16, P.SEL if on else (*P.CARD[:3], .9))
+    s.box(x + w / 2 - 28, y + 16, 56, 56, 28, col)
+    P.glyph(s, icon, x + w / 2 - 15, y + 29, 30, (1, 1, 1, 1))
+    size = 17
+    while size > 11 and P.measure(s, r['label'], size, True) > w - 16:
+        size -= 1
+    P.ctext(s, r['label'], x + w / 2, y + 82, size, True)
+    secs = sh.guard.seconds(button)
+    P.ctext(s, f'Hold {secs:g} s' if secs else 'Press', x + w / 2, y + 113, 13, False, P.MUTED)
+    P.halo(s, button, x, y, w, h, 16, on)
+    if on:
+        P.held(s, x, y, w, h, 16)
+    P.hit(s, x, y, w, h, *target)
+
+
+def three(s, x, y, w, h, facts):
+    """Three facts side by side: (icon, label, value, detail, is it fine)."""
+    each = (w - 24) / 3
+    for i, (icon, label, value, detail, fine) in enumerate(facts):
+        px = x + i * (each + 12)
+        panel(s, px, y, each, h)
+        P.glyph(s, icon, px + 16, y + 16, 28, P.ACCENT if fine else P.WARN)
+        s.text(label, px + 58, y + 10, each - 68, 13, False, P.MUTED)
+        s.text(value, px + 58, y + 29, each - 68, 19, True, P.WHITE if fine else P.WARN)
+        s.text(detail, px + 18, y + 70, each - 34, 13.5, False, P.MUTED, lines=2)
+
+
+def power(s, x, y, w, h):
+    three(s, x, y, w, h, s.ui.shell.power_facts())
+
+
+# ----- Sound -----
+def sound(s, x, y, w, h):
+    ui, sh = s.ui, s.ui.shell
+    a, feel = sh.sys.audio, ui.feel
+    wide = w * .62
+    panel(s, x, y, wide, h)
+    level, muted = a['volume'], a['muted']
+    P.glyph(s, 'mute' if muted else 'sound', x + 20, y + 20, 40, P.WARN if muted else P.ACCENT)
+    s.text('Muted' if muted else f'{level} %' if level is not None else 'Reading…', x + 80, y + 11, 220, 30, True, P.WARN if muted else P.WHITE)
+    s.text(sh.sys.sink_label(), x + 80, y + 52, wide - 100, 14, False, P.MUTED)
+    bars = 30
+    each = (wide - 40) / bars
+    for i in range(bars):  # a staircase: quiet at the left, loud at the right
+        tall = 7 + 25 * i / (bars - 1)
+        lit = level is not None and (i + 1) * 100 / bars <= level + .01
+        s.box(x + 20 + i * each, y + h - 14 - tall, each - 4, tall, 2, (*((P.MUTED if muted else P.ACCENT)[:3]), 1 if lit else .18))
+    px = x + wide + 12
+    panel(s, px, y, w - wide - 12, h)
+    P.glyph(s, 'notes', px + 18, y + 16, 28, P.ACCENT if feel.sounds_on else P.DIM)
+    s.text('Menu sounds', px + 60, y + 10, 200, 13, False, P.MUTED)
+    s.text((feel.chosen('move') or 'Custom') if feel.sounds_on else 'Off', px + 60, y + 29, w - wide - 90, 20, True)
+    if feel.sounds_on:
+        s.text(f'Volume {feel.volume} %', px + 18, y + 72, 240, 14, False, P.MUTED)
+        room = w - wide - 48
+        s.box(px + 18, y + h - 24, room, 8, 4, (*P.MUTED[:3], .22))
+        if feel.volume:
+            s.box(px + 18, y + h - 24, max(8, room * feel.volume / 100), 8, 4, P.ACCENT)
+
+
+# ----- Personalize: Home in small, and the colours -----
+def personalize(s, x, y, w, h):
+    from theme import COLOR_FIELDS, COVER_SIZES
+    sh = s.ui.shell
+    th = sh.theme
+    panel(s, x, y, w, h)
+    mx, my, mw, mh = x + 14, y + 12, 186, h - 24
+    s.box(mx, my, mw, mh, 8, P.BG)
+    P.fill_gradient(s, mx, my, mw, mh, mx, my, mx, my + mh, [(0, P.BG_TOP), (1, P.BG)], 8)
+    s.box(mx, my, mw, mh, 8, (*P.MUTED[:3], .5), 1.2)
+    s.box(mx + 9, my + 8, 26, 4, 2, P.WHITE)
+    for i in range(3):
+        s.box(mx + 46 + i * 20, my + 8, 14, 4, 2, P.ACCENT if not i else P.MUTED)
+    strength = {'full': .55, 'dim': .28, 'off': 0}[th['hero']]
+    s.box(mx + 9, my + 18, mw - 18, 38, 5, P.PANEL)
+    if strength:
+        P.fill_gradient(s, mx + 9, my + 18, mw - 18, 38, mx + 60, 0, mx + mw, 0, [(0, (*P.ACCENT[:3], 0)), (1, (*P.ACCENT[:3], strength))], 5)
+    s.box(mx + 16, my + 25, 50, 6, 2, P.WHITE)
+    s.box(mx + 16, my + 40, 28, 10, 4, P.FOCUS)
+    cw = 18 * COVER_SIZES[th['cover_size']]
+    n = int((mw - 16) // (cw + 5))
+    for i in range(n):
+        s.box(mx + 9 + i * (cw + 5), my + 62, cw, min(mh - 68, cw * 1.35), 3, P.CARD)
+    if n:
+        s.box(mx + 9, my + 62, cw, min(mh - 68, cw * 1.35), 3, P.FOCUS, 1.8)
+    left = mx + mw + 26
+    s.text(th['name'], left, y + 12, 300, 22, True)
+    s.text(f"{th['font']}  ·  Text {round(th['text_scale'] * 100)} %", left, y + 48, 300, 14, False, P.MUTED)
+    s.text('Aa', x + w - 88, y + 12, 80, 40, True, P.ACCENT)
+    each = (x + w - 18 - left) / len(COLOR_FIELDS)
+    short = {'bg_top': 'Top', 'bg_bottom': 'Bottom'}
+    for i, (key, label) in enumerate(COLOR_FIELDS):
+        cx = left + i * each
+        s.box(cx, y + 76, each - 8, 22, 6, (*th[key], 1))
+        s.box(cx, y + 76, each - 8, 22, 6, (*P.MUTED[:3], .5), 1)
+        s.text(short.get(key) or label.split()[0], cx, y + 102, each - 4, 11.5, False, P.MUTED)
+
+
+# ----- User profiles -----
+def disc(s, cx, cy, r, col, line=0):
+    """Round whatever the theme's corners are."""
+    s.c.new_path()
+    s.c.arc(cx, cy, r, 0, 2 * math.pi)
+    s.c.set_source_rgba(*col)
+    if line:
+        s.c.set_line_width(line)
+        s.c.stroke()
+    else:
+        s.c.fill()
+
+
+def people(s, x, y, w, h):
+    import people_paint
+    crowd = s.ui.shell.people
+    panel(s, x, y, w, h)
+    everyone = sorted(crowd.list, key=lambda p: p['id'] != crowd.current)
+    each = min(150, (w - 24) / len(everyone))
+    left = x + 12
+    for i, p in enumerate(everyone):
+        cx = left + each * (i + .5)
+        here = p['id'] == crowd.current
+        size = 62 if here else 52
+        top = y + 12 + (62 - size) / 2
+        if here:
+            disc(s, cx, top + size / 2, size / 2 + 4, P.ACCENT, 2.5)
+        people_paint.avatar(s, p, cx - size / 2, top, size)
+        if crowd.lock(p['id']).is_set:
+            disc(s, cx + size / 2 - 6, top + size - 7, 11, P.PANEL)
+            P.glyph(s, 'security', cx + size / 2 - 13, top + size - 14, 14, P.WHITE)
+        wide = min(each - 8, P.measure(s, p['name'], 14, True))
+        s.text(p['name'], cx - wide / 2, y + 82, each - 6, 14, True, P.WHITE if here else P.MUTED)
+        words = 'Signed in' if here else 'Administrator' if p['admin'] else 'Standard'
+        wide = min(each - 8, P.measure(s, words, 12))
+        s.text(words, cx - wide / 2, y + 104, each - 6, 12, False, P.ACCENT if here else P.DIM)
+    used = left + each * len(everyone)
+    if x + w - used > 240:
+        s.box(used + 14, y + 22, 1, h - 44, 0, (*P.DIM[:3], .35))
+        s.text('Every profile keeps its own', used + 36, y + 30, x + w - used - 50, 13, False, P.MUTED)
+        s.text('Favorites, history, look and limits', used + 36, y + 50, x + w - used - 50, 16, True, lines=2)
+
+
+# ----- Consoles -----
+def consoles(s, x, y, w, h):
+    ui, sh = s.ui, s.ui.shell
+    n = sh.count_games()
+    panel(s, x, y, w, h)
+    s.text(str(len(n['consoles'])), x + 20, y + 14, 120, 40, True, P.ACCENT)
+    s.text('consoles', x + 20, y + 66, 130, 15, True)
+    s.text(P.games_count(n['games']), x + 20, y + 90, 130, 13, False, P.MUTED)
+    s.box(x + 152, y + 22, 1, h - 44, 0, (*P.DIM[:3], .35))
+    room = w - 176
+    shown = n['consoles'][:7]
+    each = room / 7
+    for i, (key, count) in enumerate(shown):
+        cx = x + 164 + i * each
+        size = min(72, each - 14)
+        px = cx + (each - size) / 2
+        s.box(px, y + 12, size, size, 12, P.CARD)
+        pic = s.pic(ui.consoles.icon(key), False)
+        if pic:
+            s.image(pic, px, y + 12, size, size, 12)
+        P.ctext(s, f'{count:,}', cx + each / 2, y + 88, 14, True)
+        P.ctext(s, 'game' if count == 1 else 'games', cx + each / 2, y + 107, 11.5, False, P.MUTED)
+    if not shown:
+        s.text('No games yet. Add them to a folder, then choose Refresh the library under Games.', x + 176, y + 50, room - 20, 15, False, P.MUTED, lines=2)
+
+
+def library(s, x, y, w, h):
+    three(s, x, y, w, h, s.ui.shell.library_facts())
+
+
+def system(s, x, y, w, h):
+    three(s, x, y, w, h, s.ui.shell.system_facts())
+
+
+# ----- Bluetooth -----
+def bluetooth(s, x, y, w, h):
+    sh = s.ui.shell
+    b = sh.sys.bluetooth
+    if not b['present'] or not b['powered']:
+        panel(s, x, y, w, h)
+        P.glyph(s, 'bluetooth', x + 24, y + h / 2 - 24, 48, P.DIM)
+        words = ('Looking for Bluetooth…', '') if b['present'] is None else ('No Bluetooth adapter', 'Plug one into a USB port') if not b['present'] \
+            else ('Bluetooth is off', 'Wireless controllers and headsets cannot connect')
+        s.text(words[0], x + 96, y + 34, 500, 20, True)
+        s.text(words[1], x + 96, y + 66, w - 120, 14, False, P.MUTED)
+        return
+    some = [d for d in b['devices'] if d['connected']][:4]
+    if not some:
+        panel(s, x, y, w, h)
+        P.glyph(s, 'bluetooth', x + 24, y + h / 2 - 24, 48, P.ACCENT)
+        s.text('Nothing is connected', x + 96, y + 34, 500, 20, True)
+        n = sum(d['saved'] for d in b['devices'])
+        s.text(f"{n} saved device{'' if n == 1 else 's'}. Switch one on and it connects by itself." if n else 'Choose Add a device to pair the first one.',
+               x + 96, y + 66, w - 120, 14, False, P.MUTED)
+        return
+    each = (w - 12 * (len(some) - 1)) / len(some)
+    icons = {'Controller': 'controllers', 'Headset': 'sound', 'Headphones': 'sound', 'Speaker': 'sound'}
+    for i, d in enumerate(some):
+        px = x + i * (each + 12)
+        panel(s, px, y, each, h)
+        s.box(px + 16, y + 16, 46, 46, 23, (*P.ACCENT[:3], .16))
+        P.glyph(s, icons.get(d['kind'], 'bluetooth'), px + 27, y + 27, 24, P.ACCENT)
+        s.text(sh.given_name(d), px + 74, y + 15, each - 86, 17, True)
+        s.text(d['kind'] or 'Device', px + 74, y + 41, each - 86, 13, False, P.MUTED)
+        charge = d['battery']
+        if charge:
+            low = charge <= 15
+            room = each - 100
+            s.box(px + 18, y + 90, room, 10, 5, (*P.MUTED[:3], .22))
+            s.box(px + 18, y + 90, max(10, room * min(100, charge) / 100), 10, 5, P.WARN if low else P.ACCENT)
+            P.rtext(s, f'{charge} %', px + each - 16, y + 82, 17, True, P.WARN if low else P.WHITE)
+        else:
+            s.text('Connected', px + 18, y + 84, each - 30, 14, False, P.MUTED)
+
+
+# ----- Security -----
+def security(s, x, y, w, h):
+    sh = s.ui.shell
+    g = sh.guard
+    open_ = [p['name'] for p in sh.people.admins() if not sh.people.lock(p['id']).is_set]
+    wide = 250
+    panel(s, x, y, wide, h)
+    P.glyph(s, 'security', x + 16, y + 16, 30, P.WARN if open_ else P.ACCENT)
+    s.text('Administrator lock', x + 60, y + 10, wide - 70, 13, False, P.MUTED)
+    s.text('Off' if open_ else 'On', x + 60, y + 28, wide - 70, 22, True, P.WARN if open_ else P.WHITE)
+    s.text('Anyone can approve changes' if open_ else 'Changes need a PIN or sequence', x + 18, y + 72, wide - 32, 13.5, False, P.MUTED, lines=2)
+    px, room = x + wide + 12, w - wide - 12
+    panel(s, px, y, room, h)
+    s.text('How long a button is held', px + 18, y + 10, 300, 13, False, P.MUTED)
+    levels = sorted(g.levels.items(), key=lambda kv: -kv[1]['secs'])[:5]
+    longest = max([v['secs'] for _, v in levels] + [.01])
+    tall = (h - 38) / len(levels)
+    for i, (key, level) in enumerate(levels):
+        ly = y + 32 + i * tall
+        col = (*g.color(key), 1)
+        s.text(level['name'], px + 18, ly + tall / 2 - 10, 130, 13.5, True)
+        bar = room - 270
+        s.box(px + 156, ly + tall / 2 - 4, bar, 8, 4, (*P.MUTED[:3], .15))
+        s.box(px + 156, ly + tall / 2 - 4, max(8, bar * level['secs'] / longest), 8, 4, col)
+        P.rtext(s, f"{level['secs']:g} s" if level['secs'] else 'No delay', px + room - 18, ly + tall / 2 - 10, 13.5, False, P.MUTED)
+
+
+TOPS = {'people': people, 'controllers': controllers, 'consoles': consoles, 'library': library, 'storage': storage, 'display': display,
+        'sound': sound, 'personalize': personalize, 'network': network, 'bluetooth': bluetooth, 'performance': readings,
+        'security': security, 'power': power, 'system': system}
+TALL = 138  # of those, with the space below

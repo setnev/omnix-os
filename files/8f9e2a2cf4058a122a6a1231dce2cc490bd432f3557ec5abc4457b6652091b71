@@ -1,0 +1,7 @@
+# Wake the BC-250 from its wired controller or the USB buses serving local input.
+ACTION=="add|bind", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="20d6", ATTR{idProduct}=="200c", TEST=="power/wakeup", ATTR{power/wakeup}="enabled"
+ACTION=="add|bind", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="1d6b", ATTR{serial}=="0000:00:12.0|0000:00:13.0|0000:00:10.0", TEST=="power/wakeup", ATTR{power/wakeup}="enabled"
+# The tested USB Wi-Fi/Bluetooth adapter (Realtek 0bda:c820) and the bus it is on: a paired controller wakes the board when it calls. Its driver
+# then also keeps firmware and settings over the sleep instead of starting the receiver again.
+ACTION=="add|bind", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="0bda", ATTR{idProduct}=="c820", TEST=="power/wakeup", ATTR{power/wakeup}="enabled"
+ACTION=="add|bind", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="1d6b", ATTR{serial}=="0000:00:13.2", TEST=="power/wakeup", ATTR{power/wakeup}="enabled"
