@@ -13,6 +13,7 @@ Version 0.2.0, December 2026. "Tested" means that somebody saw it work, at the p
 | `omnixctl`, the module loader and the user files | Unit tests with made-up hardware (`tests/`) |
 | Launcher: menus, controllers, profiles, parental controls, starting and closing games | Automatic tests on a virtual screen. All but the newest features are also in daily use on one BC-250 |
 | The limits of the clock governor, the graphics memory, waking by USB | One BC-250 with Bazzite, set by hand, before this image existed |
+| **The PS button of a PS5 controller wakes the board from sleep** and the controller connects, over Bluetooth | The same BC-250 with Bazzite, 26 December 2026, the files of this repository installed by hand. Seen once in a recorded test; [hardware and details](docs/HARDWARE.md) |
 | 40 compute units with the same patch | The same BC-250, with a module built for another kernel |
 
 ## Not tested
@@ -21,6 +22,7 @@ Version 0.2.0, December 2026. "Tested" means that somebody saw it work, at the p
 - `omnixctl profile apply` and `revert` on a real board.
 - The 40-unit module of this image. It is built for the right kernel, but has never been loaded.
 - The wake module of this image, for the same reason.
+- Waking over Bluetooth from this image, with another Bluetooth adapter or USB port, or with another controller than the PS5 one.
 - Updating from one version of the image to the next, and going back.
 - Any second BC-250. Boards differ, most of all in the 40 units.
 - Linking a controller to a profile over Bluetooth.

@@ -3,3 +3,4 @@ disable cyan-skillfish-governor-smu.service
 disable bc250-amdgpu.service
 disable bc250-amdgpu-healthy.service
 disable bc250-usb-wake.service
+disable omnix-bluetooth-wake.service

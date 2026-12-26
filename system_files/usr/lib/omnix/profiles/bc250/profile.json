@@ -14,6 +14,7 @@
  ],
  "units": [
   "bc250-usb-wake.service",
+  "omnix-bluetooth-wake.service",
   "cyan-skillfish-governor-smu.service"
  ],
  "kargs": [

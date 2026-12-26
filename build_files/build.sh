@@ -38,7 +38,12 @@ rpmkeys --delete 5e5598192ced994e7e1fea84b0a1412978ed4e14  # the key was only ne
 install -Dm644 -t "/usr/lib/modules/$kernel/omnix" /ctx/inputs/*.ox01
 
 # --- services
-systemctl preset cyan-skillfish-governor-smu.service bc250-amdgpu.service bc250-amdgpu-healthy.service bc250-usb-wake.service
+systemctl preset cyan-skillfish-governor-smu.service bc250-amdgpu.service bc250-amdgpu-healthy.service bc250-usb-wake.service omnix-bluetooth-wake.service
+
+# Listen for the calls of paired controllers every 160 ms instead of every 1280 ms: with the slow setting a DualSense's PS
+# button often went unheard.
+sed -i -E '/^\s*FastConnectable\s*=/d; s/^\[General\]$/&\nFastConnectable=true/' /etc/bluetooth/main.conf
+grep -qx 'FastConnectable=true' /etc/bluetooth/main.conf
 systemctl --global preset omnix-seed.service omnix-display-wake.service
 
 # --- what this is. /etc/os-release stays as upstream ships it: updaters and support tools read it.

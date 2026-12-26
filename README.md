@@ -57,7 +57,7 @@ pictures are invented and drawn by a script. Omnix comes without games.
 | Cooling | A strong fan blowing through the heat sink (for example a 120 mm high-pressure fan), and some air over the back, where memory chips without a temperature sensor sit |
 | Disk | NVMe or SATA SSD, 128 GB or more. Building needs about 50 GB free |
 | Picture | DisplayPort. For a TV, a DisplayPort to HDMI adapter that carries sound |
-| Network | The board has Ethernet. For Wi-Fi and Bluetooth, use USB adapters that Linux supports |
+| Network | The board has Ethernet. For Wi-Fi and Bluetooth, use USB adapters that Linux supports. [What we run](docs/HARDWARE.md) |
 | Also | A USB stick (16 GB), a keyboard for the installation, a controller |
 
 New to the board? Read the community's [BC-250 documentation](https://elektricm.github.io/amd-bc250-docs/) about power,
@@ -162,7 +162,7 @@ systemctl reboot
 | `ttm.pages_limit=3670016` | Lets the graphics use up to 14 GB of shared memory. Only with a [memory split](#memory-split) of 1 GB or less |
 | `amdgpu.sched_policy=2`, `vm_update_mode=0`, `cwsr_enable=0` | Stable compute work on this chip |
 | `amdgpu.gpu_recovery=0` | A failed graphics reset hangs this board |
-| Wake by controller | Lets a USB controller wake the board |
+| Wake by controller | Lets a USB controller, or the PS button of a paired PS5 controller, wake the board. Over Bluetooth only with the [tested adapter](docs/HARDWARE.md) |
 
 The tool applies a profile only if the board calls itself `ASRock / AMD BC-250`, there is exactly one graphics device and it is
 `1002:13fe`, and it is not a virtual machine. If your BC-250 is refused, please

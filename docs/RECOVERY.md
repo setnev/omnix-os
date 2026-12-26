@@ -29,7 +29,7 @@ start is often enough. To keep 24 units without removing the rest: `echo off | s
 It lists what failed and keeps its notes, so fix the cause and run it again. Files from before are in `/var/lib/omnix/before`. By hand:
 
 ```bash
-sudo systemctl disable bc250-amdgpu bc250-amdgpu-healthy bc250-usb-wake cyan-skillfish-governor-smu
+sudo systemctl disable bc250-amdgpu bc250-amdgpu-healthy bc250-usb-wake omnix-bluetooth-wake cyan-skillfish-governor-smu
 rpm-ostree kargs                   # shows the options
 sudo rpm-ostree kargs --delete-if-present=modprobe.blacklist=amdgpu --delete-if-present=ttm.pages_limit=3670016
 ```

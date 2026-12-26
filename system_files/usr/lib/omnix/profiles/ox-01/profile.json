@@ -20,6 +20,7 @@
   "bc250-amdgpu.service",
   "bc250-amdgpu-healthy.service",
   "bc250-usb-wake.service",
+  "omnix-bluetooth-wake.service",
   "cyan-skillfish-governor-smu.service"
  ],
  "kargs": [
