@@ -1,0 +1,83 @@
+"""Control Center: System, updates, date and time, Linux subsystem, power, about. Pages of Shell; pages.py has their places."""
+
+import brand
+from developer import NAME
+import guard
+import units
+from pages import BUTTONS, MAJOR, POWER_ACTIONS, row
+
+
+class SystemPages:
+    def rows_tools(self):
+        """The few desktop programs that do what nothing here does. All OS settings has the rest."""
+        tools = self.ui.os_controls.useful()
+        shown = bool(self.sys.prefs.get('linux_notices'))
+        return [row('Suppress Linux Notifications', 'Off' if shown else 'On', 'toggle', self.sys.toggle_notices, on=not shown),
+                row('Bazzite Version', self.sys.update['version'] or '…', 'info'),
+                row('Switch to Desktop', act=self.ui.desktop, do='Switch', hold=MAJOR, id='power.desktop'),
+                row('Desktop Tools', '', 'header')] + [
+            row(name, detail=detail, act=lambda key=key: self.open_panel(key), do='Open', hold=MAJOR) for key, (name, detail, _) in tools]
+
+    def rows_time(self):
+        s, t = self.sys, self.sys.time
+        th = self.theme
+        rows = [row('Time Zone', t.get('zone', '…'), act=self.pick_region),
+                row('Set Automatically', 'On' if t.get('ntp') else 'Off', 'toggle',
+                    act=lambda: s.set_ntp(not t.get('ntp')), on=t.get('ntp')),
+                row('Clock Format', '24-Hour' if th['clock24'] else '12-Hour', 'cycle', adjust=lambda d: th.set('clock24', not th['clock24']))]
+        if t.get('ntp'):
+            rows.append(row('Date & Time', 'Synced' if t.get('synced') else 'Syncing…',
+                            'info'))
+            rows.append(row('Sync Now', act=s.sync_time, do='Sync'))
+        else:
+            rows.append(row('Date & Time', self.clock('%a %b %-d %Y  %H:%M'), act=self.open_timeedit))
+        return rows
+
+    def install_updates(self):
+        """An update usually brings a newer Linux, and the 40-unit driver fits exactly one."""
+        if not units.wanted():
+            return self.sys.install_updates()
+        self.pick('Update System?', [('Cancel', '', None), ('Update Anyway', '', 'go')], '', lambda v: v and self.sys.install_updates(),
+                  detail=self.UNITS_LOST, secs='normal', id='update units')
+
+    def units_row(self):
+        """For the BC-250 with all 40 units switched on: whether they really run."""
+        u = self.sys.update['units']
+        if not u:
+            return []
+        use = self.profiles.values(self.profiles.current)['units']
+        game = self.ui.running and self.ui.running.get('units')
+        now = f"{game} of 40" + (f' · Next Game {use}' if use != game else '') if game else f'{use} of 40'
+        rows = [row('Compute Units', now if u['on'] else '24 of 40', 'info', detail='' if u['on'] else f"The driver has to be rebuilt for Linux {units.short(u['kernel'])}.")]
+        if u['next']:
+            rows.append(row('Next Start', f"Linux {units.short(u['next'])} · " + ('24 of 40 Compute Units' if u['lost'] else
+                                                                                           '40 of 40 Compute Units'), 'info'))
+        return rows
+
+    def rows_power(self):
+        ui = self.ui
+        g = self.guard
+        times = {g.seconds(BUTTONS['power.' + name]) for name in POWER_ACTIONS}
+        big = lambda icon, col, r: {**r, 'big': (icon, col)}  # side by side, as large buttons
+        return [big('moon', (.48, .46, .95, 1), row('Sleep', act=lambda: self.power('suspend'), do='Sleep', hold=MAJOR, id='power.sleep')),
+                big('refresh', (.98, .62, .16, 1), row('Restart', act=lambda: self.power('reboot'), do='Restart', hold=MAJOR, id='power.restart')),
+                big('power', (.95, .31, .30, 1), row('Shut Down', act=lambda: self.power('poweroff'), do='Shut Down', hold=MAJOR, id='power.shutdown')),
+                row('Hold Time', guard.span(times.pop()) if len(times) == 1 else 'Varies',
+                    act=lambda: self.open_group('Apps & Power'), detail='For Sleep, Restart and Shut Down.'),
+                row('Idle Timers', self.overview_state('power'), act=lambda: self.open_sub('idle'))]
+
+    def rows_system(self):
+        name = self.sys.hostname()
+        rows = [row('System Name', name, act=lambda: self.keyboard('System Name', name, on_done=self.sys.set_hostname,
+                                                                   hint='Letters, numbers and hyphens'))]
+        return rows + [row('Updates', self.update_words()[0] if self.news else '', act=lambda: self.open_sub('updates')),
+                       row('Date & Time', self.clock('%a %b %-d  %H:%M'), act=lambda: self.open_sub('time')),
+                       row('Linux Subsystem', act=lambda: self.open_sub('tools')),
+                       row('About Omnix', f'OMNIX {brand.MODEL}', act=self.open_about)]
+
+    def open_about(self):
+        def rows():
+            return [row('Model', f'OMNIX {brand.MODEL}', 'info'), row('System Name', NAME if self.developer else self.sys.hostname(), 'info')] + [
+                row(a, b, 'info') for a, b in self.sys.info] + [
+                row('Platform', 'Bazzite · Fedora Linux', 'info')]
+        self.push('About Omnix', rows, paint='about', height=190)
