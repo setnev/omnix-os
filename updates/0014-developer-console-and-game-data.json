@@ -1,0 +1,44 @@
+{
+ "id": 14,
+ "track": "features",
+ "title": "Developer Console and Game Data",
+ "notes": [
+  "Search finds Suppress Linux Notifications.",
+  "Pages of the Control Center use the full width when the list is collapsed.",
+  "The list at the left of the Control Center collapses to icons: press Left on it.",
+  "Developer Mode with the Developer Console.",
+  "Game Data: every game session is recorded with its result and log, on this console only."
+ ],
+ "patch": [
+  "Search finds Suppress Linux Notifications."
+ ],
+ "upgrade": [
+  "Pages of the Control Center use the full width when the list is collapsed."
+ ],
+ "feature": [
+  "The list at the left of the Control Center collapses to icons: press Left on it.",
+  "Developer Mode with the Developer Console.",
+  "Game Data: every game session is recorded with its result and log, on this console only."
+ ],
+ "date": "2026-12-27",
+ "needs": [
+  1,
+  13
+ ],
+ "files": {
+  "console/README.md": "7af033b0fad5a2188a8cc9d8fd25131439f829dede573ba2a45285fdbf4d9667",
+  "console/brand.py": "8ac63696d1bf3b57441ca62e4a4d5ee962395c998722820becf7f5975a647cee",
+  "console/console.py": "f64f76e488e7375d73e6715b264d76facab8f2f9a9c829ff11149c75118127ec",
+  "console/control_center.py": "21c5f21b53a7f0ac45f82a3eaddc9fdb39ff60b08a7d4b5480576e7ebac1df4e",
+  "console/control_paint.py": "20a1af1823f1480fe994b27e0bcc23d00a50df9df69002a9d228af71e0e993a8",
+  "console/developer.py": "41cf440fc634905c3ba6882d599f35112742bd277cbb4cad6eddc502e3f57e8b",
+  "console/gamedata.py": "7420ab00e4115c9c2fb81b5eca93190dfbe5f85805cfbf2235fda639662026ce",
+  "console/pages.py": "66d2e45420c84b8c71d5321698728beb2141c40e700fc1437c12ae9828796ea2",
+  "console/settings_security.py": "0e52363baea6d0af7e7c4539a57f30b762df5044cfdd725f57497a698581a53d",
+  "console/settings_system.py": "41e8a535bfa4efeb1b80dbcf705db39fb525bc22cc4dbc0b61595047251666db",
+  "console/shell.py": "4951163c0118b9d12044675e111e13b556ddc1cdf2e8ab9baa59b4c1d77ef595",
+  "console/shell_paint.py": "7703b358a2ba813952e7afd7d04d14ddeb33af30cf3328c1c73931054288e4a0",
+  "console/timing.py": "e8f95e6bafbf4b097c2a0aa3805a6f71e72290f018db5b44fd33cd2dbde36c99"
+ },
+ "live": true
+}

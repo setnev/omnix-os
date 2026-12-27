@@ -1,6 +1,7 @@
 """Control Center: System, updates, date and time, Linux subsystem, power, about. Pages of Shell; pages.py has their places."""
 
 import brand
+from developer import NAME
 import guard
 import units
 from pages import BUTTONS, MAJOR, POWER_ACTIONS, row
@@ -76,7 +77,7 @@ class SystemPages:
 
     def open_about(self):
         def rows():
-            return [row('Model', f'OMNIX {brand.MODEL}', 'info'), row('System Name', self.sys.hostname(), 'info')] + [
+            return [row('Model', f'OMNIX {brand.MODEL}', 'info'), row('System Name', NAME if self.developer else self.sys.hostname(), 'info')] + [
                 row(a, b, 'info') for a, b in self.sys.info] + [
                 row('Platform', 'Bazzite · Fedora Linux', 'info')]
         self.push('About Omnix', rows, paint='about', height=190)

@@ -20,13 +20,29 @@ def panel(s, x, y, w, h, r=14, strong=False):
 def rail(s, focus_here):
     """Overview and the two groups. Only the group in use shows its categories."""
     sh = s.ui.shell
-    P.spaced(s, 'CONTROL CENTER', 54, 88, 13, 2.2, P.MUTED)
+    folded = sh.folded
+    inner_row = INNER if len(sh.groups) < 3 else 28  # room for the third group
+    if not folded:
+        P.spaced(s, 'CONTROL CENTER', 54, 88, 13, 2.2, P.MUTED)
+    s.text('»' if folded else '«', 62 if folded else 308, 82, 24, 20, True, P.MUTED)
+    P.hit(s, 44 if folded else 296, 76, 40, 32, 'fold', None)
     now = None if sh.overview else CATEGORIES[sh.cat][0]
     y = RAIL
+    beside = []
 
     def line(icon, label, at, on, inner, kind, value, arrow=None):
         lit = on and sh.set_focus == 'cats' and focus_here
-        x, h = (62, INNER - 2) if inner else (40, RAIL_ROW - 4)
+        x, h = (62, inner_row - 2) if inner else (40, RAIL_ROW - 4)
+        if folded:  # only the icon; the name of the one with the focus stands beside it, above the page
+            if on:
+                s.box(44, y, 44, h, 9, P.FOCUS if lit else P.SEL)
+            col = P.INK if lit else P.WHITE if on or at else P.MUTED
+            size = 18 if inner else 22
+            P.glyph(s, icon, 66 - size / 2, y + (h - size) / 2, size, col)
+            if lit:
+                beside.append((label, y, h))
+            P.hit(s, 40, y, 54, h, kind, value)
+            return
         if on:
             s.box(x, y, 330 - x, h, 9, P.FOCUS if lit else P.SEL)
             if not lit:
@@ -41,16 +57,26 @@ def rail(s, focus_here):
     top = sh.overview and sh.set_focus == 'cats'
     line('grid', 'Overview', False, sh.overview and sh.rail_at is None, False, 'overview', None)
     y += RAIL_ROW + 6
-    for i, (_, label, icon, some) in enumerate(C.GROUPS):
+    for i, (_, label, icon, some) in enumerate(sh.groups):
         here = any(key == now for key, _ in some)
         line(icon, label, here, top and sh.rail_at == i, False, 'group', i, '⌄' if here else '›')
         y += RAIL_ROW
         if here:
             for key, name in some:
                 line(ICONS.get(key, key), name, False, key == now, True, 'cat', sh.category(key))
-                y += INNER
+                y += inner_row
             y += 4
-    s.box(343, 92, 1, 572, 0, (*P.DIM[:3], .25))
+    s.box(95 if folded else 343, 92, 1, 572, 0, (*P.DIM[:3], .25))
+    return beside[0] if beside else None
+
+
+def rail_name(s, found):
+    """The name beside a folded list; drawn after the page, so that it stands above it."""
+    label, y, h = found
+    w = P.measure(s, label, 15, True) + 28
+    s.box(96, y - 1, w, h + 2, 9, (*P.RAISED[:3], 1))
+    s.box(96, y - 1, w, h + 2, 9, P.ACCENT, 1.4)
+    s.text(label, 110, y + h / 2 - 11, w, 15, True)
 
 
 def overview(s, focus_here):
@@ -60,7 +86,7 @@ def overview(s, focus_here):
     s.text('Control Center', C.X, 80, 500, 28, True)
     hero(s, places['hero'], at == 'hero')
     facts(s, places, at)
-    for i, (_, label, icon, some) in enumerate(C.GROUPS):
+    for i, (_, label, icon, some) in enumerate(C.GROUPS[:2]):
         x, y, w, h = C.group_box(i)
         panel(s, x, y, w, h)
         if focus_here and sh.set_focus == 'cats' and sh.rail_at == i:  # its title has the focus, at the left

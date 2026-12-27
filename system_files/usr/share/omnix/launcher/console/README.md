@@ -249,3 +249,13 @@ Advanced Tooltip (Y, the ⓘ behind the name): `pages.row(detail='One sentence.'
 Stored values keep their old words, since the bridge and other programs read them; `wording.SHOWN` has what is displayed instead. A renamed
 button needs a line in `renames.py`, so that its Security Level moves along. `test/pages.sh` draws every page, opens every tooltip and
 question, and checks all of this.
+
+## Developer Mode
+
+On System › About Omnix with Model selected: hold the upper button and press Menu twelve times within the *Activation Window*
+(`developer.py`, `Console.handle_pad` asks `dev_press` first). It adds the third group of `pages.GROUPS`; always read the groups through
+`shell.groups`, which has it only for an administrator while the mode is on. Turning it off hides pages and colors and reverts nothing.
+
+`gamedata.py` keeps every session of every game in `~/.local/share/omnix/gamedata.sqlite3`, also while Developer Mode is off: game, version,
+emulator, controller, performance profile, Omnix version, length and result. The log is what the journal has from that time, at most 2,000
+lines, for as long as *Keep Logs* says. It stays on this console.

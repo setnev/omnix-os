@@ -10,6 +10,7 @@ from gi.repository import GLib, Pango, PangoCairo
 from gamepad import ALONE, NAMES, PROFILES, SWAPPED, leave_names
 from finder import KINDS, genre
 from profiles import NAMES as PROFILE_NAMES
+from pages import group_of
 from shell import BASE_PAGES, BUTTONS, CATEGORIES, FOUND_ROWS, MX, QG, QU, QX, TABS, TOP_ICONS, \
     CONSOLE_COLS, lib_cols
 from library_screens import paint_favorites
@@ -349,6 +350,16 @@ def glyph(s, kind, x, y, size, col=None):
         line((4, 12), (20, 12))
     elif kind == 'search':
         c.arc(10, 10, 6.5, 0, 2 * math.pi); c.stroke(); line((15, 15), (21, 21))
+    elif kind == 'database':
+        for y in (5, 12, 19):
+            c.save(); c.translate(12, y); c.scale(1, .36); c.arc(0, 0, 8, 0, 2 * math.pi if y == 5 else math.pi); c.restore(); c.stroke()
+        line((4, 5), (4, 19)); line((20, 5), (20, 19))
+    elif kind == 'log':
+        s.box(4, 2.5, 16, 19, 2, col, 1.7)
+        for y, end in ((8, 16), (12, 16), (16, 13)):
+            line((8, y), (end, y))
+    elif kind == 'code':
+        line((8, 6), (2, 12), (8, 18)); line((16, 6), (22, 12), (16, 18)); line((13.6, 4.5), (10.4, 19.5))
     elif kind in ('library', 'grid'):
         for gx in (3, 13):
             for gy in (3, 13):
@@ -607,6 +618,7 @@ def top_bar(s, active):
 # ----- pages -----
 def paint(s):
     ui, sh = s.ui, s.ui.shell
+    brand.DEV = sh.developer
     page = ui.overlay
     if page == 'padview':
         paint_padview(s)
@@ -1236,19 +1248,26 @@ def paint_settings(s, active=True):
     backdrop(s)
     top_bar(s, 'sysset')
     focus_here = active and sh.top_on != 'sysset'
-    control_paint.rail(s, focus_here)
+    if group_of(CATEGORIES[sh.cat][0]) >= len(sh.groups):  # Developer Mode went off
+        sh.open_overview()
+    control_paint.C.place(sh.folded)
+    left, wide = control_paint.C.X, control_paint.C.WIDE
+    beside = control_paint.rail(s, focus_here)
+    names = {'shoulder': 'Section', 'move': 'Expand' if sh.folded else 'Collapse'}
     if sh.overview:
         control_paint.overview(s, focus_here)
+        if beside:
+            control_paint.rail_name(s, beside)
         if active:
-            button_bar(s, *[b for b in ALL_BUTTONS if b != 'view'], 'shoulder', names={'shoulder': 'Section'})
+            button_bar(s, *[b for b in ALL_BUTTONS if b != 'view'], 'shoulder', *(('move', 'sideways') if sh.folds() else ()), names=names)
         return
-    s.box(352, 78, 890, 596, 18, (*PANEL[:3], .9))
+    s.box(left, 78, wide, 596, 18, (*PANEL[:3], .9))
     if sh.stack:
         crumbs = [CATEGORIES[sh.cat][1]] + [page['title'] for page in sh.stack[:-1]]
-        s.text('  ›  '.join(crumbs), 386, 90, 820, 13, True, MUTED)
-        s.text(sh.stack[-1]['title'], 384, 108, 820, 24, True)
+        s.text('  ›  '.join(crumbs), left + 34, 90, wide - 70, 13, True, MUTED)
+        s.text(sh.stack[-1]['title'], left + 32, 108, wide - 70, 24, True)
     else:
-        s.text(CATEGORIES[sh.cat][1], 384, 98, 600, 26, True)
+        s.text(CATEGORIES[sh.cat][1], left + 32, 98, wide - 70, 26, True)
     rows = sh.settings_rows()
     sh.find_row(rows)
     if rows:  # a row can go away under the cursor, like Cancel when a download ends
@@ -1260,55 +1279,57 @@ def paint_settings(s, active=True):
     page = sh.stack[-1] if sh.stack else {'paint': 'top', 'height': control_paint.TALL} if live else {}
     top = page.get('height', 0)
     if page.get('paint') == 'hub':
-        paint_hub(s, 364, 142, 866, top - 10)
+        paint_hub(s, left + 12, 142, wide - 24, top - 10)
     elif page.get('paint') == 'console':
-        paint_console(s, page['console'], 364, 142, 866, top - 10)
+        paint_console(s, page['console'], left + 12, 142, wide - 24, top - 10)
     elif live:
-        live(s, 384, 142, 834, top - 10)
+        live(s, left + 32, 142, wide - 56, top - 10)
     elif page.get('paint') == 'update':
-        control_paint.update_page(s, page.get('update'), 384, 142, 834, top - 10)
+        control_paint.update_page(s, page.get('update'), left + 32, 142, wide - 56, top - 10)
     elif page.get('paint') == 'about':
-        paint_about(s, 364, 142, 866, top - 10)
+        paint_about(s, left + 12, 142, wide - 24, top - 10)
     elif page.get('paint') == 'person' and (person := sh.people.get(page['person'])):
-        people_paint.paint_person(s, person, 364, 142, 866, top - 10)
+        people_paint.paint_person(s, person, left + 12, 142, wide - 24, top - 10)
     elif page.get('paint') == 'pair':
-        paint_pair(s, 364, 142, 866, top - 10)
+        paint_pair(s, left + 12, 142, wide - 24, top - 10)
     elif page.get('paint') == 'sensitivity':
-        paint_sensitivity(s, page['key'], 364, 142, 866, top - 10)
+        paint_sensitivity(s, page['key'], left + 12, 142, wide - 24, top - 10)
     elif page.get('paint') == 'calibrate':
-        paint_calibrate(s, 364, 142, 866, top - 10)
+        paint_calibrate(s, left + 12, 142, wide - 24, top - 10)
     elif page.get('paint') == 'pair-switch':
-        paint_pair_switch(s, 364, 142, 866, top - 10)
+        paint_pair_switch(s, left + 12, 142, wide - 24, top - 10)
     view = 500 - top
     tall = [(0 if i + 1 < len(rows) and rows[i + 1].get('big') else control_paint.BIG) if r.get('big') else row_height(r) for i, r in enumerate(rows)]
     focus_y = sum(tall[:max(0, cur)])
     total = sum(tall)
     oy = sh.ease('set_y', max(0, min(focus_y - view * .45, total - view)))
-    clip(s, 352, 142 + top, 890, 528 - top)
+    clip(s, left, 142 + top, wide, 528 - top)
     y, at = 150 + top - oy, (150 + top, 62)
     for i, r in enumerate(rows):
         h = row_height(r)
         if r.get('big'):  # side by side: only the last one of them takes up height
             side = [j for j, x in enumerate(rows) if x.get('big')]
-            each = (834 - 12 * (len(side) - 1)) / len(side)
-            control_paint.big_button(s, r, 384 + side.index(i) * (each + 12), y + 6, each, control_paint.BIG - 22, i == cur, ('setrow', i))
+            each = (wide - 56 - 12 * (len(side) - 1)) / len(side)
+            control_paint.big_button(s, r, left + 32 + side.index(i) * (each + 12), y + 6, each, control_paint.BIG - 22, i == cur, ('setrow', i))
             y += control_paint.BIG if i == side[-1] else 0
             continue
         if -h < y < 720 and r.get('card'):
-            control_paint.update_card(s, r, 372, y, 850, h, i == cur, ('setrow', i))
+            control_paint.update_card(s, r, left + 20, y, wide - 40, h, i == cur, ('setrow', i))
         elif -h < y < 720:
-            paint_row(s, r, 372, y, 850, h, i == cur, ('setrow', i), adjusting=sh.set_adjust and i == cur)
+            paint_row(s, r, left + 20, y, wide - 40, h, i == cur, ('setrow', i), adjusting=sh.set_adjust and i == cur)
         if i == cur:
             at = (y, h)
         y += h
     s.c.restore()
     if active and (t := sh.tip_open()):
-        control_paint.tip(s, t, 470, 700, at)
+        control_paint.tip(s, t, left + 118 + (wide - 890) / 2, 700, at)
     if total > 520 - top:  # scroll indicator
         track = 500 - top
         size = max(40, track * track / total)
         pos = (track - size) * min(1, oy / max(1, total - track))
         s.box(1232, 156 + top + pos, 4, size, 2, (*MUTED[:3], .5))
+    if beside:
+        control_paint.rail_name(s, beside)
     if active:
         cs = ui.console_settings
         if sh.live() == 'mapping' and (cs.capture or cs.testing):

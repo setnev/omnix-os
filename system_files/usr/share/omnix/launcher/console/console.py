@@ -34,6 +34,7 @@ from controller_menu import ControllerMenu
 from controller_adapters import adapter_for
 from controller_runtime import recover_orphaned_settings
 import nintendo
+from gamedata import GameData
 from handover import Handover
 from console_preferences import console_preferences, effective_bindings, load_preferences, title_bindings
 from console_settings import ConsoleSettings
@@ -57,7 +58,7 @@ class Console(Gtk.Application):
         self.splash=Splash(self)
         self.window=None;self.hud=self.hud_area=None;self.hud_on=False;self.groups={};self.keys=[];self.system='psx';self.pos=0;self.overlay=None;self.cursor=0
         self.working=False;self.rescan_pending=False;self.notice='';self.notice_id=0;self.external=None
-        self.storage=LibraryStorage();self.transfers=Transfers(self.storage,self.job_done)
+        self.gamedata=GameData(owner=True);self.storage=LibraryStorage();self.transfers=Transfers(self.storage,self.job_done)
         self.cards=CardStore()
         self.card_downloads=CardDownloads(self.cards,GLib.idle_add,self.cards_changed,self.cards_finished,
                                           lambda:self.shell.sys.prefs.get('steam_cards',True) is True)
@@ -119,6 +120,7 @@ class Console(Gtk.Application):
         if INDEX.exists():
             try: self.set_groups(json.loads(INDEX.read_text()))
             except (ValueError,OSError): pass
+        self.gamedata.tidy(self.shell.log_days())
         if not self.handover.same_person(): self.shell.start_people()
         if not self.shell.signin: self.handover.restore()
         self.handover.watch();self.handover.shown()
@@ -750,9 +752,11 @@ class Console(Gtk.Application):
             run.update(memory=watch,without=tuple(without),began=time.time())
             try: self.favorites.played(key)
             except OSError as error: print('Could not record play history:',error,file=sys.stderr,flush=True)
+            try: self.shell.session_begins(run,game.get('backend',''))
+            except Exception as error: print('Game Data:',repr(error),file=sys.stderr,flush=True)  # a game is worth more than its log
             self.running=run;self.external='game';self.splash.open(game['name'],self.game_window,system,game,note=self.shell.pad_note);self.shell.pad_note=''
             def wait():
-                start=time.monotonic();code=proc.wait()
+                start=time.monotonic();code=proc.wait();run['code']=code
                 error='Controller assignments failed.' if code==78 and adapter else None
                 if error is None and code not in (0,143,-15) and time.monotonic()-start<10:
                     error='The game closed while loading.'
@@ -764,6 +768,7 @@ class Console(Gtk.Application):
 
     def game_ended(self,run,error):
         if self.running is not run: return
+        self.gamedata.end(run,time.monotonic()-run['started'],error)
         self.running=None;self.drives_checked=0  # it may have ended because its drive went
         try:
             if run.get('memory'): self.needs.learn(run['key'],run['memory'],run.get('short'))
@@ -1160,6 +1165,7 @@ class Console(Gtk.Application):
             return self.pad(chosen) if chosen else False
         if isinstance(action,tuple) and action[0]=='ps5-button':
             return self.ps5_button(*action[1:])
+        if isinstance(action,str) and self.shell.dev_press(action): self.area.queue_draw();return False
         if action in ('play-up','back-up','steam-up','consoles-up'):
             if self.typing and self.typing[0]+'-up'==action: self.typing=None
             if self.hold and action==self.hold['action']+'-up': self.too_short();self.release_hold()

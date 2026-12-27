@@ -32,8 +32,11 @@ PARTS = (
     ('In-Game', {
         'slow': ('Loading Timeout', (5, 10, 15, 20, 30, 60), 15),
         'close': ('Closing Timeout', (3, 6, 10, 15, 20, 30), 6),
-        'nopad': ('Controller Lost Timeout', (3, 6, 10, 15, 30), 6)}))
-HELP = {'view': 'Hold time to leave the full-screen controller view.', 'game': 'Hold time to leave a game.',
+        'nopad': ('Controller Lost Timeout', (3, 6, 10, 15, 30), 6)}),
+    ('Developer', {
+        'developer': ('Activation Window', (5, 8, 10, 15, 20, 30), 10)}))
+HELP = {'developer': 'Time for the 12 presses that turn Developer Mode on or off.',
+        'view': 'Hold time to leave the full-screen controller view.', 'game': 'Hold time to leave a game.',
         'home': 'Hold time of the Apps button.', 'joycons': 'Hold time to combine or separate Joy-Cons.',
         'mute': 'Hold time to mute all sound.',
         'display': 'Unconfirmed display settings revert.', 'network': 'Unconfirmed network settings revert.',

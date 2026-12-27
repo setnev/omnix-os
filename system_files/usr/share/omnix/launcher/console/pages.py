@@ -12,9 +12,11 @@ GROUPS = (
     ('global', 'Global Settings', 'consoles', (
         ('people', 'Profiles'), ('controllers', 'Controllers'), ('consoles', 'Consoles'), ('library', 'Library'), ('storage', 'Storage'),
         ('display', 'Display'), ('sound', 'Sound'), ('network', 'Network'), ('bluetooth', 'Bluetooth'), ('performance', 'Performance'),
-        ('security', 'Security'), ('power', 'Power'), ('system', 'System'))))
+        ('security', 'Security'), ('power', 'Power'), ('system', 'System'))),
+    # only shown while Developer Mode is on: read them through shell.groups (developer.py)
+    ('dev', 'Developer Console', 'code', (('gamedata', 'Game Data'), ('sessions', 'Session Logs'), ('developer', 'Developer Options'))))
 CATEGORIES = [c for _, _, _, some in GROUPS for c in some]
-ICONS = {'me': 'people', 'homescreen': 'home', 'feel': 'notes', 'controls': 'controllers', 'ingame': 'resume'}  # others: their own name
+ICONS = {'me': 'people', 'homescreen': 'home', 'feel': 'notes', 'controls': 'controllers', 'ingame': 'resume', 'gamedata': 'database', 'sessions': 'log', 'developer': 'code'}  # others: their own name
 # The pages inside a category that hold settings of their own: search and the list of buttons know them too.
 SUBPAGES = {
     'personalize': (('Theme', 'theme'), ('Colors', 'colours'), ('Saved Themes', 'themes')),
@@ -34,7 +36,7 @@ LOADS = {'display': 'display', 'idle': 'display', 'sound': 'audio', 'network': '
 
 
 def group_of(category):
-    """0 or 1: which of GROUPS a category is in."""
+    """0, 1 or 2: which of GROUPS a category is in."""
     return next(i for i, g in enumerate(GROUPS) if any(key == category for key, _ in g[3]))
 
 

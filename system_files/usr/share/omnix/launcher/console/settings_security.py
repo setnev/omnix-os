@@ -53,7 +53,7 @@ class SecurityPages:
             groups = {name: list(buttons) for name, buttons in BUTTON_GROUPS.items()}
             seen = set(BUTTONS)
             groups['Games'] += [(i, SHEET_NAMES[i], CHANGE if i in SHEET_CHANGES else NORMAL) for i in SHEET_NAMES]
-            for key, label in CATEGORIES:
+            for key, label in (c for g in self.groups for c in g[3]):
                 found = []
                 if key not in ('security', 'me'):
                     try:

@@ -17,6 +17,8 @@ GRAPHITE = (17 / 255, 21 / 255, 27 / 255)
 ICE = (245 / 255, 248 / 255, 250 / 255)
 SLATE = (156 / 255, 170 / 255, 184 / 255)
 
+DEV = False  # Developer Mode: the X is blue and orange
+BLUE, ORANGE = (.13, .47, 1), (1, .53, .08)
 # (is it the cyan part, outline)
 SYMBOL = (187, 138), (
     (False, 'M33 0 H95 L127 32 L106 52 L83 28 H47 L25 50 V91 L47 113 H70 L45 138 H32 L0 106 V32 Z'),
@@ -63,7 +65,16 @@ def draw(c, logo, x, y, height, dark=True, alpha=1):
                 c.close_path()
             else:
                 (c.move_to if step[0] else c.line_to)(step[1], step[2])
-        c.set_source_rgba(*((CYAN if dark else CYAN_ON_LIGHT) if cyan else (ICE if dark else GRAPHITE)), alpha)
+        if cyan and DEV:
+            if len(parts) > 2:  # the wordmark: two arms at the left, two at the right
+                c.set_source_rgba(*(ORANGE if d.startswith('M632') else BLUE), alpha)
+            else:  # the symbol is one piece, and crosses itself at 115
+                split = cairo.LinearGradient(114.5, 0, 115.5, 0)
+                split.add_color_stop_rgba(0, *BLUE, alpha)
+                split.add_color_stop_rgba(1, *ORANGE, alpha)
+                c.set_source(split)
+        else:
+            c.set_source_rgba(*((CYAN if dark else CYAN_ON_LIGHT) if cyan else (ICE if dark else GRAPHITE)), alpha)
         c.fill()
     c.restore()
     return w * k

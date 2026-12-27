@@ -41,6 +41,7 @@ from library_screens import DISK_SORTS
 from shell_data import ALL, GONE, NEEDS, OFFLINE, SHELF_TITLES, SHOW, STARTER, Catalog, Query, duration, genres, library, own_game, recently, shelves
 from storage import human_size, title_id
 from system_settings import FPS_LIMITS, OVERLAY, SCALES, SystemSettings
+from developer import DeveloperPages
 from update_pages import UpdatePages
 from pages import BASE_PAGES, CHANGE, MAJOR, NORMAL, ADJUSTABLE, POWER_ACTIONS, BUTTON_GROUPS, BUTTONS, QUICK_IDS, SHEET_NAMES, SHEET_CHANGES, LATER, CATEGORIES, SUBPAGES, LOADS, GROUPS, ICONS, group_of, row  # noqa: F401
 from settings_sound import SoundPages
@@ -82,7 +83,7 @@ def lib_cols(theme):
     return {'small': 9, 'medium': 8, 'large': 7}.get(theme['cover_size'], 8)
 
 
-class Shell(SoundPages, DisplayPages, NetworkPages, ControllerPages, ConsolePages, LibraryPages, PerformancePages, LookPages, SecurityPages, SystemPages, PageMenus, ConsoleEditor, ControlCenter, PeoplePages, ParentalPages, DrivePages, UpdatePages):
+class Shell(SoundPages, DisplayPages, NetworkPages, ControllerPages, ConsolePages, LibraryPages, PerformancePages, LookPages, SecurityPages, SystemPages, PageMenus, ConsoleEditor, ControlCenter, PeoplePages, ParentalPages, DrivePages, UpdatePages, DeveloperPages):
     def __init__(self, ui):
         self.ui = ui
         self.theme = Theme()
@@ -1269,16 +1270,20 @@ class Shell(SoundPages, DisplayPages, NetworkPages, ControllerPages, ConsolePage
             out.append(item('place', name, caption, go, icon, words))
         out[next(i for i, it in enumerate(out) if it['name'] == 'Desktop')]['button'] = BUTTONS['power.desktop']
         for i, (key, label) in enumerate(CATEGORIES):
+            if group_of(key) >= len(self.groups):
+                continue
             words = find.KEYWORDS.get(key, '')
             out.append(item('setting', label, 'Control Center  ›  ' + GROUPS[group_of(key)][1], lambda i=i: self.go_setting(i), ICONS.get(key, key), words + ' settings'))
             for title, page in ((None, key), *SUBPAGES.get(key, ())):
-                if page in ('consoles', 'downloads', 'tools', 'mappings', 'me'):  # listed below, or not settings
+                if page in ('consoles', 'downloads', 'mappings', 'me'):  # listed below, or not settings
                     continue
                 try:
                     rows = getattr(self, 'rows_' + page)()
                 except (KeyError, TypeError, ValueError, OSError, AttributeError) as error:
                     print('Search skipped some settings:', page, error)
                     rows = []
+                if page == 'tools':  # the programs on it are listed below
+                    rows = [r for r in rows if r['kind'] in ('toggle', 'info')]
                 labels = [r['label'] for r in rows if r['label'] and r['kind'] not in ('header', 'meter')
                           and not (r['kind'] == 'info' and not r['value'])]
                 opener = (lambda page=page: self.open_sub(page)) if title else None
@@ -1660,6 +1665,10 @@ class Shell(SoundPages, DisplayPages, NetworkPages, ControllerPages, ConsolePage
             self.sys.refresh('updates')
         if name == 'power':
             self.sys.refresh('display')
+        if name == 'gamedata':
+            self.read_games()
+        if name == 'sessions':
+            self.read_sessions()
         if name == 'storage' and self.saves is None:
             self.load_saves()
         if name in ('network', 'storage'):
@@ -1938,7 +1947,7 @@ class Shell(SoundPages, DisplayPages, NetworkPages, ControllerPages, ConsolePage
                     self.cat = to
                     self.set_row = 0
                     self.load_category()
-                elif action == 'up' or group + 1 < len(GROUPS):
+                elif action == 'up' or group + 1 < len(self.groups):
                     self.collapse(group + (action == 'down'))
             elif action == 'left':
                 self.collapse()
@@ -2401,6 +2410,8 @@ class Shell(SoundPages, DisplayPages, NetworkPages, ControllerPages, ConsolePage
             ui.press()
         elif kind == 'overview':
             self.open_overview()
+        elif kind == 'fold':
+            self.fold()
         elif kind == 'group':
             self.expand(value) if self.overview or group_of(CATEGORIES[self.cat][0]) != value else self.collapse()
         elif kind == 'overitem':

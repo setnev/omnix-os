@@ -3,11 +3,23 @@ from idle import span
 from pages import CATEGORIES, GROUPS, group_of
 
 CARDS = ('storage', 'controllers', 'display')  # the three at the right of the large panel
-X, TOP, WIDE, GAP = 352, 134, 890, 12
-HERO = (X, TOP, 566, 188)
-HERO_BUTTON = (X + 26, TOP + 130, 200, 42)
+TOP, GAP = 134, 12
 COLUMNS, ROW, HEAD = 332, 42, 38
-CELL = (WIDE - 2 * GAP) / 3  # User Settings are one cell wide, Global Settings two
+OPEN, FOLDED = 352, 104  # where the pages begin, beside the list at the left or its icons
+
+
+def place(folded=False):
+    """Everything on Overview depends on how wide the list at the left is. CELL: User Settings are one wide, Global Settings two."""
+    global X, WIDE, CELL, HERO, HERO_BUTTON, SIDE
+    X = FOLDED if folded else OPEN
+    WIDE = 1242 - X
+    CELL = (WIDE - 2 * GAP) / 3
+    HERO = (X, TOP, round(WIDE * .636), 188)
+    HERO_BUTTON = (X + 26, TOP + 130, 200, 42)
+    SIDE = HERO[2] + GAP
+
+
+place()
 
 
 def group_box(i):
@@ -18,8 +30,8 @@ def spots():
     """Everything on Overview that can have the focus: name -> (x, y, w, h). A card is called 'card.' and its category."""
     out = {'hero': HERO_BUTTON}
     for i, key in enumerate(CARDS):
-        out['card.' + key] = (X + 578, TOP + i * 64, WIDE - 578, 60)
-    for i, (_, _, _, some) in enumerate(GROUPS):
+        out['card.' + key] = (X + SIDE, TOP + i * 64, WIDE - SIDE, 60)
+    for i, (_, _, _, some) in enumerate(GROUPS[:2]):
         x = group_box(i)[0]
         for j, (key, _) in enumerate(some):
             out[key] = (x + j // 7 * (CELL + GAP) + 6, COLUMNS + HEAD + j % 7 * ROW, CELL - 12, ROW - 2)
@@ -102,7 +114,9 @@ class ControlCenter:
                 else:
                     self.rail_at = at - 1 if at else None
             elif action == 'down':
-                self.rail_at = 0 if at is None else min(len(GROUPS) - 1, at + 1)
+                self.rail_at = 0 if at is None else min(len(self.groups) - 1, at + 1)
+            elif action == 'left':
+                self.fold()
             elif action in ('right', 'play'):
                 if at is None:
                     self.set_focus = 'over'
@@ -137,7 +151,7 @@ class ControlCenter:
     def step_group(self, by):
         """LB and RB: Overview, User Settings, Global Settings, from anywhere in the Control Center."""
         now = 0 if self.overview and self.rail_at is None else 1 + (self.rail_at if self.overview else group_of(CATEGORIES[self.cat][0]))
-        to = max(0, min(len(GROUPS), now + by))
+        to = max(0, min(len(self.groups), now + by))
         if to == now:
             return
         if to:
