@@ -21,7 +21,7 @@ def fit(s, text, size, w, bold=False, least=10):
 
 
 def level(s, middle, size):
-    """The y at which one line of text has its middle there, whatever the text size in Personalize."""
+    """The y at which one line of text has its middle there, whatever the text size in Appearance."""
     return middle - size * .68 * s.tscale
 
 

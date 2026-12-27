@@ -196,7 +196,7 @@ class Console(Gtk.Application):
             else: self.message(why)
             self.area.queue_draw();return
         if self.shell.availability(*wanted)[0]=='gone':
-            self.feel('error');self.message('The network share is still not connected. See Control Center › Storage › Network drives.',8)
+            self.feel('error');self.message('The network share is still not connected. See Control Center › Storage › Network Drives.',8)
         else: self.message('The network share is connected again.',4)
         self.area.queue_draw()
 
@@ -1335,7 +1335,7 @@ class Console(Gtk.Application):
         if self.hold['secs']>=1: return
         now=time.monotonic();self.taps=[t for t in getattr(self,'taps',[]) if now-t<4]+[now]
         if len(self.taps)>=3:
-            self.taps=[];self.message(f"Hold the button a little longer ({self.hold['secs']:g} s). Change this in Control Center › Security.",5)
+            self.taps=[];self.message(f"Hold the button a little longer ({self.hold['secs']:g} s). Change this in Control Center › Security › Security Levels.",5)
 
     def needs_hold(self,action='play'): return bool(self.hold_for(action))
 

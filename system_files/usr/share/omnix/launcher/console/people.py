@@ -25,7 +25,7 @@ NAME, MOST = 20, 12  # the longest name, and the most people
 # Settings in system.json that are a person's own, and what they keep about a controller
 OWN = ('haptics', 'sounds', 'sound_set', 'sound_volume', 'sound_events',
        'game_haptics', 'menu_order', 'pad_shell', 'paddle_L4', 'paddle_R4', 'overlay', 'overlay_last', 'fps',
-       'timing')
+       'timing', 'guide')
 OWN_PAD = ('dualsense',)
 OWN_CONSOLE = ('bindings', 'game_bindings')  # in consoles.json
 

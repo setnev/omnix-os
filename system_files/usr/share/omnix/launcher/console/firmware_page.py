@@ -9,7 +9,7 @@ import dualsense_firmware as fw
 
 def firmware_row(shell, key):
     from shell import row
-    return row('Controller firmware', 'Check for updates', act=lambda: FirmwarePage(shell, key).open())
+    return row('Controller Firmware', act=lambda: FirmwarePage(shell, key).open())
 
 
 def message(error):

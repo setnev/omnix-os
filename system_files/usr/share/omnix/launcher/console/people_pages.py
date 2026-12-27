@@ -286,7 +286,7 @@ class PeoplePages:
                 self.new_sequence(person, then)
 
         def ask():
-            self.pick('Sign-in lock', [('PIN', '4 to 8 digits', 'pin'),
+            self.pick('Sign-In Lock', [('PIN', '4 to 8 digits', 'pin'),
                                        ('Button sequence', f'{SHORTEST} to {LONGEST} buttons', 'sequence'),
                                        ('No lock' if then is None else 'Not now', '', 'none' if then is None else 'later')],
                       lock.kind or 'none', chosen, detail=person['name'], secs='normal', id='sign in lock')
@@ -347,7 +347,7 @@ class PeoplePages:
         own = (self.guard.buttons.get(ident) or {}).get('level')
         if own:
             return own == 'critical'
-        if ident in FOR_ALL or category == 'personalize':
+        if ident in FOR_ALL or category in ('personalize', 'homescreen'):
             return False
         if ident == 'sheet.card-match' and self.limited(self.people.me):
             return True  # another card has another rating
@@ -413,24 +413,33 @@ class PeoplePages:
                   [(p['name'], '' if locked else 'No lock', p['id']) for p in locked or self.people.admins()] + [('Cancel', '', None)],
                   '', chosen, detail=why or what, secs='normal', id='approve')
 
-    # ----- Control Center › User profiles -----
+    # ----- Control Center › Profiles -----
     def rows_people(self):
         from shell import row
         crowd = self.people
         rows = [self.person_row(p) for p in crowd.list]
         if len(crowd.list) < MOST:
-            rows.append(row('Add a profile', act=self.add_person, do='Add', hold='risky', id='people.admin.add'))
-        rows += [row('Switch profile', act=self.open_signin, do='Switch', id='people.switch'),
-                 row('', '', 'header'),
-                 row('Choose a profile at start', 'On' if crowd.ask else 'Off', 'toggle', act=self.flip_ask, on=crowd.ask,
-                     id='people.admin.ask', detail='A profile with a PIN or sequence is always asked for it'),
-                 row("When someone else's controller is used", people.SWITCH[crowd.switch], 'cycle', adjust=self.step_switch,
-                     id='people.admin.switch'),
-                 row('Controller IDs', f'{len(self.ui.controllers.connected)} connected', act=self.open_ids)]
+            rows.append(row('Add Profile', act=self.add_person, do='Add', hold='risky', id='people.admin.add'))
+        rows += [row('Sign-In', 'Ask at startup' if crowd.ask else 'Automatic', act=lambda: self.open_sub('signins'))]
         if len(crowd.list) > 1 and (open_ := [p['name'] for p in crowd.admins() if not crowd.lock(p['id']).is_set]):
-            rows.append(row(f"{' and '.join(open_)}: administrator without a PIN or button sequence. Anyone can sign in there "
-                            'and approve changes.', '', 'info'))
+            rows.append(row('No Sign-In Lock', ', '.join(open_), detail='Anyone can sign in to this administrator profile and approve changes.',
+                            act=lambda: self.choose_lock(next(p for p in crowd.admins() if not crowd.lock(p['id']).is_set)), id='people.admin.lock'))
         return rows
+
+    def rows_signins(self):
+        from shell import row
+        crowd = self.people
+        return [row('Profile Select at Startup', 'On' if crowd.ask else 'Off', 'toggle', act=self.flip_ask, on=crowd.ask, id='people.admin.ask',
+                    detail='Profiles with a PIN or button sequence always ask for it, also when this is off.'),
+                row('Unrecognized Controller', people.SWITCH[crowd.switch], 'cycle', adjust=self.step_switch, id='people.admin.switch',
+                    detail='What happens when a controller that is linked to another profile is used.'),
+                row('Controller IDs', f'{len(self.ui.controllers.connected)} connected', act=self.open_ids)]
+
+    def rows_me(self):
+        """The signed-in profile's own page."""
+        from shell import row
+        rows = self.person_rows(self.people.current, short=True)
+        return rows + [row('Switch Profile', act=self.open_signin, do='Switch', id='people.switch')]
 
     def person_row(self, p):
         from shell import row
@@ -465,40 +474,44 @@ class PeoplePages:
                 self.picker['detail'] = 'So that only you can approve what others change.'
         self.keyboard('Name of the new profile', '', on_done=done, hint=f'Up to {NAME} characters')
 
-    def open_person(self, ident):
-        """Somebody's own page. Of others, everything needs an administrator."""
+    def person_rows(self, ident, short=False):
+        """short: as My Profile, without what only an administrator decides."""
         from shell import row
         crowd = self.people
-
-        def rows():
-            p = crowd.get(ident)
-            if not p:
-                return []
-            mine = ident == crowd.current
-            pre = 'people.mine.' if mine else 'people.admin.'
-            lock = crowd.lock(ident)
-            out = [row('Name', p['name'], act=lambda: self.rename_person(ident), id=pre + 'name'),
-                   row('Avatar', self.avatar_label(p), act=lambda: self.open_avatar(ident), id=pre + 'avatar'),
-                   row('Sign-in lock', {'pin': 'PIN', 'sequence': 'Button sequence', None: 'None'}[lock.kind],
-                       act=lambda: self.choose_lock(p), id=pre + 'lock')]
-            if not mine:
-                out.append(row('Sign in', act=lambda: self.enter(p), do='Sign in', id='people.enter'))
+        p = crowd.get(ident)
+        if not p:
+            return []
+        mine = ident == crowd.current
+        pre = 'people.mine.' if mine else 'people.admin.'
+        lock = crowd.lock(ident)
+        out = [row('Name', p['name'], act=lambda: self.rename_person(ident), id=pre + 'name'),
+               row('Avatar', self.avatar_label(p), act=lambda: self.open_avatar(ident), id=pre + 'avatar'),
+               row('Sign-In Lock', {'pin': 'PIN', 'sequence': 'Button sequence', None: 'None'}[lock.kind],
+                   act=lambda: self.choose_lock(p), id=pre + 'lock')]
+        if not mine:
+            out.append(row('Sign in', act=lambda: self.enter(p), do='Sign in', id='people.enter'))
+        if not short:
             out.append(row('Administrator', 'On' if p['admin'] else 'Off', 'toggle', act=lambda: self.flip_admin(ident), on=p['admin'],
-                           hold='critical', id='people.admin.role'))
-            if not p['admin']:
-                out.append(row('Parental controls', self.parental_label(p), act=lambda: self.open_parental(ident), id='people.admin.parental'))
-            out.append(row('Controllers that sign in here', '', 'header'))
-            present = {pad.key for pad in self.ui.controllers.connected}
-            names = self.ui.controllers.names()
-            for r in p['pads']:
-                out.append(row(names.get(r['key'], {}).get('name') or r['name'], '' if r['key'] in present else 'Not connected', do='Unlink',
-                               act=lambda k=r['key']: crowd.unlink(ident, k), id=pre + 'unlink', hold='risky'))
-            out.append(row('Link a controller', act=lambda: self.start_link(ident), do='Link', id=pre + 'link', hold='risky'))
-            if crowd.can_delete(ident):
-                out += [row('', '', 'header'), row('Delete this profile', act=lambda: self.delete_person(ident), do='Delete', hold='critical',
-                                                   id='people.admin.delete')]
-            return out
-        self.push(crowd.get(ident)['name'], rows, paint='person', height=128)
+                       hold='critical', id='people.admin.role'))
+        if not p['admin'] and not short:
+            out.append(row('Parental Controls', self.parental_label(p), act=lambda: self.open_parental(ident), id='people.admin.parental'))
+        out.append(row('Linked Controllers', '', 'header'))
+        present = {pad.key for pad in self.ui.controllers.connected}
+        names = self.ui.controllers.names()
+        for r in p['pads']:
+            out.append(row(names.get(r['key'], {}).get('name') or r['name'], '' if r['key'] in present else 'Not connected', do='Unlink',
+                           act=lambda k=r['key']: crowd.unlink(ident, k), id=pre + 'unlink', hold='risky'))
+        out.append(row('Link Controller', act=lambda: self.start_link(ident), do='Link', id=pre + 'link', hold='risky'))
+        if crowd.can_delete(ident) and not short:
+            out += [row('', '', 'header'), row('Delete Profile', act=lambda: self.delete_person(ident), do='Delete', hold='critical',
+                                               id='people.admin.delete')]
+        return out
+
+    def open_person(self, ident):
+        """Somebody's own page. Of others, everything needs an administrator."""
+        def rows():
+            return self.person_rows(ident)
+        self.push(self.people.get(ident)['name'], rows, paint='person', height=128)
         self.stack[-1]['person'] = ident
 
     def rename_person(self, ident):
@@ -561,7 +574,7 @@ class PeoplePages:
                 now = a.get(key) if a.get(key) in names else default
                 return lambda d: change(**{key: names[(names.index(now) + d) % len(names)], 'picture': ''})
             return [row('Symbol', a.get('symbol', 'Initial'), 'cycle', adjust=step('symbol', SYMBOLS, 'Initial'), id=pre + 'symbol', hold='normal'),
-                    row('Colour', a.get('color', 'Cyan'), 'cycle', adjust=step('color', AVATAR_COLORS, 'Cyan'), id=pre + 'colour', hold='normal'),
+                    row('Color', a.get('color', 'Cyan'), 'cycle', adjust=step('color', AVATAR_COLORS, 'Cyan'), id=pre + 'colour', hold='normal'),
                     row('Picture', Path(a['picture']).stem if a.get('picture') else 'None', act=pictures, id=pre + 'picture')]
         self.push('Avatar', rows, paint='person', height=128)
         self.stack[-1]['person'] = ident
@@ -581,7 +594,7 @@ class PeoplePages:
             elif owner:
                 crowd.unlink(owner['id'], key)
         who = crowd.list if me['admin'] or not ours else [me]
-        return row('Signs in', owner['name'] if owner else 'Nobody', id='people.mine.pad' if ours else 'people.admin.pad', act=lambda: self.pick(
+        return row('Linked Profile', owner['name'] if owner else 'Nobody', id='people.mine.pad' if ours else 'people.admin.pad', act=lambda: self.pick(
             'Signs in', [(p['name'], '', p['id']) for p in who] + [('Nobody', '', None)], owner and owner['id'], done, id='people.pad', secs='risky'))
 
     def start_link(self, ident):
@@ -637,10 +650,10 @@ class PeoplePages:
                 pressed = bool(ui.pressed.get(pad.path))
                 out += [row(pad.name, 'Pressed' if pressed else '', 'header'),
                         row('ID', pad.key[:12], 'info'),
-                        row('Known by', ('USB port: keep it in the same one' if pad.port else 'Its own address'), 'info'),
+                        row('Known by', ('USB port' if pad.port else 'Own address'), 'info'),
                         row('Port' if pad.port else 'Address', pad.address[-46:], 'info'),
                         row('Connection', link(pad.path)['link'], 'info'),
-                        row('Signs in', owner['name'] if owner else 'Nobody', 'info')]
+                        row('Linked Profile', owner['name'] if owner else 'Nobody', 'info')]
             return (out or [row('No controllers connected.', '', 'info')]) + [
-                row('', '', 'header'), row('Check again', act=ui.controllers.refresh, do='Check')]
+                row('', '', 'header'), row('Refresh', act=ui.controllers.refresh, do='Refresh')]
         self.push('Controller IDs', rows)

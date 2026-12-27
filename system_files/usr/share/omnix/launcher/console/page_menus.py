@@ -89,12 +89,12 @@ class PageMenus:
         def go():
             self.ui.property_game = (system, game)
             self.ui.menu('card-details')
-        return row('Game info', act=self.closing(go), id='page.info')
+        return row('Game Info', act=self.closing(go), id='page.info')
 
     def rules_line(self, system, game):
         from shell import row
-        return row('Parental controls', self.ratings.label(title_id(system, game)), id='sheet.parental',
-                   act=lambda: self.push('Parental controls', self.title_rules(system, game)))
+        return row('Parental Controls', self.ratings.label(title_id(system, game)), id='sheet.parental',
+                   act=lambda: self.push('Parental Controls', self.title_rules(system, game)))
 
     def options_line(self, system, game, parent):
         from shell import row
@@ -103,12 +103,12 @@ class PageMenus:
 
     def ribbons_line(self):
         from shell import row
-        return row('Home ribbons', 'Order, shown or hidden', act=self.open_ribbons, id='page.ribbons')
+        return row('Home Screen Rows', act=self.open_ribbons, id='page.ribbons')
 
     def open_ribbons(self):
         rows = self.shelves()
         title = rows[self.shelf][0] if rows else None
-        self.push('Home ribbons', self.rows_shelves)
+        self.push('Home Screen Rows', self.rows_shelves)
         order = self.theme.shelf_order()
         self.set_row = order.index(title) if title in order else 0
 
@@ -127,7 +127,7 @@ class PageMenus:
                                    act=self.closing(lambda: self.forget_recent(*game))))
                 out.append(self.favorite_line(*game))
             elif item and item[0] == 'console':
-                out.append(row('Console settings', 'Players, buttons, emulator', id='page.console',
+                out.append(row('Console Settings', id='page.console',
                                act=self.closing(lambda: self.console_menu(item[1]))))
             elif item and item[0] == 'collection':
                 out.append(self.pin_line(item[1]))

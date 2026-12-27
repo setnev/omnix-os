@@ -93,7 +93,7 @@ class UpdatePages:
                 self.waiting_for_moment = GLib.timeout_add_seconds(MOMENT, self.good_moment)
         elif (ids := [u['id'] for u in new]) != self.told and not self.ui.external:
             self.told = ids
-            self.ui.message(count(len(new)) + ' for Omnix. Install in Control Center › Updates.', 8)
+            self.ui.message(count(len(new)) + ' for Omnix. Install in Control Center › System › Updates.', 8)
 
     def good_moment(self):
         """True: ask again later."""

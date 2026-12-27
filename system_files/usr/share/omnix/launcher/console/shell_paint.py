@@ -262,9 +262,10 @@ def button_bar(s, *buttons, y=684, x=52, force=False, room=None, only=None, name
         keys['move'] = p['shoulder'] if 'sides' in buttons else 'Stick' if keys['move'] == '◀ ▶ ▲ ▼' else 'Stick ' + keys['move']
     elif 'sides' in buttons:
         keys['move'] = p['shoulder']
-    names = {**NAMES, **dict(names)}
-    parts = [(keys[name] + ''.join(' / ' + side for side in s.ui.shell.twins(NAMES[name])), names[name])
-             for name in ('accept', 'back', 'view', 'more', 'guide', 'shoulder', 'move') if name in buttons]
+    keys['help'] = p['consoles']
+    names = {**NAMES, 'help': 'Help', **dict(names)}
+    parts = [(keys[name] + ''.join(' / ' + side for side in s.ui.shell.twins(NAMES.get(name))), names[name])
+             for name in ('accept', 'back', 'help', 'view', 'more', 'guide', 'shoulder', 'move') if name in buttons]
     if THEME and not THEME['hints'] and not force and not s.ui.hold:
         if s.live_hints and not s.tagged:
             who(s, x, y - 2, only)
@@ -324,7 +325,7 @@ def glyph(s, kind, x, y, size, col=None):
     known = {'home', 'activity', 'settings', 'power', 'switcher', 'desktop', 'refresh', 'game-cards', 'steam',
              'local-disk', 'star'}
     alias = {'sysset': 'settings', 'update': 'refresh', 'updates': 'refresh', 'downloads': 'activity',
-             'favorites': 'star'}
+             'favorites': 'star', 'info': 'system'}
     kind = alias.get(kind, kind)
     if kind in known:
         s.glyph(kind, x, y, size, col)
@@ -1238,7 +1239,7 @@ def paint_settings(s, active=True):
     if sh.overview:
         control_paint.overview(s, focus_here)
         if active:
-            button_bar(s, *[b for b in ALL_BUTTONS if b != 'view'])
+            button_bar(s, *[b for b in ALL_BUTTONS if b != 'view'], 'shoulder', names={'shoulder': 'Section'})
         return
     s.box(352, 78, 890, 596, 18, (*PANEL[:3], .9))
     if sh.stack:
@@ -1251,6 +1252,8 @@ def paint_settings(s, active=True):
     sh.find_row(rows)
     if rows:  # a row can go away under the cursor, like Cancel when a download ends
         sh.set_row = min(sh.set_row, len(rows) - 1)
+        if rows[sh.set_row]['kind'] == 'header' and (real := [i for i, r in enumerate(rows) if r['kind'] != 'header']):
+            sh.set_row = min(real, key=lambda i: abs(i - sh.set_row))
     cur = sh.set_row if sh.set_focus == 'rows' and focus_here else -1
     live = None if sh.stack else control_paint.TOPS.get(CATEGORIES[sh.cat][0])
     page = sh.stack[-1] if sh.stack else {'paint': 'top', 'height': control_paint.TALL} if live else {}
@@ -1279,7 +1282,7 @@ def paint_settings(s, active=True):
     total = sum(tall)
     oy = sh.ease('set_y', max(0, min(focus_y - view * .45, total - view)))
     clip(s, 352, 142 + top, 890, 528 - top)
-    y = 150 + top - oy
+    y = at = 150 + top - oy
     for i, r in enumerate(rows):
         h = row_height(r)
         if r.get('big'):  # side by side: only the last one of them takes up height
@@ -1290,8 +1293,12 @@ def paint_settings(s, active=True):
             continue
         if -70 < y < 720:
             paint_row(s, r, 372, y, 850, h, i == cur, ('setrow', i), adjusting=sh.set_adjust and i == cur)
+            if i == cur:
+                at = y
         y += h
     s.c.restore()
+    if sh.tip and active:
+        control_paint.tip(s, sh.tip, at)
     if total > 520 - top:  # scroll indicator
         track = 500 - top
         size = max(40, track * track / total)
@@ -1304,8 +1311,9 @@ def paint_settings(s, active=True):
         elif sh.set_adjust:
             button_bar(s, 'accept', 'back', 'move', 'sideways', *test_sides(s))
         else:
-            button_bar(s, *[b for b in ALL_BUTTONS if b != 'view' or sh.focused_button()],
-                       *(('move', *test_sides(s)) if sh.live() == 'test' else ()))
+            button_bar(s, *[b for b in ALL_BUTTONS if b != 'view' or sh.focused_button()], *(('help',) if sh.help_words() else ()),
+                       *(('shoulder',) if sh.sections() else ()), *(('move', *test_sides(s)) if sh.live() == 'test' else ()),
+                       names={'shoulder': 'Section'})
 
 
 def test_sides(s):
@@ -1370,7 +1378,7 @@ def paint_row(s, r, x, y, w, h, on, target, adjusting=False):
         return
     right = x + w - 18
     label_w = w * .46
-    if kind == 'action' and not r['detail']:  # a short name leaves more room for what stands at the right
+    if kind == 'action':  # a short name leaves more room for what stands at the right
         label_w = min(label_w, measure(s, r['label'], 18, True) + 24)
     lx = x + 16
     if r.get('mark') is not None:  # can be selected, to act on several at once
@@ -1387,12 +1395,9 @@ def paint_row(s, r, x, y, w, h, on, target, adjusting=False):
     if r.get('step'):
         step_mark(s, r['step'], lx + 11, y + 30)
         lx += 36
-    if r['detail']:
-        room = w - (170 if r['do'] else 250 if r['value'] and kind == 'action' else 90)
-        s.text(r['label'], lx, y + 8, room, 17, True)
-        s.text(r['detail'], lx, y + 32, room, 13, col=MUTED)
-    else:
-        s.text(r['label'], lx, y + 17, label_w, 18, True)
+    s.text(r['label'], lx, y + 17, label_w, 18, True)
+    if r['detail']:  # Y shows what it says
+        glyph(s, 'info', lx + min(label_w, measure(s, r['label'], 18, True)) + 10, y + 21, 17, ACCENT if on else DIM)
     if kind == 'toggle':
         on_ = bool(r['on'])
         s.box(right - 52, y + 15, 52, 28, 14, ACCENT if on_ else (*DIM[:3], .55))

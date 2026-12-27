@@ -11,6 +11,8 @@ import secrets
 import time
 from pathlib import Path
 
+import renames
+
 FOLDER = Path.home() / '.config/omnix'
 SAFE = 2  # seconds: a Critical button quicker than this needs an administrator's lock
 # 0 (off) to 2 seconds: steps of 0.05 up to half a second, then 0.1 up to one, then quarters
@@ -85,7 +87,9 @@ class Guard:
                 level = b.get('level') if b.get('level') in self.levels else None
                 secs = b.get('secs') if b.get('secs') in steps(level or b['default']) else None
                 if level or secs is not None:
-                    self.buttons[ident] = {'name': str(b.get('name') or ident), 'default': b['default'], 'level': level,
+                    if renames.now(ident) != ident and renames.now(ident) in buttons:
+                        continue  # chosen again under its new name
+                    self.buttons[renames.now(ident)] = {'name': str(b.get('name') or ident), 'default': b['default'], 'level': level,
                                            'secs': secs}
         self.halos = data.get('halos') if data.get('halos') in HALOS else 'all'
 

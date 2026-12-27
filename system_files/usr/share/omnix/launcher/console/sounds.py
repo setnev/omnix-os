@@ -15,9 +15,9 @@ OWN = Path.home() / 'Music/Omnix Sounds'
 TYPES = ('.wav', '.ogg', '.oga', '.flac', '.mp3')
 STANDARD = 'Soft'
 # event: (what people call it, how loud it is at most: what is heard all the time is the quietest)
-EVENTS = {'move': ('Moving', .22), 'select': ('Selecting', .42), 'back': ('Going back', .36), 'toggle': ('Opening a menu', .34),
-          'edge': ('End of a list', .26), 'launch': ('Starting a game', .6), 'hello': ('Controller connected', .5),
-          'capture': ('Screenshot', .42), 'error': ('Something went wrong', .5)}
+EVENTS = {'move': ('Navigate', .22), 'select': ('Select', .42), 'back': ('Back', .36), 'toggle': ('Open Menu', .34),
+          'edge': ('Boundary', .26), 'launch': ('Start Game', .6), 'hello': ('Controller Connected', .5),
+          'capture': ('Screenshot', .42), 'error': ('Error', .5)}
 # kind of voice: [(multiple of the pitch, loudness, how much faster it fades)], attack in ms
 VOICES = {'sine': ([(1, 1, 1)], 4), 'wood': ([(1, 1, 1), (3.93, .35, 3.2), (9.2, .12, 7)], 1.5),
           'glass': ([(1, 1, 1), (2.76, .45, 1.7), (5.4, .22, 2.8), (8.93, .08, 4)], 1), 'warm': ([(1, 1, 1), (2, .3, 1.6), (3, .1, 2.4)], 9),

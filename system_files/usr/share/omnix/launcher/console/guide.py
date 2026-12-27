@@ -2,7 +2,7 @@
 
 Five tabs (Session, Quick, Performance, Controllers, Media) of rows. Everything a row does goes through what the launcher
 already has: the Quick Menu's settings and Security Levels, the performance profiles, the Control Center, the saves.
-Off until it is switched on in Control Center › Games; off, nothing here is ever reached.
+Off until it is switched on in Control Center › In-Game; off, nothing here is ever reached.
 
 It opens only over a game that Omnix started, whose window it knows and whose controllers it could take over (see
 guide_input.Lease). In every other case the menus open that always did."""

@@ -15,7 +15,7 @@ Every button has one name, the same on each page (`gamepad.NAMES`). The bar at t
 | Apps | Heart or L4 | Xbox | PS | Home |
 | Next game on Home, console in the Library | LB / RB | LB / RB | L1 / R1 | L / R |
 
-The other two face buttons only type: delete and space on the on-screen keyboard. L4 and R4 can be given something else under Control Center › Controllers.
+The other two face buttons only type: delete and space on the on-screen keyboard. L4 and R4 can be given something else under its page in Control Center › Controllers.
 
 The tabs are Home, Favorites, Consoles, Collections and Library: press Up to get to them. The shoulder buttons do not change the page. They turn the carousel on Home, change the console in the Library, and change the tab in the in-game Guide and in Search. Right of the tabs are search, downloads, the Control Center and the picture of who is playing, which opens their profile. **Apps** opens the side menu with search, the programs, Switch user, Sleep, Restart and Shut down. Hold it to return home. The **Quick Menu** has sound, performance and the running game. Hold the two small menu buttons together to leave Steam or exit a supported emulator. Steam also has its own controller menus.
 
@@ -80,7 +80,7 @@ The 8BitDo Ultimate 2C cannot vibrate over Bluetooth: it describes its motors, b
 
 ## The Guide
 
-A panel at the right over a running game, for what is wanted without leaving it. It is **off** until somebody switches it on in Control Center › Games › Guide (hold). Off, the Apps and Quick Menu buttons do over a game what they always did.
+A panel at the right over a running game, for what is wanted without leaving it. It is **off** until somebody switches it on in Control Center › In-Game › Guide (kept per profile) (hold). Off, the Apps and Quick Menu buttons do over a game what they always did.
 
 | Button over a game | Guide on |
 | --- | --- |
@@ -127,7 +127,7 @@ Open **Favorites** from the top navigation. To add or remove a game, select it, 
 Omnix keeps a play history for recently and most played from this version on. Favorites, the layout, the sort and the history are stored in `~/.config/omnix` (`favorites.json`, `history.json`).
 
 ## Network drives
-Control Center › Storage › Network drives (`drive_pages.py`, `drives.py`). `system/omnix-drives` runs as root through pkexec, makes systemd
+Control Center › Storage › Network Drives (`drive_pages.py`, `drives.py`). `system/omnix-drives` runs as root through pkexec, makes systemd
 mount and automount units, and only ever mounts read-only. Its settings are in `/etc/omnix/drives.json`, its passwords in
 `/etc/omnix/drive-keys`. While a drive is gone its games stay listed (`offline` in the index), and Omnix looks every 30 seconds whether it
 is back. Tests: `python3 test/drivehelper.py` and `test/run.sh drivepages`.
@@ -159,7 +159,7 @@ The launcher starts automatically in the KDE session. Its installed files are in
 ## User profiles
 
 Up to 12 people, each with their own favorites, play history, theme, avatar, collections, player order, button mappings
-and controller feel. Control Center › User profiles manages them; the avatar in the top bar opens the profile in use, and Switch user in Apps switches.
+and controller feel. Control Center › Profiles manages them; the avatar in the top bar opens the profile in use, and Switch user in Apps switches.
 
 - **Files.** The first person uses `~/.config/omnix` itself, the others `~/.config/omnix/users/<id>`. `people.json` is the list
   and `locks/` holds PINs and button sequences as salted hashes. `people.py` decides which settings are personal (`OWN`,
@@ -169,7 +169,7 @@ and controller feel. Control Center › User profiles manages them; the avatar i
   longer every time. A lock is asked for at start, when switching and after sleep.
 - **Controllers.** A controller linked to a person chooses them; their lock is still asked for. A controller is known by its own
   address, or, when it gives none, by its USB port: such a receiver has to stay in the same port. The same controller has
-  another ID over Bluetooth than over its receiver, so link both. Control Center › User profiles › Controller IDs shows them.
+  another ID over Bluetooth than over its receiver, so link both. Control Center › Profiles › Sign-In shows them.
 - **Control Center.** The gear opens Overview (`control_center.py`, drawn by `control_paint.py`): what is true right now, and the
   14 categories (`shell.CATEGORIES`) in four `GROUPS`. Some have sub-pages (`SUBPAGES`). `Shell.overview` is on while Overview shows;
   setting `Shell.cat` leaves it. Every category has a panel
@@ -190,14 +190,14 @@ and controller feel. Control Center › User profiles manages them; the avatar i
   its `EVENTS`. `feel.py` plays them.
 - **Administrators.** Somebody else needs an administrator's PIN or sequence for Network, Security, System
   (with Updates, Date & time and Desktop tools), other people's profiles, the desktop, and every button on the Critical level elsewhere (`PeoplePages.needs_admin`).
-  Sleep, Restart, Shut down and everything in Personalize are free. An administrator changes this per button: Critical asks,
+  Sleep, Restart, Shut down and everything in Appearance are free. An administrator changes this per button: Critical asks,
   any other level chosen for it does not. Without any administrator lock the approval is only a reminder.
 - This protects the menus, not the computer: whoever reaches the desktop, a terminal or SSH can read and change everything.
 - **Forgotten lock:** `python3 ~/.local/share/omnix-console/people.py --remove-lock "Name"`, without arguments for the list.
 
 ## Parental controls
 
-Control Center › User profiles › (person) › Parental controls, for everybody who is not an administrator. Changing them needs an
+Control Center › Profiles › (person) › Parental Controls, for everybody who is not an administrator. Changing them needs an
 administrator.
 
 - **Highest rating**: Everyone, Everyone 10+, Teen or Mature. A game rated above it asks for an administrator's PIN or
@@ -233,3 +233,11 @@ Hold a key, delete or space to repeat it; **Control Center → Controllers → T
 
 - The gear at **Install** opens Play While Installing and Play Without Installing (`Shell.other_ways`, `ways_action`).
 - **Hide Title** in the options of a game takes it out of the Library, Home and the search, per profile (`library_prefs.Collections.hidden`). Favorites and collections keep it. **Library > Options > Show > Hidden** lists them.
+
+## Control Center: where its pages live
+
+`pages.py` holds the structure: two groups (User Settings are kept per profile, Global Settings belong to the console), their
+categories, sub-pages and icons. Each category's rows are in a `settings_*.py` file, a mixin of `Shell`. A new setting goes into the
+file of its category; explanations go into `detail=`, which shows as ⓘ and opens with Y, never as a second line.
+A button keeps its Security Level by its id, which is made from the page and the label: **renaming a label needs a line in
+`renames.py`**. `test/ids.py` compares all ids with the recorded ones and fails when one got lost; `test/names.py` finds names that exist nowhere.

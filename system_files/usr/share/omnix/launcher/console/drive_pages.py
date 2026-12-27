@@ -1,4 +1,4 @@
-"""Control Center › Storage › Network drives. Pages of Shell; drives.py does the work."""
+"""Control Center › Storage › Network Drives. Pages of Shell; drives.py does the work."""
 import threading
 from pathlib import Path
 
@@ -73,10 +73,10 @@ class DrivePages:
             rows.append(row(d['name'], self.drive_now(d), act=lambda d=d: self.open_drive(d['where']),
                             detail=f"{d['share']} on {d['server']}"))
         if not rows:
-            rows.append(row('Games can also come from another computer or a NAS in your home.', '', 'info'))
-        rows.append(row('Add a network drive', act=self.add_drive, do='Add', id='drives.add', hold=CHANGE))
+            rows.append(row('No network drives', '', 'info'))
+        rows.append(row('Add Network Drive', act=self.add_drive, do='Add', id='drives.add', hold=CHANGE))
         if self.drive_list:
-            rows.append(row('Check again', act=self.check_drives, do='Check'))
+            rows.append(row('Refresh', act=self.check_drives, do='Refresh'))
         return rows
 
     # ----- one drive -----
@@ -93,27 +93,26 @@ class DrivePages:
             if s.get('total') and not busy:
                 out.append(row('Space', f"{human_size(s['free'])} free of {human_size(s['total'])}", 'meter',
                                on=(s['total'] - s['free']) / s['total']))
-            out += [row('Server', d['server'], 'info'), row('Shared folder', d['share'], 'info'),
+            out += [row('Server', d['server'], 'info'), row('Shared Folder', d['share'], 'info'),
                     row('Access', 'Read only', 'info')]
             if d['id'] is None:
                 return out + [
                     row('', '', 'header'),
-                    row('This drive was set up by hand, outside Omnix.', '', 'info'),
-                    row('Control it from here', act=lambda: self.adopt_drive(d), do='Take over', hold=MAJOR, id='drives.adopt',
-                        detail='It keeps its place, its games and its password'),
-                    row('Console folders', act=lambda: self.open_folders(where))]
+                    row('Manage in Omnix', act=lambda: self.adopt_drive(d), do='Take Over', hold=MAJOR, id='drives.adopt',
+                        detail='This drive was set up outside Omnix. It keeps its place, games and password.'),
+                    row('Console Folders', act=lambda: self.open_folders(where))]
             out += [row('User', d.get('user') or 'None (guest)', 'info')]
             if d['kind'] == 'smb':
                 out.append(row('Encrypted', 'Yes' if d.get('how') == 'sealed' else 'No', 'info'))
             return out + [
                 row('', '', 'header'),
-                row('Use this drive', 'On' if d['on'] else 'Off', 'toggle', on=d['on'], id='drives.use',
+                row('Use Drive', 'On' if d['on'] else 'Off', 'toggle', on=d['on'], id='drives.use',
                     act=lambda: self.drive_do(d, 'off' if d['on'] else 'on', f"{d['name']} is " + ('off.' if d['on'] else 'on.'))),
-                row('Console folders', act=lambda: self.open_folders(where)),
-                row('Connect again', 'Working…' if busy else '', do='Connect', hold=CHANGE, id='drives.reconnect',
+                row('Console Folders', act=lambda: self.open_folders(where)),
+                row('Reconnect', 'Working…' if busy else '', do='Connect', hold=CHANGE, id='drives.reconnect',
                     act=lambda: self.drive_do(d, 'reconnect', '')),
-                row('Change name, server or password', act=lambda: self.edit_drive(d), do='Change', id='drives.edit', hold=CHANGE),
-                row('Remove this drive', 'Deletes no games', do='Remove', hold=MAJOR, id='drives.remove',
+                row('Edit Drive', act=lambda: self.edit_drive(d), do='Edit', id='drives.edit', hold=CHANGE),
+                row('Remove Drive', detail='Games stay on the server.', do='Remove', hold=MAJOR, id='drives.remove',
                     act=lambda: self.drive_do(d, 'remove', f"{d['name']} was removed. Its games are still on the server."))]
         self.push(self.drive_at(where)['name'], rows)
 
@@ -188,11 +187,11 @@ class DrivePages:
                     kind=kinds[(kinds.index(d['kind']) + step) % len(kinds)], share='')),
                 row('Server', (f"{d['shown']} · " if d['shown'] else '') + d['server'] if d['server'] else 'Choose', act=self.pick_server)]
         if d['kind'] == 'smb':
-            rows += [row('User name', d['user'] or 'None (guest)', act=typed('user', 'User name on the server', 'Leave it empty when the server needs none')),
+            rows += [row('User Name', d['user'] or 'None (guest)', act=typed('user', 'User name on the server', 'Leave it empty when the server needs none')),
                      row('Password', 'Kept as it is' if d['password'] is None else '•' * min(12, len(d['password'])) or 'None',
                          act=lambda: self.keyboard('Password on the server', '', on_done=lambda text: self.draft_set(password=text), secret=True,
                                                    hold=NORMAL, words=None, hint='It is stored for this console only'))]
-        rows += [row('Shared folder', d['share'] or 'Choose', act=self.pick_share),
+        rows += [row('Shared Folder', d['share'] or 'Choose', act=self.pick_share),
                  row('Name', d['name'] or 'Choose', act=typed('name', 'Name of this drive', 'How Omnix shows it, for example Games')),
                  row('', '', 'header')]
         ready = d['server'] and d['share']
@@ -203,9 +202,9 @@ class DrivePages:
         else:
             rows.append(row('Not tested yet' if ready else 'Choose a server and a shared folder first', '', 'info'))
         if ready:  # also while it works, so that the focus stays where it is
-            rows += [row('Test the connection', act=lambda: self.try_draft(False), do='Test', hold=NORMAL, id='drives.test',
+            rows += [row('Test Connection', act=lambda: self.try_draft(False), do='Test', hold=NORMAL, id='drives.test',
                          detail='Changes nothing'),
-                     row('Save and connect', act=lambda: self.try_draft(True), do='Save', hold=CHANGE, id='drives.save',
+                     row('Save & Connect', act=lambda: self.try_draft(True), do='Save', hold=CHANGE, id='drives.save',
                          detail='Only saved when it works')]
         return rows
 

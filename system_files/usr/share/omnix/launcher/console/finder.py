@@ -4,7 +4,17 @@ import shlex
 import unicodedata
 
 KEYWORDS = {
-    'display': 'screen monitor tv picture video hdmi 4k hz vrr brightness dim dimming sleep sleeping idle timeout blank standby',
+    'display': 'screen monitor tv picture video hdmi 4k hz vrr refresh rate brightness',
+    'idle': 'screen dim dimming turn off sleep sleeping timeout blank standby awake nobody',
+    'me': 'user account name avatar pin lock sign in',
+    'homescreen': 'home start startup rows ribbons covers background carousel',
+    'feel': 'rumble haptics vibration beep click',
+    'controls': 'buttons remap mapping hold time timing repeat layout',
+    'mappings': 'remap buttons layout', 'timing': 'hold time leave exit repeat speed', 'timeouts': 'wait seconds time',
+    'ingame': 'guide overlay fps frame rate limit panel loading',
+    'signins': 'login account start controller ids', 'artwork': 'game cards covers pictures tiles launchbox steam wikipedia',
+    'theme': 'colour color font preset look reset', 'colours': 'colour color accent', 'themes': 'save own',
+    'levels': 'hold time halo critical risky normal', 'buttons': 'hold time permissions', 'profiles': 'gpu cpu mhz clock',
     'sound': 'audio volume speaker speakers headphones output',
     'menu_sounds': 'interface sounds beep click theme navigation mute own custom',
     'drives': 'network share nas smb samba cifs nfs server folder roms connect mount password',
@@ -16,23 +26,24 @@ KEYWORDS = {
     'storage': 'disk space drive free saves save data backup memory',
     'performance': 'fps frame rate overlay speed profile power saving retro modern next gen custom clock mhz boost governor memory ram safeguard',
     'time': 'clock zone date hour',
-    'personalize': 'theme themes colour color font wallpaper look style appearance home rows ribbons',
+    'personalize': 'theme themes colour color font wallpaper look style appearance text size animations hints',
     'power': 'sleep shutdown shut down reboot restart off',
     'security': 'pin code lock delay hold time button buttons level levels severity critical risky normal halo chaser colour protection',
     'updates': 'upgrade system version software security patches drivers experimental track channel undo',
-    'system': 'about omnix ox-01 info specs hardware kernel hostname computer rename notifications popups pop-ups messages do not disturb kde',
+    'system': 'about omnix ox-01 info specs hardware kernel hostname computer rename',
+    'tools': 'linux notifications popups pop-ups messages do not disturb kde desktop',
     'downloads': 'transfers copying installing progress queue'}
 # Rows that only appear once their page has read the hardware; findable before that too.
 EXPECTED = {
-    'display': ('Resolution and refresh rate', 'Interface scale', 'Adaptive sync', 'Brightness', 'Dim the screen', 'Turn off the screen',
-                'Put the console to sleep', 'Keep the screen on in games'),
-    'drives': ('Add a network drive',),
-    'network': ('Wi-Fi', 'IP address', 'DNS servers'),
-    'bluetooth': ('Add a device',),
-    'time': ('Time zone', 'Set the time automatically')}
-HUB = ('Shell colour', 'Full-screen view', 'L4', 'R4', 'L4 in games', 'R4 in games', 'Vibration strength', 'Test vibration', 'Signs in', 'Button help')
-HUB_PS5 = ('Full-screen view', 'Controller firmware', 'Shell colour', 'Light bar', 'Light brightness', 'Player lights', 'L2 trigger', 'R2 trigger',
-           'Swipe to move', 'Press the touchpad', 'Mute button', 'Triggers in games', 'Motion in games', 'Signs in', 'Button help')
+    'display': ('Resolution', 'Interface Scale', 'Adaptive Sync', 'Brightness'),
+    'idle': ('Dim', 'Screen Off', 'Sleep', 'Prevent Sleep in Games'),
+    'drives': ('Add Network Drive',),
+    'network': ('Wi-Fi Mode', 'IP Address', 'DNS Servers'),
+    'bluetooth': ('Add Device',),
+    'time': ('Time Zone', 'Set Automatically')}
+HUB = ('Shell Color', 'Full-Screen View', 'L4', 'R4', 'L4 in Games', 'R4 in Games', 'Vibration Strength', 'Test Vibration', 'Linked Profile', 'Button Reference')
+HUB_PS5 = ('Full-Screen View', 'Controller Firmware', 'Shell Color', 'Light Bar', 'Light Brightness', 'Player Lights', 'L2 Trigger', 'R2 Trigger',
+           'Touchpad Navigation', 'Touchpad Button', 'Mute Button', 'Triggers in Games', 'Motion in Games', 'Linked Profile', 'Button Reference')
 ORDER = {'place': 0, 'setting': 1, 'console': 2, 'program': 3, 'game': 4}
 
 

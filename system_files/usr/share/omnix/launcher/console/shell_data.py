@@ -12,7 +12,7 @@ SHOW = {'all': 'All games', 'local': OFFLINE, 'share': NEEDS,
 SORT = {'name': 'Name', 'recent': 'Recently played', 'most': 'Most played', 'time': 'Play time',
         'year': 'Release year', 'console': 'Console', 'added': 'Recently added'}
 ALL = '*'
-SHELF_TITLES = {'Recently played': 'Recently Played', 'Consoles': 'Browse by console', 'Cached games': OFFLINE}
+SHELF_TITLES = {'Recently played': 'Recently Played', 'Consoles': 'Browse by Console', 'Recently added': 'Recently Added', 'Cached games': OFFLINE}
 STARTER = 'Jump in: '  # in place of Recently Played until something has been played
 
 

@@ -1,14 +1,17 @@
-"""The Control Center's first page, Overview, and its four groups of settings. Pages of Shell; control_paint.py draws them."""
+"""The Control Center's first page, Overview, and its two groups of settings. Pages of Shell; control_paint.py draws them."""
+from idle import span
+from pages import CATEGORIES, GROUPS, group_of
 
-GROUPS = (('play', 'Play & library', 'controllers', ('people', 'controllers', 'consoles', 'library', 'storage')),
-          ('experience', 'Experience', 'layers', ('display', 'sound', 'personalize')),
-          ('connect', 'Connections', 'network', ('network', 'bluetooth')),
-          ('system', 'System & access', 'security', ('performance', 'security', 'power', 'system')))
 CARDS = ('storage', 'controllers', 'display')  # the three at the right of the large panel
 X, TOP, WIDE, GAP = 352, 134, 890, 12
 HERO = (X, TOP, 566, 188)
 HERO_BUTTON = (X + 26, TOP + 130, 200, 42)
-COLUMNS, ROW = 334, 56
+COLUMNS, ROW, HEAD = 332, 42, 38
+CELL = (WIDE - 2 * GAP) / 3  # User Settings are one cell wide, Global Settings two
+
+
+def group_box(i):
+    return (X, COLUMNS, CELL, HEAD + 7 * ROW + 6) if not i else (X + CELL + GAP, COLUMNS, 2 * CELL + GAP, HEAD + 7 * ROW + 6)
 
 
 def spots():
@@ -16,10 +19,10 @@ def spots():
     out = {'hero': HERO_BUTTON}
     for i, key in enumerate(CARDS):
         out['card.' + key] = (X + 578, TOP + i * 64, WIDE - 578, 60)
-    each = (WIDE - 3 * GAP) / 4
-    for i, (_, _, _, keys) in enumerate(GROUPS):
-        for j, key in enumerate(keys):
-            out[key] = (X + i * (each + GAP) + 6, COLUMNS + 48 + j * ROW, each - 12, ROW - 4)
+    for i, (_, _, _, some) in enumerate(GROUPS):
+        x = group_box(i)[0]
+        for j, (key, _) in enumerate(some):
+            out[key] = (x + j // 7 * (CELL + GAP) + 6, COLUMNS + HEAD + j % 7 * ROW, CELL - 12, ROW - 2)
     return out
 
 
@@ -46,10 +49,12 @@ class ControlCenter:
     overview = False      # Overview is showing, not a category
     from_overview = False  # Back in this category leads to Overview
     over_at = 'hero'
+    rail_at = None        # in the list at the left: None for Overview, or the group whose title has the focus
     perf_timer = 0
     network_timer = 0
     counted = (-9, None)  # when the games were counted, and what came out
     _cat = 0
+    last_in = {}  # {group: the category that was open last}
 
     @property
     def cat(self):
@@ -58,6 +63,8 @@ class ControlCenter:
     @cat.setter
     def cat(self, i):
         self._cat = i
+        self.last_in[group_of(CATEGORIES[i][0])] = CATEGORIES[i][0]
+        self.rail_at = None
         self.overview = self.from_overview = False
         if getattr(self, 'set_focus', '') == 'over':
             self.set_focus = 'cats'
@@ -69,6 +76,7 @@ class ControlCenter:
         self.over_at = at
         self.set_focus = 'over'
         self.overview = True
+        self.rail_at = None
         self.ui.controllers.refresh()
         for section in ('storage', 'display', 'audio', 'network', 'bluetooth') + (() if self.sys.update['version'] else ('updates',)):
             self.sys.refresh(section)
@@ -86,14 +94,20 @@ class ControlCenter:
     def overview_action(self, action):
         if action == 'back':
             self.go('home')
-        elif self.set_focus == 'cats':  # on the word Overview, in the list at the left
+        elif self.set_focus == 'cats':  # in the list at the left: Overview and the titles of the two groups
+            at = self.rail_at
             if action == 'up':
-                self.focus_top('sysset')
+                if at is None:
+                    self.focus_top('sysset')
+                else:
+                    self.rail_at = at - 1 if at else None
             elif action == 'down':
-                self.cat, self.set_row = 0, 0
-                self.load_category()
+                self.rail_at = 0 if at is None else min(len(GROUPS) - 1, at + 1)
             elif action in ('right', 'play'):
-                self.set_focus = 'over'
+                if at is None:
+                    self.set_focus = 'over'
+                else:
+                    self.expand(at)
         elif action == 'play':
             self.open_category('performance' if self.over_at == 'hero' else self.over_at.removeprefix('card.'))
         elif action in ('up', 'down', 'left', 'right'):
@@ -105,10 +119,47 @@ class ControlCenter:
             elif action == 'up':
                 self.focus_top('sysset')
 
+    def expand(self, group):
+        """Show the categories of a group in the list at the left, on the one that was open there last."""
+        keys = [key for key, _ in GROUPS[group][3]]
+        last = self.last_in.get(group)
+        self.cat = self.category(last if last in keys else keys[0])
+        self.set_focus, self.set_row = 'cats', 0
+        self.load_category()
+
+    def collapse(self, group=None):
+        """Only Overview and the titles of the groups, with the focus on one of them."""
+        if group is None:
+            group = group_of(CATEGORIES[self.cat][0])
+        self.open_overview()
+        self.set_focus, self.rail_at = 'cats', group
+
+    def step_group(self, by):
+        """LB and RB: Overview, User Settings, Global Settings, from anywhere in the Control Center."""
+        now = 0 if self.overview and self.rail_at is None else 1 + (self.rail_at if self.overview else group_of(CATEGORIES[self.cat][0]))
+        to = max(0, min(len(GROUPS), now + by))
+        if to == now:
+            return
+        if to:
+            self.collapse(to - 1)
+        else:
+            self.open_overview()
+            self.set_focus = 'cats'
+
     # ----- what is true right now, in a few words -----
     def overview_state(self, key):
         ui, s = self.ui, self.sys
         many = lambda n, one: f'{n:,} {one}' + ('' if n == 1 else 's')
+        if key == 'me':
+            return self.people.me['name']
+        if key == 'homescreen':
+            return f"{sum(map(bool, self.theme['shelves'].values()))} rows"
+        if key == 'feel':
+            return ('Sounds on' if ui.feel.sounds_on else 'Sounds off') + ' · ' + (s.prefs.get('haptics') or 'Medium')
+        if key == 'controls':
+            return ui.profile + ' layout'
+        if key == 'ingame':
+            return 'Guide on' if ui.guide.on else 'Guide off'
         if key == 'people':
             return many(len(self.people.list), 'profile')
         if key == 'controllers':
@@ -147,7 +198,7 @@ class ControlCenter:
         if key == 'security':
             return 'Administrator lock on' if all(self.people.lock(p['id']).is_set for p in self.people.admins()) else 'No administrator lock'
         if key == 'power':
-            return 'Sleep or shut down'
+            return 'Sleep after ' + span(t) if (t := s.idle.times.get('sleep')) else 'No sleep timer'
         return 'Update ready' if s.update['staged'] else s.update['version'] or 'Reading…'
 
     def screen_words(self):
@@ -203,7 +254,6 @@ class ControlCenter:
 
     def watch_network(self):
         """While the Network page is open: look again every few seconds, so that a pulled cable shows."""
-        from shell import CATEGORIES
         if self.ui.overlay != 'sysset' or self.overview or CATEGORIES[self.cat][0] != 'network':
             self.network_timer = 0
             return False
@@ -224,9 +274,9 @@ class ControlCenter:
         game = ui.running and ui.running['game']['name']
         busy = self.transfers_label()
         copying = busy != 'Nothing running'
-        return [('controllers', 'Game', game or 'None open', 'Save and close it before you switch off' if game else 'Nothing to save first', not game),
-                ('activity', 'Downloads', busy, 'Let them finish before you switch off' if copying else 'Nothing is being installed', not copying),
-                ('time', 'On since the last start', on, 'An update is installed at the next restart' if u['staged'] else 'No update is waiting for a restart', True)]
+        return [('controllers', 'Game', game or 'None open', 'Save before powering off' if game else '', not game),
+                ('activity', 'Downloads', busy, 'Finish before powering off' if copying else '', not copying),
+                ('time', 'Uptime', on, 'Update pending restart' if u['staged'] else '', True)]
 
     def given_name(self, d):
         """A Bluetooth device by the name that it has under Controllers, so that two of the same model can be told apart."""
@@ -261,12 +311,10 @@ class ControlCenter:
         total, covers = n['games'], n['covers']
         share = min(99, round(100 * covers / total)) if total and covers < total else 100 if total else 0
         lost = self.ui.drive_notice
-        return [('library', 'In the library', f'{total:,} games' if total != 1 else '1 game',
-                 'Looking for new games now' if self.ui.working else f"On {len(n['consoles'])} consoles", True),
-                ('local-disk', 'Ready without the share', f"{n['here']:,}", 'The share is disconnected: only these can start' if lost
-                 else 'On this console, so they start without the share', not lost),
-                ('game-cards', 'With cover art', f'{share} %', 'Every game has a cover' if covers == total and total else
-                 f'{total - covers:,} without a cover. Game cards below can find them' if total else 'No games yet', True)]
+        return [('library', 'Library', f'{total:,} games' if total != 1 else '1 game',
+                 'Scanning…' if self.ui.working else f"{len(n['consoles'])} consoles", True),
+                ('local-disk', 'Installed', f"{n['here']:,}", 'Network drive disconnected' if lost else '', not lost),
+                ('game-cards', 'Cover Art', f'{share} %', f'{total - covers:,} missing' if covers < total else '', True)]
 
     def system_facts(self):
         u = self.sys.update
@@ -274,15 +322,15 @@ class ControlCenter:
         if self.news and self.news['waiting']:
             news = 'Available', self.update_words()[0], True
         elif u['staged']:
-            news = 'Ready', f"{u['staged']} starts at the next restart", True
+            news = 'Ready', f"{u['staged']} · Pending restart", True
         elif u['running']:
-            news = 'Installing…', 'Leave the console on until it is done', True
+            news = 'Installing…', 'Keep the console on', True
         elif u['check'].startswith('Update available'):
-            news = 'Available', u['check'].partition(': ')[2] or 'See Updates below', True
+            news = 'Available', u['check'].partition(': ')[2] or '', True
         elif u['check'] == 'The system is up to date':
-            news = 'Up to date', 'Checked since Omnix started', True
+            news = 'Up to date', '', True
         elif u['check'].startswith('Could not'):
-            news = 'Could not check', 'See Updates below', False
+            news = 'Could not check', '', False
         else:
-            news = 'Not checked yet' if u['check'] != 'Checking…' else 'Checking…', 'Choose Updates below to look for one', True
-        return [('system', 'System software', version, 'Bazzite, with Omnix on top', True), ('refresh', 'Updates', *news), self.power_facts()[2]]
+            news = 'Not checked yet' if u['check'] != 'Checking…' else 'Checking…', '', True
+        return [('system', 'System software', version, 'Bazzite', True), ('refresh', 'Updates', *news), self.power_facts()[2]]

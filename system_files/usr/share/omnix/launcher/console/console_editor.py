@@ -30,21 +30,21 @@ class ConsoleEditor:
         self.stack[-1]['parent'] = parent
 
     def open_console_tiles(self):
-        self.push('Tiles for every console', self.rows_console_tiles)
+        self.open_sub('artwork')
 
     def rows_console_tiles(self):
         from shell import row
         ui = self.ui
         job = ui.console_downloads.job
         if ui.console_downloads.busy():
-            rows = [row('Downloading', job.status, 'meter', on=job.at / max(1, job.total)),
-                    row('Cancel the download', 'Cancelling…' if job.stop.is_set() else 'Keeps what is finished',
+            rows = [row('Console Tiles', '', 'header'), row('Downloading', job.status, 'meter', on=job.at / max(1, job.total)),
+                    row('Cancel Download', 'Canceling…' if job.stop.is_set() else '',
                         act=job.stop.set, do='Cancel')]
         else:
-            rows = [row('Update every console', act=self.update_consoles, do='Download',
-                        detail='Photos and details from Wikipedia. Your own pictures and texts stay.'),
-                    row('Use the original tiles', act=self.original_tiles, do='Restore',
-                        detail='For every console. Details stay.')]
+            rows = [row('Console Tiles', '', 'header'),
+                    row('Download Console Tiles', act=self.update_consoles, do='Download',
+                        detail='Pictures and details come from Wikipedia. Your own stay.'),
+                    row('Restore Original Tiles', act=self.original_tiles, do='Restore', detail='Applies to every console. Details stay.')]
         return rows
 
     def update_consoles(self):
@@ -70,28 +70,28 @@ class ConsoleEditor:
             at = keys.index(shot.get(name, default)) if shot.get(name, default) in keys else 0
             return lambda by: self.redraw_tile(key, **{name: keys[(at + by) % len(keys)]})
         rows = [row('Tile', '', 'header'),
-                row('Choose a picture', 'Wikimedia Commons', act=lambda: self.open_pictures(key))]
+                row('Choose Picture', act=lambda: self.open_pictures(key))]
         if shot.get('source'):
             rows += [row('Background', KINDS.get(shot.get('scene', 'plain'), KINDS['auto']), 'cycle', hold=0,
                          adjust=cycle('scene', KINDS, 'plain')),
-                     row('Colour', COLORS.get(shot.get('color'), COLORS['console'])[0], 'cycle', hold=0,
+                     row('Color', COLORS.get(shot.get('color'), COLORS['console'])[0], 'cycle', hold=0,
                          adjust=cycle('color', COLORS, 'console')),
-                     row('Picture size', SIZES.get(shot.get('size'), SIZES['large'])[0], 'cycle', hold=0,
+                     row('Picture Size', SIZES.get(shot.get('size'), SIZES['large'])[0], 'cycle', hold=0,
                          adjust=cycle('size', SIZES, 'large'))]
             if not shot['source'].startswith('theme:'):
-                rows.append(row('Remove the white background', kind='toggle', on=shot.get('cut', True), hold=0,
+                rows.append(row('Remove White Background', kind='toggle', on=shot.get('cut', True), hold=0,
                                 act=lambda: self.redraw_tile(key, cut=not shot.get('cut', True)),
                                 detail='For photos taken in front of white.'))
-            rows.append(row('Use the original tile', act=lambda: (store.reset_picture(key), self.data_changed()), do='Restore'))
+            rows.append(row('Restore Original Tile', act=lambda: (store.reset_picture(key), self.data_changed()), do='Restore'))
         rows += [row('Details', '', 'header'),
-                 row('Get the details', act=lambda: self.get_details(key), do='Download',
+                 row('Download Details', act=lambda: self.get_details(key), do='Download',
                      detail='Maker, year and description from Wikipedia. Your own texts stay.'),
-                 row('Wikipedia page', store.article(key, ui.usual_name(key)), act=lambda: self.find_article(key))]
+                 row('Wikipedia Page', store.article(key, ui.usual_name(key)), act=lambda: self.find_article(key))]
         for field, label in FIELDS:
             value = ui.console_name(key) if field == 'name' else store.value(key, field)
             rows.append(row(label, value or 'Not set', act=lambda f=field, l=label, v=value: self.edit_console(key, f, l, v)))
         if store.get(key).get('edits') or store.get(key).get('info'):
-            rows.append(row('Clear the details', 'Also your own texts', act=lambda: (store.reset_info(key), self.data_changed()),
+            rows.append(row('Clear Details', detail='Also removes your own texts.', act=lambda: (store.reset_info(key), self.data_changed()),
                             do='Clear', hold=1))
         return rows
 
@@ -178,7 +178,7 @@ class ConsoleEditor:
         def ask():
             self.keyboard('Look for pictures', found['text'] or self.ui.usual_name(key), hold=0,
                           on_done=lambda text: text.strip() and self.look_for_pictures(key, text.strip()))
-        rows = [row('Search for something else', found['text'], act=ask),
+        rows = [row('Search', found['text'], act=ask),
                 row('Wikimedia Commons', job.status if job else '', 'header')]
         for at in range(0, len(found['items']), COLUMNS):
             some = found['items'][at:at + COLUMNS]

@@ -93,7 +93,7 @@ class ParentalPages:
         self.people.save()
         self.rules_changed()
 
-    # ----- Control Center › User profiles › <name> › Parental controls -----
+    # ----- Control Center › Profiles › <name> › Parental controls -----
     @staticmethod
     def parental_label(p):
         return f"Up to {NAMES[p['limit']]}" if p['limit'] else 'Only blocked games' if any(
@@ -117,30 +117,30 @@ class ParentalPages:
                 self.ui.update_groups()
 
         def rows():
-            out = [row('Highest rating', NAMES[person['limit']] if person['limit'] else 'No limit', act=lambda: self.pick(
+            out = [row('Maximum Rating', NAMES[person['limit']] if person['limit'] else 'No limit', act=lambda: self.pick(
                 'Highest rating', [('No limit', '', None)] + [(NAMES[r], r, r) for r in LIMITS], person['limit'], limit,
                 detail=person['name'], id='highest rating'), id='people.admin.limit')]
             if person['limit']:
                 n = len(person['unrated']) if person['unrated'] is not True else 0
-                out.append(row('Games without a rating', 'Allowed' if person['unrated'] is True else 'Need approval' if not n else
+                out.append(row('Unrated Titles', 'Allowed' if person['unrated'] is True else 'Need approval' if not n else
                                f'Allowed on {n} console' + ('' if n == 1 else 's'), act=lambda: self.open_unrated(ident), id='people.admin.unrated'))
             if self.limited(person):
-                out += [row('Hide games that are not allowed', 'On' if person['hide'] else 'Off', 'toggle', act=hide, on=person['hide'],
+                out += [row('Hide Restricted Titles', 'On' if person['hide'] else 'Off', 'toggle', act=hide, on=person['hide'],
                             id='people.admin.hide'),
-                        row('Steam and installed programs', 'Need approval', 'info')]
-            out.append(row('Rules for single games', '', 'header'))
+                        row('Steam & Programs', 'Need approval', 'info')]
+            out.append(row('Title Exceptions', '', 'header'))
             for key, r in sorted(person['games'].items(), key=lambda kv: kv[1]['name'].casefold()):
                 out.append(row(r['name'], RULES[r['rule']], id='people.admin.rule', act=lambda key=key, r=r: self.pick_rule(person, key, r['name'])))
             if not person['games']:
-                out.append(row('None', 'In a game’s Options: Parental controls', 'info'))
+                out.append(row('No exceptions', '', 'info'))
             return out + [row('', '', 'header'), self.ratings_row()]
-        self.push('Parental controls', rows)
+        self.push('Parental Controls', rows)
 
     def ratings_row(self):
         from shell import row
         r = self.ratings
         with_one = sum('r' in v for v in r.found.values())
-        return row('ESRB ratings', r.status or (f'{with_one:,} of {len(r.found):,} games' if r.found else 'Not downloaded'), act=self.get_ratings,
+        return row('ESRB Ratings', r.status or (f'{with_one:,} of {len(r.found):,} games' if r.found else 'Not downloaded'), act=self.get_ratings,
                    do='Update', id='people.admin.ratings', hold='risky')
 
     def get_ratings(self):
@@ -166,7 +166,7 @@ class ParentalPages:
 
         def rows():
             every = person['unrated'] is True
-            out = [row('Every console', 'On' if every else 'Off', 'toggle', act=flip, on=every, id='people.admin.unrated all',
+            out = [row('All Consoles', 'On' if every else 'Off', 'toggle', act=flip, on=every, id='people.admin.unrated all',
                        detail='Not a game whose other versions are rated too high'), row('', '', 'header')]
             for system in sorted(count, key=lambda s: ui.console_name(s).casefold()):
                 on = every or system in person['unrated']
@@ -193,13 +193,13 @@ class ParentalPages:
         def rows():
             r = self.ratings
             found = r.catalog(key)
-            out = [row('ESRB rating', r.label(key) + (' · Set here' if key in r.own else ''), id='people.admin.rating', act=lambda: self.pick(
+            out = [row('ESRB Rating', r.label(key) + (' · Set here' if key in r.own else ''), id='people.admin.rating', act=lambda: self.pick(
                 'ESRB rating', [('From the catalog', NAMES[found] if found else 'Not rated', None)] + [(NAMES[c], c, c) for c in ORDER],
                 r.own[key]['rating'] if key in r.own else None, rate, detail=name, id='esrb rating'))]
             if not r.of(key) and r.other(key):
-                out.append(row('Another version is rated', NAMES[r.other(key)], 'info'))
+                out.append(row('Other Version', NAMES[r.other(key)], 'info'))
             if any(not p['admin'] for p in self.people.list):
-                out.append(row('Who may play it', '', 'header'))
+                out.append(row('Access', '', 'header'))
             for p in self.people.list:
                 if p['admin']:
                     continue

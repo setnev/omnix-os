@@ -6,8 +6,9 @@ import brand
 import control_center as C
 import shell_paint as P
 from gi.repository import GLib
+from pages import CATEGORIES, ICONS
 
-RAIL, RAIL_ROW = 117, 42
+RAIL, RAIL_ROW, INNER = 117, 42, 31
 
 
 def panel(s, x, y, w, h, r=14, strong=False):
@@ -16,66 +17,76 @@ def panel(s, x, y, w, h, r=14, strong=False):
 
 
 def rail(s, focus_here):
-    """Overview and the four groups. The group in use shows its categories, so that everything fits without scrolling."""
-    from shell import CATEGORIES
+    """Overview and the two groups. Only the group in use shows its categories."""
     sh = s.ui.shell
     P.spaced(s, 'CONTROL CENTER', 54, 88, 13, 2.2, P.MUTED)
-    names = dict(CATEGORIES)
     now = None if sh.overview else CATEGORIES[sh.cat][0]
     y = RAIL
 
-    def line(icon, label, at, on, inner, kind, value):
+    def line(icon, label, at, on, inner, kind, value, arrow=None):
         lit = on and sh.set_focus == 'cats' and focus_here
-        x = 62 if inner else 40
+        x, h = (62, INNER - 2) if inner else (40, RAIL_ROW - 4)
         if on:
-            s.box(x, y, 330 - x, 38, 10, P.FOCUS if lit else P.SEL)
+            s.box(x, y, 330 - x, h, 9, P.FOCUS if lit else P.SEL)
             if not lit:
-                s.box(x, y + 7, 4, 24, 2, P.ACCENT)
+                s.box(x, y + 6, 4, h - 12, 2, P.ACCENT)
         col = P.INK if lit else P.WHITE if on or at else P.MUTED
-        P.glyph(s, icon, x + 16, y + (9 if inner else 8), 20 if inner else 22, col)
-        s.text(label, x + 50, y + (9 if inner else 8), 330 - x - 56, 16 if inner else 17, True, col)
-        P.hit(s, 40, y, 290, 38, kind, value)
+        P.glyph(s, icon, x + 14, y + (6 if inner else 8), 18 if inner else 22, col)
+        s.text(label, x + (44 if inner else 50), y + (5 if inner else 8), 330 - x - 70, 15 if inner else 17, True, col)
+        if arrow:
+            s.text(arrow, 306, y + 7, 18, 18, True, col)
+        P.hit(s, 40, y, 290, h, kind, value)
 
-    line('grid', 'Overview', False, sh.overview, False, 'overview', None)
+    top = sh.overview and sh.set_focus == 'cats'
+    line('grid', 'Overview', False, sh.overview and sh.rail_at is None, False, 'overview', None)
     y += RAIL_ROW + 6
-    for _, label, icon, keys in C.GROUPS:
-        here = now in keys
-        line(icon, label, here, False, False, 'cat', sh.category(keys[0]))
+    for i, (_, label, icon, some) in enumerate(C.GROUPS):
+        here = any(key == now for key, _ in some)
+        line(icon, label, here, top and sh.rail_at == i, False, 'group', i, '⌄' if here else '›')
         y += RAIL_ROW
         if here:
-            for key in keys:
-                line(key, names[key], False, key == now, True, 'cat', sh.category(key))
-                y += RAIL_ROW
+            for key, name in some:
+                line(ICONS.get(key, key), name, False, key == now, True, 'cat', sh.category(key))
+                y += INNER
+            y += 4
     s.box(343, 92, 1, 572, 0, (*P.DIM[:3], .25))
 
 
 def overview(s, focus_here):
-    from shell import CATEGORIES
     sh = s.ui.shell
     names, places = dict(CATEGORIES), C.spots()
     at = sh.over_at if focus_here and sh.set_focus == 'over' else None
     s.text('Control Center', C.X, 80, 500, 28, True)
-    P.rtext(s, 'Your console at a glance', C.X + C.WIDE - 4, 92, 15, False, P.MUTED)
     hero(s, places['hero'], at == 'hero')
     facts(s, places, at)
-    each = (C.WIDE - 3 * C.GAP) / 4
-    for i, (_, label, icon, keys) in enumerate(C.GROUPS):
-        x = C.X + i * (each + C.GAP)
-        panel(s, x, C.COLUMNS, each, 340)
-        P.glyph(s, icon, x + 16, C.COLUMNS + 12, 22, P.ACCENT)
-        s.text(label, x + 46, C.COLUMNS + 14, each - 50, 15, True)
-        for j, key in enumerate(keys):
+    for i, (_, label, icon, some) in enumerate(C.GROUPS):
+        x, y, w, h = C.group_box(i)
+        panel(s, x, y, w, h)
+        if focus_here and sh.set_focus == 'cats' and sh.rail_at == i:  # its title has the focus, at the left
+            s.box(x, y, w, h, 14, P.ACCENT, 1.8)
+        P.glyph(s, icon, x + 16, y + 9, 20, P.ACCENT)
+        s.text(label, x + 46, y + 9, w - 60, 15, True)
+        for key, _ in some:
             bx, by, bw, bh = places[key]
             on = at == key
-            s.box(bx + 8, by - 2, bw - 16, 1, 0, (*P.DIM[:3], .28))
             if on:
-                s.box(bx, by, bw, bh, 10, P.FOCUS)
+                s.box(bx, by, bw, bh, 9, P.FOCUS)
             col = P.INK if on else P.WHITE
-            P.glyph(s, key, bx + 11, by + 15, 21, col)
-            s.text(names[key], bx + 44, by + 6, bw - 68, 16, True, col)
-            s.text(sh.overview_state(key), bx + 44, by + 29, bw - 62, 12.5, False, (*P.INK[:3], .8) if on else P.MUTED)
-            s.text('›', bx + bw - 18, by + 12, 14, 20, False, col if on else P.MUTED)
+            P.glyph(s, ICONS.get(key, key), bx + 11, by + 10, 20, col)
+            s.text(names[key], bx + 44, by + 2, bw - 68, 15, True, col)
+            s.text(sh.overview_state(key), bx + 44, by + 21, bw - 68, 12, False, (*P.INK[:3], .8) if on else P.MUTED)
+            s.text('›', bx + bw - 18, by + 7, 14, 20, False, col if on else P.MUTED)
             P.hit(s, bx, by, bw, bh, 'overitem', key)
+
+
+def tip(s, words, y):
+    """What a setting does, next to its row. Y opens and any button closes it."""
+    h = 32 + 22 * min(5, math.ceil(P.measure(s, words, 15) / 600))
+    top = y + 60 if y + 60 + h < 668 else y - h - 4
+    s.box(470, top, 700, h, 12, (*P.RAISED[:3], 1))
+    s.box(470, top, 700, h, 12, P.ACCENT, 1.5)
+    P.glyph(s, 'info', 488, top + 17, 20, P.ACCENT)
+    s.text(words, 520, top + 15, 632, 15, col=P.WHITE, lines=5)
 
 
 def hero(s, button, on):
@@ -412,7 +423,7 @@ def three(s, x, y, w, h, facts):
         P.glyph(s, icon, px + 16, y + 16, 28, P.ACCENT if fine else P.WARN)
         s.text(label, px + 58, y + 10, each - 68, 13, False, P.MUTED)
         s.text(value, px + 58, y + 29, each - 68, 19, True, P.WHITE if fine else P.WARN)
-        s.text(detail, px + 18, y + 70, each - 34, 13.5, False, P.MUTED, lines=2)
+        s.text(detail, px + 18, y + 74, each - 34, 13.5, False, P.MUTED, lines=2)
 
 
 def power(s, x, y, w, h):
@@ -448,7 +459,7 @@ def sound(s, x, y, w, h):
             s.box(px + 18, y + h - 24, max(8, room * feel.volume / 100), 8, 4, P.ACCENT)
 
 
-# ----- Personalize: Home in small, and the colours -----
+# ----- Appearance: Home in small, and the colours -----
 def personalize(s, x, y, w, h):
     from theme import COLOR_FIELDS, COVER_SIZES
     sh = s.ui.shell
@@ -525,8 +536,8 @@ def people(s, x, y, w, h):
     used = left + each * len(everyone)
     if x + w - used > 240:
         s.box(used + 14, y + 22, 1, h - 44, 0, (*P.DIM[:3], .35))
-        s.text('Every profile keeps its own', used + 36, y + 30, x + w - used - 50, 13, False, P.MUTED)
-        s.text('Favorites, history, look and limits', used + 36, y + 50, x + w - used - 50, 16, True, lines=2)
+        s.text('Saved per profile', used + 36, y + 30, x + w - used - 50, 13, False, P.MUTED)
+        s.text('User Settings, favorites, history', used + 36, y + 50, x + w - used - 50, 16, True, lines=2)
 
 
 # ----- Consoles -----
@@ -631,7 +642,12 @@ def security(s, x, y, w, h):
         P.rtext(s, f"{level['secs']:g} s" if level['secs'] else 'No delay', px + room - 18, ly + tall / 2 - 10, 13.5, False, P.MUTED)
 
 
-TOPS = {'people': people, 'controllers': controllers, 'consoles': consoles, 'library': library, 'storage': storage, 'display': display,
+def me(s, x, y, w, h):
+    import people_paint
+    people_paint.paint_person(s, s.ui.shell.people.me, x, y, w, h)
+
+
+TOPS = {'me': me, 'homescreen': personalize, 'people': people, 'controllers': controllers, 'consoles': consoles, 'library': library, 'storage': storage, 'display': display,
         'sound': sound, 'personalize': personalize, 'network': network, 'bluetooth': bluetooth, 'performance': readings,
         'security': security, 'power': power, 'system': system}
 TALL = 138  # of those, with the space below

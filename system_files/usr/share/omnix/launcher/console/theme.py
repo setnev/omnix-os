@@ -106,8 +106,8 @@ FONTS = ['Cantarell', 'Inter', 'Noto Sans', 'Open Sans', 'Roboto', 'Ubuntu', 'Fi
 COVER_SIZES = {'small': .85, 'medium': 1.0, 'large': 1.16}
 HERO = {'full': 'Full', 'dim': 'Dimmed', 'off': 'Off'}
 STARTS = {'home': 'Home', 'library': 'Library', 'favorites': 'Favorites'}
-COLOR_FIELDS = [('accent', 'Accent colour'), ('bg_top', 'Background, top'), ('bg_bottom', 'Background, bottom'),
-                ('panel', 'Panels and menus'), ('card', 'Cards and buttons'), ('text', 'Text'),
+COLOR_FIELDS = [('accent', 'Accent'), ('bg_top', 'Background Top'), ('bg_bottom', 'Background Bottom'),
+                ('panel', 'Panels & Menus'), ('card', 'Cards & Buttons'), ('text', 'Text'),
                 ('focus', 'Highlight')]
 SWATCHES = [[.46, .86, 1.0], [.36, .55, 1.0], [.62, .42, 1.0], [1.0, .40, .70], [1.0, .32, .26], [1.0, .62, .38],
             [1.0, .84, .30], [.55, 1.0, .72], [.30, .80, .55], [1.0, 1.0, 1.0], [.55, .58, .64], [.08, .10, .14]]
