@@ -65,26 +65,11 @@ class SystemPages:
                     act=lambda: self.open_group('Apps and power'), detail='How long Sleep, Restart and Shut Down are held.'),
                 row('Idle Timers', self.overview_state('power'), act=lambda: self.open_sub('idle'))]
 
-    def rows_updates(self):
-        ui, s = self.ui, self.sys
-        u = s.update
-        rows = self.rows_omnix_updates(row, MAJOR) + [row('Bazzite, the system under Omnix', '', 'header')]
-        rows += [row('Installed Version', u['version'] or '…', 'info')]
-        if u['staged']:
-            rows.append(row('Ready to install', f"{u['staged']} · Restart to finish", 'info'))
-            rows.append(row('Restart now', act=lambda: self.power('reboot'), do='Restart', hold=MAJOR, id='power.restart'))
-        rows.append(row('Check for updates', u['check'] or ('Checking…' if 'update-check' in s.busy else ''),
-                        act=s.check_updates, do='Check'))
-        rows.append(row('Update everything now', 'Updating…' if u['running'] else 'System, apps and drivers',
-                        act=self.install_updates, do='Update', hold=MAJOR, id='updates.install'))
-        return rows
-
     def rows_system(self):
         name = self.sys.hostname()
         rows = [row('System Name', name, act=lambda: self.keyboard('System name', name, on_done=self.sys.set_hostname,
                                                                    hint='Letters, numbers and hyphens'))]
-        u = self.sys.update
-        return rows + [row('Updates', f"{u['staged']} is ready" if u['staged'] else self.update_words()[0] if self.news else u['version'], act=lambda: self.open_sub('updates')),
+        return rows + [row('Updates', self.update_words()[0] if self.news else '', act=lambda: self.open_sub('updates')),
                        row('Date & Time', self.clock('%a %b %-d  %H:%M'), act=lambda: self.open_sub('time')),
                        row('Linux Subsystem', act=lambda: self.open_sub('tools')),
                        row('About Omnix', f'OMNIX {brand.MODEL}', act=self.open_about)]

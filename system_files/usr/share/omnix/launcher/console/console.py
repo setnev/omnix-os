@@ -81,7 +81,7 @@ class Console(Gtk.Application):
         self.fav_moving=False  # Favorites: the arrows carry a game along
         self.disk_marked=set();self.disk_sort='size'
         self.launch_subject=None;self.properties_parent=None
-        self.seen_steam=False;self.misses=0;self.last_input=0;self.save_id=0
+        self.seen_steam=False;self.misses=0;self.last_input=0;self.save_id=0;self.last_touch=time.monotonic()
         self.load_state()
         self.shell=Shell(self);self.shell.watch_updates();self.guide=Guide(self);self.hud_note=False;self.runs=0;self.overlay='home';self.feel=Feel(self.shell.sys.prefs);self.pad_state=(frozenset(),(0,)*6)
         self.padview_hold=0;self.padview_parent=None;self.hold=None;self.hold_bypass=False
@@ -1096,6 +1096,7 @@ class Console(Gtk.Application):
 
     def pad(self,action):
         if self.handover.frozen: return False
+        self.last_touch=time.monotonic()
         done=self.handle_pad(action)
         self.hud_check()
         return done

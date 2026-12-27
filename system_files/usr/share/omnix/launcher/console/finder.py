@@ -29,7 +29,8 @@ KEYWORDS = {
     'personalize': 'theme themes colour color font wallpaper look style appearance text size animations hints',
     'power': 'sleep shutdown shut down reboot restart off',
     'security': 'pin code lock delay hold time button buttons level levels severity critical risky normal halo chaser colour protection',
-    'updates': 'upgrade system version software security patches drivers experimental track channel undo',
+    'updates': 'upgrade system version software security patches undo linux bazzite packages', 'update_prefs': 'automatic installation notify frequency restart preview',
+    'update_types': 'track channel security patches drivers experimental', 'installed': 'rollback roll back undo uninstall history version', 'catalog': 'store marketplace feature patch install',
     'system': 'about omnix ox-01 info specs hardware kernel hostname computer rename',
     'tools': 'linux notifications popups pop-ups messages do not disturb kde desktop',
     'downloads': 'transfers copying installing progress queue'}

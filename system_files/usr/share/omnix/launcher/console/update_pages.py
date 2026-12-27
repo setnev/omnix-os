@@ -10,16 +10,28 @@ from gi.repository import GLib
 
 import timing
 import updates
+from pages import MAJOR, NORMAL, row
+from storage import human_size
 from system_settings import run
 
 UNIT = 'app-net.omnix.Console@autostart.service'
 FIRST, AGAIN, SETTLED = 90, 1800, 45  # seconds: first look after the start, then how often to ask whether one is due
 MOMENT = 60  # seconds: how often to see whether this is a good moment for an update that needs no restart
 HERE = Path(__file__).resolve().parent
+FREQUENCY = {'Every day': 'Daily', 'Every week': 'Weekly', 'Every month': 'Monthly', 'Never': 'Never'}
+MODULE_NAMES = ('Launcher', 'Library', 'Emulation', 'Controllers', 'Graphics & Power', 'Security', 'Updater')
+PAGES = ('Updates', 'Update Preferences', 'Update Types', 'Installed Updates', 'Update Catalog')
+
+
+def day(text):
+    try:
+        return time.strftime('%b %-d, %Y', time.strptime(text, '%Y-%m-%d'))
+    except (TypeError, ValueError):
+        return ''
 
 
 def count(n):
-    return f'{n} update' + ('' if n == 1 else 's')
+    return f'{n} Update' + ('' if n == 1 else 's')
 
 
 class UpdatePages:
@@ -45,7 +57,7 @@ class UpdatePages:
     def set_news(self, news):
         """New rows come and go: the focus stays on the row that it was on."""
         page = self.stack[-1] if self.stack else None
-        here = self.ui.overlay == 'sysset' and self.set_focus == 'rows' and page and page['title'] == 'Updates'
+        here = self.ui.overlay == 'sysset' and self.set_focus == 'rows' and page and page['title'] in PAGES
         rows = self.settings_rows() if here else []
         was = rows[self.set_row]['label'] if self.set_row < len(rows) else None
         self.news = news
@@ -86,29 +98,44 @@ class UpdatePages:
     def offer_updates(self):
         """After looking by itself: install what needs no restart, or say once that something waits."""
         new = self.news['waiting']
-        if not new:
+        if not new or self.news['auto'] == 'Never':
             return
-        if self.news['by_itself'] and all(u['live'] for u in new) and self.ui.handover.link.sock:
+        now = self.by_themselves()
+        if now:
             if not self.waiting_for_moment and self.good_moment():
                 self.waiting_for_moment = GLib.timeout_add_seconds(MOMENT, self.good_moment)
-        elif (ids := [u['id'] for u in new]) != self.told and not self.ui.external:
-            self.told = ids
-            self.ui.message(count(len(new)) + ' for Omnix. Install in Control Center › System › Updates.', 8)
+        rest = [u['id'] for u in new if u['id'] not in now]
+        if rest and rest != self.told and not self.ui.external:
+            self.told = rest
+            self.ui.message(f'{count(len(rest))} available. Control Center › System › Updates.', 8)
 
     def good_moment(self):
         """True: ask again later."""
-        if not self.news['by_itself'] or not self.news['waiting']:
+        now = self.by_themselves()
+        if not now:
             self.waiting_for_moment = 0
             return False
-        if self.ui.handover.busy() or updates.Updates().playing():
+        quiet = self.ui.handover.link.sock and all((u := self.one(i)) and u['live'] for i in now)
+        unused = time.monotonic() - self.ui.last_touch
+        if self.ui.handover.busy() or updates.Updates().playing() or not quiet and unused < timing.now['unused']:
             return True
         self.waiting_for_moment = 0
-        self.install_omnix(quiet=True)
+        self.install_omnix(quiet=True, only=now)
         return False
 
-    def take_over(self, installed, tries=0):
+    def by_themselves(self):
+        """The updates to install without asking: all of them, or those that need no restart, also not for what they are built on."""
+        s = self.news
+        if s['auto'] == 'Always':
+            return [u['id'] for u in s['waiting']]
+        if s['auto'] == 'Never' or not s['by_itself'] or not self.ui.handover.link.sock:
+            return []
+        return [u['id'] for u in s['waiting'] if self.live_with(u)]
+
+    def take_over(self, installed, tries=0, said=''):
         """The new version replaces this one while it is shown (handover.py)."""
-        self.ui.handover.news = [u['title'] for u in installed]
+        self.ui.handover.news = [said] if said else [u['title'] for u in installed]
+        self.ui.handover.plain = bool(said)
 
         def ask():
             try:
@@ -120,7 +147,7 @@ class UpdatePages:
 
         def answer(code, said):  # only heard when this version is still the one that runs
             if code == 3:  # somebody is in the middle of something
-                GLib.timeout_add_seconds(5 if tries < 6 else MOMENT, lambda: self.take_over(installed, tries + 1) and False)
+                GLib.timeout_add_seconds(5 if tries < 6 else MOMENT, lambda: self.take_over(installed, tries + 1, said) and False)
             elif code:
                 print('Update:', said, file=sys.stderr, flush=True)
                 self.sys.work('omnix-install', self.go_back, lambda r: self.after_failure(r))
@@ -130,19 +157,18 @@ class UpdatePages:
     @staticmethod
     def go_back():
         try:
-            return updates.Updates().undo()
+            return updates.Updates().undo(failed=True)
         except updates.Problem as e:
             return e
 
     def after_failure(self, result):
-        self.sys.say('An update did not start and was taken back. Installing by itself is off now.' if result is True else str(result), 10)
-        updates.Updates().set_by_itself(False)  # or it would try the same one again and again
+        self.sys.say('Update did not start and was rolled back. Install it again from the Update Catalog.' if result is True else str(result), 10)
         self.read_updates()
 
-    def install_omnix(self, replace=False, quiet=False):
+    def install_omnix(self, replace=False, quiet=False, only=None):
         def job():
             try:
-                return updates.Updates().install(replace), None
+                return updates.Updates().install(replace, only), None
             except updates.Problem as e:
                 return [], e
         def done(result):
@@ -150,9 +176,7 @@ class UpdatePages:
             if error and quiet:
                 print('Update:', error, file=sys.stderr, flush=True)
             elif isinstance(error, updates.ByHand):
-                self.pick('Replace your own changes?', [('Cancel', 'Nothing is changed', None),
-                          ('Replace them', 'Undo brings them back', 'go')], None, lambda v: v and self.install_omnix(True),
-                          detail=str(error), hold=('go',), id='updates.replace')
+                self.ask_replace(error, lambda: self.install_omnix(True, only=only))
             elif error:
                 self.sys.say(str(error), 8)
             elif installed and all(updates.live(u) for u in installed) and self.ui.handover.link.sock:
@@ -160,13 +184,9 @@ class UpdatePages:
             elif any(not u.get('image') for u in installed):
                 self.restart_omnix()
             elif installed:
-                self.sys.say('The new system starts at the next restart.', 8)
+                self.sys.say('System image ready. Restart to finish.', 8)
             self.read_updates()
         self.sys.work('omnix-install', job, done, doing='' if quiet else 'Installing updates…')
-
-    def undo_omnix(self):
-        self.sys.work('omnix-install', self.go_back, lambda r: self.restart_omnix('Going back') if r is True else self.sys.say(str(r), 8),
-                      doing='Going back. Omnix restarts by itself…')
 
     def restart_omnix(self, title='Updating'):
         """cover.py lies over the screen first, in a service of its own, and stays until the new launcher is there."""
@@ -192,44 +212,165 @@ class UpdatePages:
         if self.news_error:
             return 'Could not check', False
         if s and s['waiting']:
-            return count(len(s['waiting'])) + ' for Omnix', True
+            return count(len(s['waiting'])) + ' available', True
         if not s or not s['looked']:
             return 'Not checked yet', False
-        return 'Up to date, checked ' + time.strftime('%b %-d %H:%M', time.localtime(s['looked'])), False
+        return 'Up to date · ' + time.strftime('%b %-d %H:%M', time.localtime(s['looked'])), False
 
-    def rows_omnix_updates(self, row, major):
-        if self.news is None:
+    # ----- the pages -----
+    def rows_updates(self):
+        s, u = self.news, self.sys.update
+        if s is None:
             if 'omnix-status' not in self.sys.busy:
                 self.read_updates()
-            return [row('Omnix', 'Reading…', 'info')]
+            rows = [row('Omnix', '', 'header'), row('Omnix', 'Reading…', 'info')]
+        else:
+            rows = [row('Omnix', '', 'header')]
+            if s['taken_back']:
+                rows.append(row('Last Update', 'Did not start · Rolled back', 'info'))
+            rows.append(row('Check for Updates', self.update_words()[0], act=self.look_for_updates, do='Check Now', detail=self.news_error, id='updates.check'))
+            if s['waiting'] and not {'omnix-check', 'omnix-install'} & self.sys.busy:
+                rows.append(row('Install ' + count(len(s['waiting'])), 'No restart' if self.no_restart() else 'Restarts Omnix', act=self.install_omnix,
+                                do='Install', hold=MAJOR, id='updates.omnix'))
+            if s['staged']:
+                rows.append(row('System Image', 'Restart to finish', 'info'))
+            rows += [row('Update Preferences', s['auto'], act=lambda: self.open_sub('update_prefs')),
+                     row('Installed Updates', str(len(s['installed'])), act=lambda: self.open_sub('installed')),
+                     row('Update Catalog', f"{n} available" if (n := sum(c['state'] == 'Available' for c in s['catalog'])) else '',
+                         act=lambda: self.open_sub('catalog'))]
+        rows += [row('Bazzite', '', 'header'), row('Installed Version', u['version'] or '…', 'info')]
+        if u['staged']:
+            rows.append(row('Ready to Install', f"{u['staged']} · Restart to finish", 'info'))
+            rows.append(row('Restart', act=lambda: self.power('reboot'), do='Restart', hold=MAJOR, id='power.restart'))
+        said = u['check'] or ('Checking…' if 'update-check' in self.sys.busy else '')
+        return rows + [row('Check for Updates', {'The system is up to date': 'Up to date'}.get(said, said.partition(': ')[0]), act=self.sys.check_updates,
+                           do='Check', detail=said if said.startswith('Could not') else '', id='updates.bazzite'),
+                       row('Update Linux Packages', 'Updating…' if u['running'] else '', act=self.install_updates, do='Update', hold=MAJOR,
+                           detail='Updates Bazzite, its apps and its drivers.', id='updates.install')]
+
+    def rows_update_prefs(self):
         s = self.news
-        words, new = self.update_words()
-        rows = [row('Omnix', '', 'header')]
-        if s['taken_back']:
-            rows.append(row(s['taken_back'], '', 'info'))
-        rows.append(row('Check for Omnix updates', words, act=self.look_for_updates, do='Check', detail=self.news_error))
-        if new:
-            rows.append(row('Install ' + count(len(s['waiting'])), 'No restart needed' if self.no_restart() else 'Omnix restarts by itself', act=self.install_omnix, do='Install',
-                            hold=major, id='updates.omnix'))
-            titles = {t['name']: t['title'] for t in s['tracks']}
-            for u in s['waiting']:
-                rows.append(row(u['title'], titles.get(u['track'], u['track']) + ('' if u['asked'] else ' · needed by another update'),
-                                act=lambda u=u: self.open_update(u, titles)))
-        if s['staged']:
-            rows.append(row('New system image', 'Starts at the next restart', 'info'))
-        rows.append(row('Updates to follow', '', 'header'))
-        for t in s['tracks']:
-            rows.append(row(t['title'], f"{t['waiting']} new" if t['waiting'] else '', 'toggle', on=t['on'], detail=t['about'],
-                            act=lambda t=t: self.follow(t['name'], not t['on']), id='updates.track.' + t['name']))
-        rows.append(row('Look for updates', s['look'], act=self.pick_look))
-        rows.append(row('Install small updates by itself', '', 'toggle', on=s['by_itself'], act=lambda: self.set_by_itself(not s['by_itself']),
-                        detail='Those that need no restart. You only get a message.', hold=major, id='updates.itself'))
-        if s['installed']:
-            rows.append(row('Installed updates', count(len(s['installed'])), act=lambda: self.open_installed(row)))
-        if s['undo']:
-            rows.append(row('Undo the last installation', count(s['undo']) + ' · Omnix restarts by itself', act=self.undo_omnix, do='Undo',
-                            hold=major, id='updates.undo'))
-        return rows
+        if s is None:
+            return [row('Omnix', 'Reading…', 'info')]
+
+        def step(d, choices, now, keep):
+            keep(choices[(choices.index(now) + d) % len(choices)])
+            self.ui.feel('move')
+            self.read_updates()
+        look, auto = list(updates.LOOKS), list(updates.AUTO)
+        rows = [row('Check Frequency', FREQUENCY[s['look']], 'cycle', adjust=lambda d: step(d, look, s['look'], updates.Updates().set_look), id='updates.look'),
+                row('Automatic Installation', s['auto'], 'cycle', adjust=lambda d: step(d, auto, s['auto'], updates.Updates().set_auto), hold=MAJOR,
+                    id='updates.auto', detail='Always: installs when the console is idle, and restarts Omnix if needed. Notify Only: you install. '
+                                              'Never: no notifications. Nothing is installed during a game.')]
+        if s['auto'] == 'Notify Only':
+            rows.append(row('No-Restart Updates', '', 'toggle', on=s['by_itself'], act=lambda: self.set_by_itself(not s['by_itself']), hold=MAJOR,
+                            detail='Updates that need no restart install automatically.', id='updates.itself'))
+        else:
+            rows.append(row('No-Restart Updates', 'Automatic' if s['auto'] == 'Always' else 'Off', 'info'))
+        if s['auto'] == 'Always':
+            rows += self.time_rows('unused')
+        on = sum(t['on'] for t in s['tracks'])
+        return rows + [row('Update Types', f"{on} of {len(s['tracks'])}", act=lambda: self.open_sub('update_types')),
+                       row('Preview Channel', '', 'toggle', on=s['preview'], act=lambda: self.set_preview(not s['preview']), hold=MAJOR, id='updates.preview',
+                           detail='Updates that are still being tested. They can break.')]
+
+    def rows_update_types(self):
+        if self.news is None:
+            return [row('Omnix', 'Reading…', 'info')]
+        return [row(t['title'], f"{t['waiting']} new" if t['waiting'] else '', 'toggle', on=t['on'], detail=t['about'],
+                    act=lambda t=t: self.follow(t['name'], not t['on']), id='updates.track.' + t['name']) for t in self.news['tracks']]
+
+    def card(self, u):
+        return {**row(u['title'], act=lambda: self.open_update(u['id'], u['title']), id='updates.card'), 'card': u}
+
+    def rows_installed(self):
+        s = self.news
+        if s is None:
+            return [row('Omnix', 'Reading…', 'info')]
+        return [self.card(u) for u in s['installed']] or [row('Installed Updates', 'None', 'info')]
+
+    catalog_show = 'Compatible'
+
+    def rows_catalog(self):
+        s = self.news
+        if s is None:
+            return [row('Omnix', 'Reading…', 'info')]
+        fits = {'Compatible': lambda u: u['state'] in ('Available', 'Rolled Back', 'Did Not Start'), 'Installed': lambda u: u['state'] == 'Installed',
+                'All': lambda u: True}
+        names = list(fits)
+
+        def step(d):
+            self.catalog_show = names[(names.index(self.catalog_show) + d) % len(names)]
+            self.ui.feel('move')
+        some = [u for u in s['catalog'] if fits[self.catalog_show](u)]
+        return [row('Show', self.catalog_show, 'cycle', adjust=step, hold=NORMAL, id='updates.show')] + (
+            [self.card(u) for u in some] or [row('Up to date' if self.catalog_show == 'Compatible' and s['looked'] else 'None', '', 'info')])
+
+    def one(self, number):
+        s = self.news or {'installed': [], 'catalog': []}
+        return next((u for u in [*s['installed'], *s['catalog']] if u['id'] == number), None)
+
+    def open_update(self, number, title):
+        def rows():
+            u = self.one(number)
+            if not u:
+                return [row('No longer in the catalog', '', 'info')]
+            out, busy = [], 'omnix-install' in self.sys.busy
+            if busy:
+                out.append(row('Working…', '', 'info'))
+            elif u['state'] == 'Installed':
+                out.append(row('Roll Back', 'Not available · ' + u['stays'], 'info') if u.get('stays') else
+                           row('Roll Back', act=lambda: self.ask_rollback(u), do='Roll Back', hold=MAJOR, id='updates.rollback',
+                               value=f"With {count(len(u['with']))}" if u.get('with') else ''))
+            elif u['state'] in ('Available', 'Rolled Back', 'Did Not Start'):
+                out.append(row('Install', ' · '.join(filter(None, (f"With {count(len(u['needs']))}" if u['needs'] else '', 'No restart' if self.live_with(u) else 'Restarts Omnix'))),
+                               act=lambda: self.install_omnix(only=[number]), do='Install', hold=MAJOR, id='updates.one'))
+            else:
+                out.append(row('Install', 'Not available · ' + u['state'], 'info'))
+            for key, name in updates.KINDS:
+                if u['words'].get(key):
+                    out += [row(name, '', 'header'), *({**row(line, '', 'info'), 'note': True} for line in u['words'][key])]
+            out += [row('Details', '', 'header'), row('Components', ' · '.join(u['modules']) if len(u['modules']) < 7 else 'All', 'info'), row('Type', u['kind'], 'info'),
+                    row('Published', day(u['date']), 'info')]
+            if u['at']:
+                out.append(row('Installed', time.strftime('%b %-d, %Y  %H:%M', time.localtime(u['at'])), 'info'))
+            if u['size']:
+                out.append(row('Size', human_size(u['size']), 'info'))
+            if u['needs']:
+                out.append(row('Requires', 'Update ' + ', '.join(map(str, u['needs'])), 'info'))
+            return out
+        self.push(title, rows, paint='update', height=112)
+        self.stack[-1]['update'] = number
+
+    def live_with(self, u):
+        return bool(self.ui.handover.link.sock) and u['live'] and all((x := self.one(i)) and x['live'] for i in u['needs'])
+
+    def ask_rollback(self, u):
+        others = [self.one(i) for i in u['with']]
+        self.pick(f"Roll back update {u['id']}?", [('Cancel', '', None), ('Roll Back', '', 'go')], None, lambda v: v and self.roll_back(u['id']), hold=('go',),
+                  detail='Also rolls back: ' + ', '.join(f"{o['title']} ({o['id']})" for o in others if o) if others else u['title'], id='updates.rollback')
+
+    def roll_back(self, number, replace=False):
+        def job():
+            try:
+                return updates.Updates().rollback(number, replace), None
+            except updates.Problem as e:
+                return [], e
+        def done(result):
+            gone, error = result
+            if isinstance(error, updates.ByHand):
+                self.ask_replace(error, lambda: self.roll_back(number, True))
+            elif error:
+                self.sys.say(str(error), 8)
+            elif all(updates.live(u) for u in gone) and self.ui.handover.link.sock:
+                self.take_over([], said=f'{count(len(gone))} rolled back')
+            else:
+                self.restart_omnix('Rolling Back')
+            self.read_updates()
+        self.sys.work('omnix-install', job, done, doing='Rolling back…')
+
+    def ask_replace(self, error, go):
+        self.pick('Replace modified files?', [('Cancel', '', None), ('Replace', '', 'go')], None, lambda v: v and go(), detail=str(error), hold=('go',), id='updates.replace')
 
     def no_restart(self):
         return bool(self.ui.handover.link.sock) and all(u['live'] for u in self.news['waiting'])
@@ -238,18 +379,11 @@ class UpdatePages:
         updates.Updates().set_by_itself(on)
         self.read_updates()
 
-    def pick_look(self):
-        def chosen(value):
-            updates.Updates().set_look(value)
-            self.read_updates()
-        self.pick('Look for updates', [(k, '', k) for k in updates.LOOKS], self.news['look'], chosen)
+    def set_preview(self, on):
+        updates.Updates().set_preview(on)
+        self.look_for_updates()
 
-    def open_update(self, u, titles):
-        from shell import row
-        self.push(u['title'], lambda: [row('Kind', titles.get(u['track'], u['track']), 'info'), row('Date', u['date'] or '', 'info'),
-                                       *(row(line, '', 'info') for line in u['notes'])])
-
-    def open_installed(self, row):
-        titles = {t['name']: t['title'] for t in self.news['tracks']}
-        self.push('Installed updates', lambda: [row(u['title'], titles.get(u['track'], u['track']), act=lambda u=u: self.open_update(u, titles))
-                                                for u in self.news['installed']])
+    # ----- the cards -----
+    def module_facts(self):
+        """(version of Omnix, [(module, version)]) for the panel on the System page."""
+        return (self.news['version'], self.news['modules']) if self.news else ('', [(name, '') for name in MODULE_NAMES])

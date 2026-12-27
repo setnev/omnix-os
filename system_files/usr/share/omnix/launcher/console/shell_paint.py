@@ -1219,6 +1219,8 @@ def step_mark(s, how, x, y):
 
 
 def row_height(r):
+    if r.get('card'):
+        return 152
     if r['kind'] == 'profiles':
         return 88
     if r['kind'] == 'tiles':
@@ -1264,6 +1266,8 @@ def paint_settings(s, active=True):
         paint_console(s, page['console'], 364, 142, 866, top - 10)
     elif live:
         live(s, 384, 142, 834, top - 10)
+    elif page.get('paint') == 'update':
+        control_paint.update_page(s, page.get('update'), 384, 142, 834, top - 10)
     elif page.get('paint') == 'about':
         paint_about(s, 364, 142, 866, top - 10)
     elif page.get('paint') == 'person' and (person := sh.people.get(page['person'])):
@@ -1291,7 +1295,9 @@ def paint_settings(s, active=True):
             control_paint.big_button(s, r, 384 + side.index(i) * (each + 12), y + 6, each, control_paint.BIG - 22, i == cur, ('setrow', i))
             y += control_paint.BIG if i == side[-1] else 0
             continue
-        if -70 < y < 720:
+        if -h < y < 720 and r.get('card'):
+            control_paint.update_card(s, r, 372, y, 850, h, i == cur, ('setrow', i))
+        elif -h < y < 720:
             paint_row(s, r, 372, y, 850, h, i == cur, ('setrow', i), adjusting=sh.set_adjust and i == cur)
             if i == cur:
                 at = y

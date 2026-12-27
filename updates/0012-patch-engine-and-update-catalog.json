@@ -1,0 +1,44 @@
+{
+ "id": 12,
+ "track": "features",
+ "title": "Patch engine and Update Catalog",
+ "notes": [
+  "System shows the version of Omnix and of each module.",
+  "An update that does not start is held back; automatic updates stay on.",
+  "Update Catalog lists every update and installs a single one, also of types that are off.",
+  "Installed Updates shows a card for each update. Roll Back takes out one update together with what is built on it.",
+  "Automatic Installation: Always, Notify Only or Never. The Preview Channel gets updates that are still being tested."
+ ],
+ "upgrade": [
+  "System shows the version of Omnix and of each module.",
+  "An update that does not start is held back; automatic updates stay on."
+ ],
+ "feature": [
+  "Update Catalog lists every update and installs a single one, also of types that are off.",
+  "Installed Updates shows a card for each update. Roll Back takes out one update together with what is built on it.",
+  "Automatic Installation: Always, Notify Only or Never. The Preview Channel gets updates that are still being tested."
+ ],
+ "date": "2026-12-27",
+ "needs": [
+  1,
+  9,
+  11
+ ],
+ "files": {
+  "console/README.md": "2d795b91bfb7c1b9971fb5096ecbd6c63bf4816c3835cce7109f9619dbf883f4",
+  "console/console.py": "d70e1a7e93e6d23d37a970c595b0b0043fa27d2f38812d5e4f5d3da50863033f",
+  "console/control_center.py": "f9643aae9754dceaf95a771c209279391cf18e370c27c570c0ca804cfbefdb69",
+  "console/control_paint.py": "90e8398542ba086a86392f7268290a56804fc604fdd3be9fdbe88c14fec1f068",
+  "console/finder.py": "6b33b3cfd2c1bb506571dd32590c4a656ad9f93ae0987dd22eba98f0b1507c81",
+  "console/handover.py": "4f9208bbd2485d19fc7170c267ec356b4bc1a94df34c69bb829e53a87649c2f8",
+  "console/pages.py": "ee2125974444e42537de8d5215c713d43643cebfaf555cdc9d9e01b14a56f621",
+  "console/renames.py": "d6a7d69330dea81179f77534a3617e4d9878ff62997a8a6c1e3c5f75097ced56",
+  "console/settings_system.py": "36a839f017d398624f48519bd1ada6731c6393d68defe18467987048f647cb1e",
+  "console/shell_paint.py": "44791e547a5c616fad483376a5cecf1f3cdc377eb1c5798c8c74a2871382383d",
+  "console/timing.py": "f88bb14d2c1da61cfc583077288495d44e4fd90e2d9dd02ac1520e1b30d31305",
+  "console/update_pages.py": "be282fa628266a5fb667ae987a769a4411ab1d3857d17f48e8d921f10c7ffbdd",
+  "console/updates.py": "3bf86398be00b97aff8e8204c8c14f05602b8000992fc082a6862dca22634d25",
+  "root-libexec/omnix-update": "3bf86398be00b97aff8e8204c8c14f05602b8000992fc082a6862dca22634d25"
+ },
+ "live": false
+}

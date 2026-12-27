@@ -189,7 +189,7 @@ and controller feel. Control Center › Profiles manages them; the avatar in the
 - **Menu sounds.** `sounds.py` makes the sets note by note; own sets are folders in `~/Music/Omnix Sounds` with files named after
   its `EVENTS`. `feel.py` plays them.
 - **Administrators.** Somebody else needs an administrator's PIN or sequence for Network, Security, System
-  (with Updates, Date & time and Desktop tools), other people's profiles, the desktop, and every button on the Critical level elsewhere (`PeoplePages.needs_admin`).
+  (with everything under it), other people's profiles, the desktop, and every button on the Critical level elsewhere (`PeoplePages.needs_admin`).
   Sleep, Restart, Shut down and everything in Appearance are free. An administrator changes this per button: Critical asks,
   any other level chosen for it does not. Without any administrator lock the approval is only a reminder.
 - This protects the menus, not the computer: whoever reaches the desktop, a terminal or SSH can read and change everything.
@@ -224,7 +224,7 @@ Hold a key, delete or space to repeat it; **Control Center → Controllers → T
 
 ## Updates while Omnix is open
 
-- **No restart needed:** when an update has only files that the launcher reads itself, the new version loads behind the old one and takes over on the same page (`inflight.py`, `handover.py`). It waits until no game runs and nobody is in the middle of something. Afterwards a message says what was updated. **Control Center → Updates → Install small updates by itself** switches this off.
+- **No restart needed:** when an update has only files that the launcher reads itself, the new version loads behind the old one and takes over on the same page (`inflight.py`, `handover.py`). It waits until no game runs and nobody is in the middle of something. Afterwards a message says what was updated. **System › Updates › Update Preferences** has the choices.
 - **Restart needed:** the start script, the keeper, services and the system image. `cover.py` shows "Updating" over the whole screen until the new launcher has drawn its first page; **Timing** sets how long at most.
 - If a new version does not start, it is taken back and Omnix goes on.
 - `scripts/updates.py new` decides by the files; `--restart` asks for a restart anyway.

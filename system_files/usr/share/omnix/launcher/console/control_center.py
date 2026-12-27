@@ -199,7 +199,7 @@ class ControlCenter:
             return 'Administrator lock on' if all(self.people.lock(p['id']).is_set for p in self.people.admins()) else 'No administrator lock'
         if key == 'power':
             return 'Sleep after ' + span(t) if (t := s.idle.times.get('sleep')) else 'No sleep timer'
-        return 'Update ready' if s.update['staged'] else s.update['version'] or 'Reading…'
+        return 'Update ready' if s.update['staged'] else f"Omnix {self.news['version']}" if self.news else 'Reading…'
 
     def screen_words(self):
         out = self.sys.output()
@@ -318,9 +318,10 @@ class ControlCenter:
 
     def system_facts(self):
         u = self.sys.update
-        version = u['version'] or 'Reading…'
         if self.news and self.news['waiting']:
             news = 'Available', self.update_words()[0], True
+        elif self.news and self.news['looked'] and not (u['staged'] or u['running'] or u['check']):
+            news = 'Up to date', '', True
         elif u['staged']:
             news = 'Ready', f"{u['staged']} · Pending restart", True
         elif u['running']:
@@ -333,4 +334,4 @@ class ControlCenter:
             news = 'Could not check', '', False
         else:
             news = 'Not checked yet' if u['check'] != 'Checking…' else 'Checking…', '', True
-        return [('system', 'System software', version, 'Bazzite', True), ('refresh', 'Updates', *news), self.power_facts()[2]]
+        return [('refresh', 'Updates', *news), self.power_facts()[2]]

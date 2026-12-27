@@ -29,17 +29,22 @@ jobs:
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Sign, and check it the way a console does
         run: |
-          cosign sign-blob --yes --bundle signature.json out/list.json
-          jq -n --rawfile index out/list.json --slurpfile s signature.json '{index: $index, signature: $s[0]}' > out/index.json
-          rm out/list.json
+          for pair in list:index preview-list:preview; do  # everybody's, and with what is still a preview
+            cosign sign-blob --yes --bundle signature.json "out/${pair%:*}.json"
+            jq -n --rawfile index "out/${pair%:*}.json" --slurpfile s signature.json '{index: $index, signature: $s[0]}' > "out/${pair#*:}.json"
+            rm "out/${pair%:*}.json"
+          done
           python3 - <<'P'
           import importlib.util, json
           spec = importlib.util.spec_from_file_location('u', 'system_files/usr/share/omnix/launcher/console/updates.py')
           u = importlib.util.module_from_spec(spec); spec.loader.exec_module(u)
-          outer = json.load(open('out/index.json'))
-          assert u.signed(outer['index'], outer['signature']), 'a console would refuse this signature'
-          assert not u.signed(outer['index'] + ' ', outer['signature']), 'a changed list would be accepted'
-          print(len(u.check_list(json.loads(outer['index']))['updates']), 'updates')
+          for name in 'index', 'preview':
+              outer = json.load(open(f'out/{name}.json'))
+              assert u.signed(outer['index'], outer['signature']), 'a console would refuse this signature'
+              assert not u.signed(outer['index'] + ' ', outer['signature']), 'a changed list would be accepted'
+              some = u.check_list(json.loads(outer['index']))['updates']
+              assert name == 'preview' or not any(x.get('preview') for x in some), 'a preview would reach everybody'
+              print(name, len(some), 'updates')
           P
       - name: Publish
         run: |

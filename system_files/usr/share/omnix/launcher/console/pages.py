@@ -26,7 +26,8 @@ SUBPAGES = {
     'performance': (('Edit Profiles', 'profiles'),),
     'security': (('Security Levels', 'levels'), ('Button Permissions', 'buttons')),
     'power': (('Idle Timers', 'idle'),),
-    'system': (('Updates', 'updates'), ('Date & Time', 'time'), ('Linux Subsystem', 'tools'))}
+    'system': (('Updates', 'updates'), ('Update Preferences', 'update_prefs'), ('Update Types', 'update_types'), ('Installed Updates', 'installed'),
+               ('Update Catalog', 'catalog'), ('Date & Time', 'time'), ('Linux Subsystem', 'tools'))}
 LOADS = {'display': 'display', 'idle': 'display', 'sound': 'audio', 'network': 'network', 'bluetooth': 'bluetooth', 'updates': 'updates',
          'system': 'info', 'time': 'time', 'storage': 'storage'}
 

@@ -5,6 +5,9 @@ test ids.py compares with every button there ever was."""
 import re
 
 MOVED = {
+    'set.system.updates.look for updates': 'updates.look', 'choose.look for updates': 'updates.look',
+    'set.system.updates.check for omnix updates': 'updates.check', 'set.system.updates.check for updates': 'updates.bazzite',
+    'updates.undo': 'updates.rollback',
     'set.library.refresh the library': 'set.library.scan for games', 'set.library.guide': 'ingame.guide',
     'set.library.which consoles': 'set.library.artwork metadata.console', 'set.library.cards to update': 'set.library.artwork metadata.scope',
     'set.library.also look on steam': 'set.library.artwork metadata.steam source',

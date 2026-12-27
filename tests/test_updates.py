@@ -64,8 +64,9 @@ class Case(unittest.TestCase):
 
     def fetch(self, address):
         name = address.removeprefix(U.URL)
-        if name == 'index.json':
-            return json.dumps({'index': json.dumps({'format': 1, 'serial': self.serial, 'updates': self.us}), 'signature': {}}).encode()
+        if name in ('index.json', 'preview.json'):
+            us = [u for u in self.us if name == 'preview.json' or not u.get('preview')]
+            return json.dumps({'index': json.dumps({'format': 1, 'serial': self.serial, 'updates': us}), 'signature': {}}).encode()
         if name not in self.web:
             raise U.Problem('gone')
         return self.web[name]
@@ -75,8 +76,8 @@ class Case(unittest.TestCase):
 
     def helper(self, *args):
         class A:
-            cmd, run, replace = args[0], args[1] if len(args) > 1 else '', '--replace' in args
-            ids = [int(a) for a in args[2:] if a != '--replace']
+            cmd, run, replace, preview = args[0], args[1] if len(args) > 1 else '', '--replace' in args, '--preview' in args
+            ids = [int(a) for a in args[2:] if not a.startswith('--')]
             id = int(args[1]) if args[0] == 'root-image' else 0
         U.as_root(A, self.half(U.ROOT))
 
@@ -288,7 +289,7 @@ class Safe(Case):
         self.assertEqual(self.read('a.py'), 'broken')
         self.assertTrue(self.console().starting())
         self.assertEqual(self.read('a.py'), 'a1')
-        self.assertIn('taken back', self.console().status()['taken_back'])
+        self.assertIn('rolled back', self.console().status()['taken_back'])
 
     def test_one_that_does(self):
         self.update('patches', {'console/start': 's1'})
@@ -297,6 +298,155 @@ class Safe(Case):
             self.console().starting()
             self.console().good()
         self.assertEqual(self.read('start'), 's1')
+
+
+class Engine(Case):
+    def all_three(self):
+        self.three()
+        u = self.console()
+        u.install()
+        return u
+
+    def ids(self, us):
+        return [u['id'] for u in us]
+
+    def test_one_goes_and_the_others_stay(self):
+        u = self.all_three()
+        self.assertEqual(self.ids(u.rollback(2)), [2])
+        self.assertEqual((self.read('a.py'), self.read('b.py')), ('a1', 'b3'))
+        self.assertEqual(u.half.have(), {1, 3})
+        self.assertEqual(self.ids(self.console().check()), [], 'it stays away')
+        s = self.console().status()
+        self.assertEqual((s['held'], [c['state'] for c in s['catalog']]), (1, ['Installed', 'Rolled Back', 'Installed']))
+        self.console().install(only=[2])
+        self.assertEqual((self.read('a.py'), self.console().status()['held']), ('a2', 0))
+
+    def test_what_is_built_on_it_goes_too(self):
+        self.all_three()
+        self.update('features', {'console/a.py': 'a4', 'console/new.py': 'n'}, [1, 2])
+        self.console().install()
+        s = {x['id']: x for x in self.console().status()['installed']}
+        self.assertEqual((s[2]['with'], s[4]['with'], s[1]['stays']), ([4], [], 'The base of Omnix'))
+        self.assertEqual(self.ids(self.console().rollback(2)), [4, 2])
+        self.assertEqual(self.read('a.py'), 'a1')
+        self.assertFalse((self.home / '.local/share/omnix-console/new.py').exists())
+        self.update('patches', {'console/a.py': 'a5'}, [1, 2, 4])
+        self.assertEqual(self.console().check(), [], 'one that is built on it would bring it back')
+        self.assertEqual(self.console().status()['held'], 3)
+
+    def test_the_system_part_goes_back(self):
+        u = self.all_three()
+        self.assertTrue(self.etc('udev/rules.d/80-bc250-x.rules').exists())
+        self.ran.clear()
+        u.rollback(3)
+        self.assertFalse(self.etc('udev/rules.d/80-bc250-x.rules').exists() or self.etc('systemd/system/omnix-x.service').exists())
+        self.assertIn(('systemctl', 'disable', '--now', 'omnix-x.service'), self.ran)
+        self.assertEqual((self.read('b.py'), self.half(U.ROOT).have()), ('b1', {1, 2}))
+
+    def test_a_failure_puts_both_parts_back(self):
+        u = self.all_three()
+        real, U.Half.without = U.Half.without, None
+        def broken(half, index, ids):
+            out = real(half, index, ids)
+            if half.who == U.USER:
+                out['console/b.py'] = ('f' * 64, 1)
+            return out
+        U.Half.without = broken
+        self.addCleanup(setattr, U.Half, 'without', real)
+        with self.assertRaises(U.Problem):
+            u.rollback(3)
+        self.assertTrue(self.etc('udev/rules.d/80-bc250-x.rules').exists())
+        self.assertEqual((self.read('b.py'), self.console().half.have(), self.half(U.ROOT).have()), ('b3', {1, 2, 3}, {1, 2, 3}))
+
+    def test_the_base_stays_and_so_does_what_was_there_before(self):
+        self.all_three()
+        with self.assertRaises(U.Problem):
+            self.console().rollback(1)
+        self.us[1]['was'] = {'console/late.py': ['e' * 64]}
+        self.us[1]['files']['console/late.py'] = self.us[1]['files']['console/a.py']
+        self.serial += 1
+        with self.assertRaisesRegex(U.Problem, 'before there were updates'):
+            self.console().rollback(2)
+
+    def test_not_during_a_game_and_not_over_my_change(self):
+        u = self.all_three()
+        self.is_playing = True
+        with self.assertRaises(U.Problem):
+            u.rollback(2)
+        self.is_playing = False
+        (self.home / '.local/share/omnix-console/a.py').write_text('mine')
+        with self.assertRaises(U.ByHand):
+            u.rollback(2)
+        self.assertEqual(self.read('a.py'), 'mine')
+        u.rollback(2, replace=True)
+        self.assertEqual(self.read('a.py'), 'a1')
+
+    def test_a_rollback_that_does_not_start_is_undone(self):
+        self.all_three().rollback(2)
+        for _ in range(U.TRIES + 1):
+            back = self.console().starting()
+        self.assertTrue(back)
+        self.assertEqual((self.read('a.py'), self.console().half.have()), ('a2', {1, 2, 3}))
+
+    def test_one_that_failed_waits_for_a_newer_one(self):
+        self.three()
+        u = self.console()
+        u.set_track('controllers', False)
+        u.install(only=[1])
+        u.install()
+        u.undo(failed=True)
+        self.assertEqual((self.ids(self.console().waiting()), self.console().status()['held']), ([], 1))
+        self.update('patches', {'console/a.py': 'a4'}, [1, 2])
+        self.assertEqual(self.ids(self.console().check()), [2, 4])
+
+    def test_the_catalog_brings_what_it_needs_from_any_track(self):
+        self.three()
+        self.update('experimental', {'console/x.py': 'x'}, [2])
+        u = self.console()
+        self.assertEqual(self.ids(u.install(only=[4])), [1, 2, 4])
+        self.board('Other')
+        with self.assertRaisesRegex(U.Problem, 'Only for the BC-250'):
+            self.console().install(only=[3])
+        with self.assertRaises(U.Problem):
+            self.console().install(only=[9])
+
+    def test_previews_only_on_the_preview_channel(self):
+        self.three()
+        self.update('features', {'console/p.py': 'p', 'root-libexec/omnix-p': 'r'}, [1], preview=True)
+        self.assertEqual(self.ids(self.console().check()), [1, 2, 3])
+        u = self.console()
+        u.set_preview(True)
+        self.assertEqual(self.ids(u.check()), [1, 2, 3, 4])
+        u.install()
+        self.assertEqual(self.read('p.py'), 'p')
+        u.set_preview(False)
+        self.console().check()
+        self.assertEqual(self.console().status()['waiting'], [])
+
+    def test_an_update_for_a_newer_updater(self):
+        self.three()
+        self.update('features', {'console/q.py': 'q'}, [1], engine=U.ENGINE + 1)
+        self.assertNotIn(4, self.ids(self.console().check()))
+        self.assertEqual(self.console().status()['catalog'][0]['state'], 'Needs a newer updater')
+
+    def test_dates_modules_and_versions(self):
+        self.all_three()
+        s = self.console().status()
+        self.assertTrue(all(x['at'] for x in s['installed']))
+        self.assertEqual((s['version'], dict(s['modules'])['Controllers'], dict(s['modules'])['Security']), ('1.3', '1.3', '1.1'))
+        self.assertEqual(U.words({'track': 'patches', 'notes': ['a']}), {'patch': ['a']})
+        self.assertEqual(U.words({'track': 'patches', 'notes': ['a'], 'feature': ['b']}), {'feature': ['b']})
+
+    def test_on_the_image_the_older_file_comes_from_there(self):
+        self.image(1, a_py='a1')
+        self.three()
+        self.web.pop('files/' + sha(b'a1'))
+        u = self.console()
+        u.install()
+        self.assertEqual(self.read('a.py'), 'a2')
+        self.assertEqual(self.console().status()['installed'][-1]['stays'], 'Part of the system image')
+        u.rollback(2)
+        self.assertEqual(self.read('a.py'), 'a1')
 
 
 class Image(Case):

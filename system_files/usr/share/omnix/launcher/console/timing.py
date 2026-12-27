@@ -24,6 +24,7 @@ PARTS = (
         'cable': ('Wi-Fi Fallback Delay', (3, 5, 10, 20, 30, 60), 5),
         'rejoin': ('8BitDo Reconnect Interval', (10, 20, 30, 60, 120), 30),
         'cover': ('Update Screen Limit', (30, 60, 90, 120, 180), 90),
+        'unused': ('Automatic Update Delay', (60, 120, 300, 600, 1200, 1800), 300),
         'stuck': ('Stuck Vibration Cutoff', (3, 5, 10, 15, 20, 30), 10)}),
     ('Appearance', {
         'message': ('Notification Duration', (.5, 1, 1.5, 2, 3), 1),
@@ -37,12 +38,13 @@ HELP = {'view': 'How long the exit buttons are held to leave the full-screen con
         'mute': 'How long the mute button on a PS5 controller is held to mute all sound.',
         'display': 'A new resolution is undone after this time unless you keep it.', 'network': 'New network settings are undone after this time unless you keep them.',
         'cable': 'How long after the cable is unplugged Wi-Fi turns on again.', 'rejoin': 'How often a game looks for an 8BitDo controller that was turned on again.',
-        'cover': 'How long the update screen stays if Omnix does not come back by itself.', 'stuck': 'A vibration that does not change is stopped after this time.',
+        'cover': 'How long the update screen stays if Omnix does not come back by itself.', 'unused': 'How long the console must be idle before an update that restarts Omnix installs automatically.', 'stuck': 'A vibration that does not change is stopped after this time.',
         'overlay': 'How long a controller stays on the button overlay after its last press.', 'slow': 'How long a game may take to open before Omnix offers to stop it.',
         'close': 'How long a game may take to close before Omnix offers to force it.', 'nopad': 'How long after the last controller disconnects the game is interrupted.'}
 ALL = {key: entry for _, part in PARTS for key, entry in part.items()}
 USUAL = {key: usual for key, (_, _, usual) in ALL.items()}
-WORDS = {'message': {.5: '50 %', 1: '100 %', 1.5: '150 %', 2: '200 %', 3: '300 %'},
+WORDS = {'unused': {60: '1 minute', 120: '2 minutes', 300: '5 minutes', 600: '10 minutes', 1200: '20 minutes', 1800: '30 minutes'},
+         'message': {.5: '50 %', 1: '100 %', 1.5: '150 %', 2: '200 %', 3: '300 %'},
          'speed': {2: 'Slowest', 1.5: 'Slow', 1: 'Default', .75: 'Fast', .5: 'Fastest'}}
 now = dict(USUAL)
 

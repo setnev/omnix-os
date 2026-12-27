@@ -24,6 +24,7 @@ class Handover:
     def __init__(self, ui):
         self.ui, self.frozen, self.state = ui, False, {}
         self.news = []  # titles of the updates that the next version brings
+        self.plain = False  # the news is a sentence, not a title
         self.coming = False
         self.link = inflight.Program()
         if self.link.sock:
@@ -86,7 +87,7 @@ class Handover:
         ui, sh = self.ui, self.ui.shell
         rows = sh.library_rows() if ui.overlay == 'library' else []
         return {
-            'format': FORMAT, 'news': self.news, 'person': sh.people.current, 'page': ui.overlay, 'under': sh.page,
+            'format': FORMAT, 'news': self.news, 'plain': self.plain, 'person': sh.people.current, 'page': ui.overlay, 'under': sh.page,
             'shelf': sh.shelf, 'cols': list(sh.cols.items()), 'query': vars(sh.query), 'collecting': sh.collecting,
             'library': {'game': title_id(*rows[sh.lib_cursor]) if sh.lib_cursor < len(rows) else None, 'at': sh.lib_cursor,
                         'focus': sh.lib_focus, 'parent': sh.lib_parent},
@@ -123,7 +124,7 @@ class Handover:
         news = state.get('news') or []
         if news:
             what = news[0] if len(news) == 1 else f'{len(news)} updates'
-            self.ui.message(f'Omnix was updated: {what}. There is nothing you need to do.', 10)
+            self.ui.message(f'{what}.' if state.get('plain') else f'Updated: {what}', 8)
 
     def place(self, s):
         ui, sh = self.ui, self.ui.shell

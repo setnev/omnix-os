@@ -1,5 +1,6 @@
 """Drawing for the Control Center: the list at the left, Overview, and the live readings of Performance."""
 import math
+import time
 
 import cairo
 import brand
@@ -571,7 +572,95 @@ def library(s, x, y, w, h):
 
 
 def system(s, x, y, w, h):
-    three(s, x, y, w, h, s.ui.shell.system_facts())
+    """The version of Omnix with that of each of its modules, and beside it updates and uptime."""
+    sh = s.ui.shell
+    if sh.news is None and 'omnix-status' not in sh.sys.busy:
+        sh.read_updates()
+    version, parts = sh.module_facts()
+    wide = 566
+    panel(s, x, y, wide, h)
+    brand.draw(s.c, brand.WORDMARK, x + 18, y + 16, 17, P.THEME.palette()['DARK'])
+    s.text(version, x + 18, y + 38, 130, 34, True)
+    s.text(f'OMNIX {brand.MODEL}', x + 18, y + 92, 130, 13, False, P.MUTED)
+    s.box(x + 150, y + 16, 1, h - 32, 0, (*P.DIM[:3], .4))
+    for i, (name, number) in enumerate(parts):
+        px, py = x + 168 + i // 4 * 200, y + 12 + i % 4 * 27
+        s.text(name, px, py, 130, 14, False, P.MUTED)
+        P.rtext(s, number, px + 178, py, 14, True)
+    px, each, tall = x + wide + 12, w - wide - 12, (h - 8) / 2
+    for i, (icon, label, value, detail, fine) in enumerate(sh.system_facts()):
+        py = y + i * (tall + 8)
+        panel(s, px, py, each, tall)
+        P.glyph(s, icon, px + 16, py + tall / 2 - 13, 26, P.ACCENT if fine else P.WARN)
+        s.text(label, px + 56, py + 7, each - 66, 12.5, False, P.MUTED)
+        s.text(value, px + 56, py + 24, each - 66, 17, True, P.WHITE if fine else P.WARN)
+
+
+# ----- Updates -----
+KIND_COLORS = {'patch': (.30, .78, .47, 1), 'upgrade': (.27, .62, .98, 1), 'feature': (.72, .48, .98, 1)}
+STATE_COLORS = {'Installed': (.30, .78, .47, 1), 'Restart to Finish': (.98, .72, .25, 1), 'Rolled Back': (.98, .72, .25, 1), 'Did Not Start': (.95, .38, .36, 1)}
+
+
+def pill(s, text, x, y, col, size=12, fill=.18):
+    """A small label with round ends; returns where the next one can start."""
+    wide = P.measure(s, text, size, True) + 18
+    s.box(x, y, wide, size + 11, (size + 11) / 2, (*col[:3], fill))
+    s.text(text, x + 9, y + 3, wide, size, True, col)
+    return x + wide + 7
+
+
+def update_number(s, u, x, y, size):
+    """The number of an update on a plate in the colour of what it mainly brings."""
+    col = KIND_COLORS[next((k for k in ('feature', 'upgrade', 'patch') if u['words'].get(k)), 'upgrade')]
+    P.fill_gradient(s, x, y, size, size, x, y, x + size, y + size, [(0, (*col[:3], .95)), (1, tuple(v * .45 for v in col[:3]) + (1,))], 14)
+    text = str(u['id'])
+    tall = size * (.46 if len(text) < 3 else .36)
+    s.text(text, x + size / 2 - P.measure(s, text, tall, True) / 2, y + size / 2 - tall * .68, size, tall, True, (1, 1, 1, 1))
+
+
+def update_top(s, u, x, y, w):
+    """Title, date and state, and the parts of Omnix it changes. The same on a card and on the page of one update."""
+    from update_pages import day
+    state = u['state'] if u['state'] != 'Installed' or not u['at'] else 'Installed'
+    col = STATE_COLORS.get(state, P.ACCENT if state == 'Available' else P.MUTED)
+    room = P.measure(s, state, 13, True) + 30
+    pill(s, state, x + w - room + 12, y + 2, col, 13)
+    s.text(u['title'], x, y, w - room - 10, 19, True, lines=1)
+    when = time.strftime('%b %-d, %Y', time.localtime(u['at'])) if u['at'] else day(u['date'])
+    s.text(' · '.join(filter(None, (when, u['kind'], 'Preview' if u['preview'] else '', 'No restart' if u['live'] else 'Restart'))), x, y + 26, w - 20, 13, False, P.MUTED)
+    at = x
+    for name in u['modules'] if len(u['modules']) < 7 else ('All Components',):
+        if at + P.measure(s, name, 12, True) + 20 < x + w:
+            at = pill(s, name, at, y + 48, P.MUTED)
+
+
+def update_card(s, r, x, y, w, h, on, target):
+    u = r['card']
+    panel(s, x + 2, y + 3, w - 4, h - 10, strong=True)
+    if on:
+        s.box(x + 2, y + 3, w - 4, h - 10, 14, (*P.SEL[:3], .55))
+        P.halo(s, s.ui.shell.row_button(r), x + 2, y + 3, w - 4, h - 10, 14, True)
+    update_number(s, u, x + 18, y + 20, 74)
+    update_top(s, u, x + 110, y + 15, w - 130)
+    at = y + 92
+    names = {'patch': 'Patch', 'upgrade': 'Upgrade', 'feature': 'Feature'}
+    lines = [(k, line) for k in ('feature', 'upgrade', 'patch') for line in u['words'].get(k, ())]
+    for k, line in lines[:2]:
+        s.box(x + 112, at + 6, 8, 8, 4, KIND_COLORS[k])
+        s.text(names[k], x + 128, at, 70, 13, True, KIND_COLORS[k])
+        s.text(line, x + 198, at, w - 222 - (40 if len(lines) > 2 else 0), 13.5, False, P.WHITE, lines=1)
+        at += 22
+    if len(lines) > 2:
+        P.rtext(s, f'+{len(lines) - 2}', x + w - 22, y + 114, 13, True, P.MUTED)
+    P.hit(s, x, y, w, h - 4, *target)
+
+
+def update_page(s, number, x, y, w, h):
+    u = s.ui.shell.one(number)
+    if u:
+        panel(s, x, y, w, h, strong=True)
+        update_number(s, u, x + 16, y + 14, h - 28)
+        update_top(s, u, x + h + 6, y + 12, w - h - 26)
 
 
 # ----- Bluetooth -----
