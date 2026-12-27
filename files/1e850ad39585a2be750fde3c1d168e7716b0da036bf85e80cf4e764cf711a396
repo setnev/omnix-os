@@ -1,0 +1,14 @@
+#!/usr/bin/bash
+set -eu
+export GDK_BACKEND=x11
+cd -- "$(dirname -- "$0")"
+# An update that did not come up several times is taken back first, by the updater from before it if there is one.
+updater="$HOME/.local/state/omnix/updates/rescue.py"
+[[ -f "$updater" ]] || updater="$PWD/updates.py"
+[[ ! -f "$updater" ]] || timeout 60 /usr/bin/python3 -I "$updater" starting || true
+[[ -f "$PWD/console.py" ]] || exec /usr/bin/omnix-console  # the image has caught up, or never had an update
+# Under a keeper an update can take over without closing the launcher (inflight.py). A second start only brings the first to the front.
+if [[ -f "$PWD/inflight.py" ]] && ! timeout 5 /usr/bin/python3 "$PWD/inflight.py" status omnix >/dev/null 2>&1; then
+    exec /usr/bin/python3 "$PWD/inflight.py" run omnix -- /usr/bin/python3 "$PWD/console.py"
+fi
+exec /usr/bin/python3 "$PWD/console.py"
