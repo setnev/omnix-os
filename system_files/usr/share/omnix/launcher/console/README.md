@@ -259,3 +259,11 @@ On System › About Omnix with Model selected: hold the upper button and press M
 `gamedata.py` keeps every session of every game in `~/.local/share/omnix/gamedata.sqlite3`, also while Developer Mode is off: game, version,
 emulator, controller, performance profile, Omnix version, length and result. The log is what the journal has from that time, at most 2,000
 lines, for as long as *Keep Logs* says. It stays on this console.
+
+`gamefacts.py` reads serial, version and patches from a game's file (cartridge headers, PARAM.SFO, param.json, SYSTEM.CNF, disc headers) and
+from what the emulators have installed or switched on. That can take seconds on a network drive, so it runs in a thread of its own: when a
+game starts, when its page in Game Data opens, and when a game is opened that has a config for one version or patch.
+
+`gameconfig.py` decides which configs are in force. '' is any; the version counts more than the patch, the patch more than the controller.
+Settings reach the emulator through `OMNIX_GAME_CONFIG`; variables only if they begin with KYTY_, RADV_ or MESA_. Configs stay in force when
+Developer Mode is off.

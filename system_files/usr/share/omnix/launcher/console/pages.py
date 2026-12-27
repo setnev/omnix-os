@@ -69,7 +69,7 @@ QUICK_IDS = {'mute': 'sound.mute', 'volume': 'sound.volume', 'output': 'sound.ou
              'restart': 'game.restart', 'close': 'game.close'}
 SHEET_NAMES = {'sheet.launch': 'Play from Game Options', 'sheet.mode': 'Install Options',
                'sheet.install': 'Install Game', 'sheet.remove-cached': 'Uninstall Game', 'sheet.autoplay': 'When Ready',
-               'sheet.favorite': 'Favorite', 'sheet.collect': 'Collections',
+               'sheet.favorite': 'Favorite', 'sheet.gamedata': 'Game Data', 'sheet.collect': 'Collections',
                'sheet.forget-recent': 'Remove from Recently Played', 'sheet.download-card': 'Download Card',
                'sheet.reset-edits': 'Undo Edits', 'sheet.card-match': 'Use Card', 'sheet.parental': 'Parental Controls', 'sheet.edit': 'Edit Details'}
 SHEET_CHANGES = ('sheet.remove-cached', 'sheet.autoplay', 'sheet.reset-edits')

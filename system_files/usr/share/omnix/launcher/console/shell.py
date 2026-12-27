@@ -450,6 +450,7 @@ class Shell(SoundPages, DisplayPages, NetworkPages, ControllerPages, ConsolePage
 
     def open_details(self, system, game, parent=None):
         self.subject = (system, game)
+        self.refresh_facts(system, game)
         self.details_parent = parent or (self.page if self.page in dict(TABS) else 'home')
         self.detail_button = self.after_missing() if self.availability(system, game)[0] == 'missing' else 0
         self.go('details')

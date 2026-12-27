@@ -26,7 +26,13 @@ NAMES = {'gb': 'Game Boy', 'gbc': 'Game Boy Color', 'gba': 'Game Boy Advance', '
 def sfo(path):
     """Fields of a PlayStation PARAM.SFO file (PS3/PS4/PS5/PSP/Vita saves)."""
     try:
-        d = Path(path).read_bytes()
+        return sfo_fields(Path(path).read_bytes())
+    except OSError:
+        return {}
+
+
+def sfo_fields(d):
+    try:
         if d[:4] != b'\0PSF':
             return {}
         keys, data, count = struct.unpack_from('<III', d, 8)
@@ -37,7 +43,7 @@ def sfo(path):
             raw = d[data + doff:data + doff + length]
             out[key] = struct.unpack('<I', raw[:4])[0] if fmt == 0x0404 else raw.rstrip(b'\0').decode('utf-8', 'replace')
         return out
-    except (OSError, ValueError, struct.error, IndexError):
+    except (ValueError, struct.error, IndexError):
         return {}
 
 

@@ -34,6 +34,7 @@ from controller_menu import ControllerMenu
 from controller_adapters import adapter_for
 from controller_runtime import recover_orphaned_settings
 import nintendo
+import gameconfig
 from gamedata import GameData
 from handover import Handover
 from console_preferences import console_preferences, effective_bindings, load_preferences, title_bindings
@@ -58,7 +59,7 @@ class Console(Gtk.Application):
         self.splash=Splash(self)
         self.window=None;self.hud=self.hud_area=None;self.hud_on=False;self.groups={};self.keys=[];self.system='psx';self.pos=0;self.overlay=None;self.cursor=0
         self.working=False;self.rescan_pending=False;self.notice='';self.notice_id=0;self.external=None
-        self.gamedata=GameData(owner=True);self.storage=LibraryStorage();self.transfers=Transfers(self.storage,self.job_done)
+        self.gamedata=GameData(owner=True);self.gamedata.load();self.storage=LibraryStorage();self.transfers=Transfers(self.storage,self.job_done)
         self.cards=CardStore()
         self.card_downloads=CardDownloads(self.cards,GLib.idle_add,self.cards_changed,self.cards_finished,
                                           lambda:self.shell.sys.prefs.get('steam_cards',True) is True)
@@ -697,6 +698,7 @@ class Console(Gtk.Application):
         try:
             working=None
             adapter=None
+            config,configs={},[]
             options_env={}
             if saved and saved[1].get('native'):
                 kind,rec=saved;root=self.storage.root/kind/key;native=rec['native']
@@ -717,9 +719,12 @@ class Console(Gtk.Application):
                 backend=compatible_backend(system,game['path'],game['backend'])
                 cmd=[str(TOOLS/'play'),backend,str(path)]
                 adapter=adapter_for(system,backend)
-                values=console_preferences(system)
                 definition=self.definitions.get(system)
                 kind='core' if backend.startswith('retrodeck-core-') else definition.kind if definition else ''
+                config,configs=self.shell.config_for(key,system,backend,kind)
+                values=gameconfig.merge(console_preferences(system),config,backend,kind)
+                if config:
+                    options_env.update(config.get('env',{}));options_env[gameconfig.VARIABLE]=json.dumps(config)
                 tuning=(effective_bindings(values,key) or title_bindings(values,key) is not None
                         or values.get('deadzone') or values.get('stick_dpad') is not None)
                 if tuning and not adapter and kind=='core':
@@ -749,7 +754,7 @@ class Console(Gtk.Application):
             if 'OMNIX_EMULATOR' not in options_env: memory.first_to_go(proc.pid)  # controller_runtime does it for its emulator, and stays to put the settings back
             run=dict(units=self.shell.profiles.values(self.shell.profiles.current)['units'],key=key,system=system,path=source,game=game,process=proc,baseline=baseline,window=None,closing=False,started=time.monotonic(),bridge=any(str(c).endswith('controller_runtime.py') for c in cmd))
             run.update(id=self.runs,gate=gate if run['bridge'] else None,wrapped=bool(prefix),identity=identity(proc.pid))
-            run.update(memory=watch,without=tuple(without),began=time.time())
+            run.update(memory=watch,without=tuple(without),began=time.time(),configs=configs)
             try: self.favorites.played(key)
             except OSError as error: print('Could not record play history:',error,file=sys.stderr,flush=True)
             try: self.shell.session_begins(run,game.get('backend',''))
@@ -923,6 +928,7 @@ class Console(Gtk.Application):
             if game and not game.get('spec',{}).get('steam'):
                 fav=self.favorites.has(system,game)
                 choices.append(('Remove from Favorites' if fav else 'Add to Favorites','','favorite'))
+            if self.shell.developer and not game.get('spec'): choices.append(('Game Data','','gamedata'))
             choices.append(('Collections',self.shell.collected(system,game),'collect'))
             choices.append(('Unhide Title' if self.collections.is_hidden(system,game) else 'Hide Title','','hide'))
             if self.properties_parent=='favorites' and self.favorites.sort=='manual':
@@ -961,7 +967,7 @@ class Console(Gtk.Application):
         return [(MODES[m][0],'','mode-'+m,MODES[m][1]) for m in self.shell.install_ways(system,game)]
 
     # What a choice on a game's sheet does: opens something (an arrow), or acts (a button with that word).
-    OPENS=('collect','fav-move','parental','activity','card-details','edit-meta','choose-card','search-card','pad-map','steam-storage')
+    OPENS=('gamedata','collect','fav-move','parental','activity','card-details','edit-meta','choose-card','search-card','pad-map','steam-storage')
     VERBS={'launch':'Play','mode-install':'Install','mode-stream':'Play','mode-share':'Play','install':'Install','cancel':'Cancel','remove-cached':'Uninstall',
            'autoplay':'Change','favorite':'Change','hide':'Change','forget-recent':'Remove','download-card':'Download','reset-edits':'Undo'}
     CHANGES=('remove-cached','autoplay','reset-edits')
@@ -1056,6 +1062,7 @@ class Console(Gtk.Application):
             elif choice=='remove-cached':
                 if self.running and self.running['key']==key: self.message('Close this game first.')
                 else: self.transfers.start(system,game,'remove')
+            elif choice=='gamedata': self.shell.open_title_data(system,game)
             elif choice=='pad-map': self.shell.game_mapping(system,game)
             elif choice=='parental': self.shell.open_title_rules(system,game)
             elif choice=='autoplay':

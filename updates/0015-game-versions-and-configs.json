@@ -1,0 +1,35 @@
+{
+ "id": 15,
+ "track": "features",
+ "title": "Game Versions and Configs",
+ "notes": [
+  "Session Logs name the serial, patch and configs of a session.",
+  "Game Data shows the serial, version and patches of a game.",
+  "Game configs: settings for a game, by version, patch and controller."
+ ],
+ "upgrade": [
+  "Session Logs name the serial, patch and configs of a session."
+ ],
+ "feature": [
+  "Game Data shows the serial, version and patches of a game.",
+  "Game configs: settings for a game, by version, patch and controller."
+ ],
+ "date": "2026-12-27",
+ "needs": [
+  1,
+  14
+ ],
+ "files": {
+  "console/README.md": "7673b18189975f7a6a3bdccfa6b4c87970b7a0bddb01720d99bdee3918f95690",
+  "console/console.py": "647f902b1df5ef88635b7fd4a8bec4192483055eff910888fa84bf1b8ffcda96",
+  "console/controller_runtime.py": "494f062c4c64c1293de6bf5a788e427354553a1e3b930fe2fd9501a284885045",
+  "console/developer.py": "48a5bd3abeb56a201421e5f198a73bab3458cd8db80f85d333b82d945b657e50",
+  "console/gameconfig.py": "d45defa5ed43f9485f756447d9ba8a36e1d15a06c134488342a3732a35f48e73",
+  "console/gamedata.py": "1d2a3321b95c5b2e6e88d841e11ad95b8130b267bccaa0c94ac2bc5ec3ded8e4",
+  "console/gamefacts.py": "c2ea80ef21e73b9636bd690ea43e51b6f017e6c6be45bdc22f9a2357771a79d6",
+  "console/pages.py": "1e8a526852e747bac60cd8c1e3c92c2c854494bcc335e99b4a7af0ac05227711",
+  "console/saves.py": "9f9918dcb19ad1a719d9e8334f53c2f86e73707aef3a4ac059ead0dd97e65337",
+  "console/shell.py": "947ef6de6b4d323731f6f687e74833abfdc3faa231a8167906069971fdb3765d"
+ },
+ "live": true
+}

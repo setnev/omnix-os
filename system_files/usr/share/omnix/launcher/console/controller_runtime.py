@@ -12,6 +12,7 @@ import threading
 import time
 
 from controller_adapters import ADAPTERS
+import gameconfig
 from console_preferences import console_preferences, effective_bindings, title_bindings
 from controller_bridge import ControllerBridge, short_turns
 from controller_config import ConfigLease
@@ -138,13 +139,13 @@ def launch(system, backend, command):
         signal.signal(signal.SIGTERM, lambda *_: done.set())
         signal.signal(signal.SIGINT, lambda *_: done.set())
         saved = load_assignments().get(system, {})
-        preferences = console_preferences(system)
+        emulator = os.environ.get('OMNIX_EMULATOR', backend)
+        kind = os.environ.get('OMNIX_EMULATOR_KIND', '')
+        preferences = gameconfig.merge(console_preferences(system), gameconfig.from_environment(os.environ), emulator, kind)
         display = preferences.get('display')
         if display not in ('fullscreen','windowed'):
             display = 'default'
         volume = preferences.get('volume')
-        emulator = os.environ.get('OMNIX_EMULATOR', backend)
-        kind = os.environ.get('OMNIX_EMULATOR_KIND', '')
         graphics = graphics_values(preferences, emulator, kind)
         key = os.environ.get('OMNIX_TITLE_ID')
         game_override = title_bindings(preferences, key) is not None
