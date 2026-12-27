@@ -52,9 +52,9 @@ def words(key, value=None):
 
 
 def step(prefs, key, by):
-    """One step further in what can be chosen."""
+    """One step further in what can be chosen; after the last comes the first."""
     choices = ALL[key][1]
-    keep(prefs, key, choices[max(0, min(len(choices) - 1, choices.index(now[key]) + by))])
+    keep(prefs, key, choices[(choices.index(now[key]) + by) % len(choices)])
 
 
 def keep(prefs, key, value):

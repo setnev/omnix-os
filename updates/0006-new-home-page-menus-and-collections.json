@@ -1,0 +1,39 @@
+{
+ "id": 6,
+ "track": "features",
+ "title": "New Home, page menus and collections",
+ "notes": [
+  "Home starts with Recently Played as a carousel and Favorites below it. The shoulder buttons turn the carousel.",
+  "The Options button opens a menu for the page you are on. The shoulder buttons no longer change pages.",
+  "Make your own collections and add them to Home.",
+  "Games are Installed or Not Installed: Install, Play While Installing or Play Without Installing.",
+  "Home rows start again with Recently Played, Favorites and Collections. Show the others under Home ribbons."
+ ],
+ "date": "2026-12-27",
+ "needs": [
+  1,
+  3
+ ],
+ "files": {
+  "console/README.md": "c21411458b12c48df2916b9663991f5db976d99f1d8a850b53908f87dcaf4ff1",
+  "console/console.py": "995e4ba69365570fde060c44f8534e52062ba6c9439c1917ac30eae6a79b8943",
+  "console/control_center.py": "0fd02a43b135bd097d18a8ef5b37584a96c3b2b479b84b5f143af3eb44d74c27",
+  "console/control_paint.py": "414e699b2f4dfb31feb10ad8fa2ca53184267800e920a272ad729df3377e3fdb",
+  "console/finder.py": "2e0f35264b31a8dcb25a8f7847b67b08b6198d9478b106e789ba23dc10bde036",
+  "console/guide.py": "4cb975995211ec71fb74c8058cdaa5855bd172f69908b70660a6cec98a750766",
+  "console/library_prefs.py": "3ed11b1475fae75377da6b176479ff59aef2c42cdd21628bdd15e02396b3ccd0",
+  "console/library_screens.py": "6dd0274d1ac109a1697e153d60703dadecf703275e5305bd4afcba4d863b981d",
+  "console/page_menus.py": "9688f6456226648e0d8ca0d850c28c12b785ab0539c6bbb01e5eabba5bbe695b",
+  "console/parental.py": "4a37a78bf22cfdd83396b8235a500362cd686b97fbef6b61e76d9eb8faef7d29",
+  "console/people_pages.py": "d3069c60cab85816d1577190815c5c6710ab200c288668cc37cf7ad6db9b8e8f",
+  "console/prepare.py": "a939476e784ba9bb9a40af5918e37e32707867277d293afa108a2303fa004db7",
+  "console/screen.py": "4945a3b8fbf9bda95790b522e3ea6c3b47b3717a4e200eeff0fba5e417c5220c",
+  "console/shell.py": "4432923e9d3b195bb81fdd9b516c72968f8602157ebdf9a15a4cea19473150d6",
+  "console/shell_data.py": "6104a7f975fb96d5770cb39965c2ba2b31ff4d3b90905a0fb128f79d4067fd23",
+  "console/shell_paint.py": "cd5ac7ba61aa522715fe80db4b7f6f656e2ad03f3897af1cd8c2cba2086e92ef",
+  "console/storage.py": "6a4213d4ffe8cd68da5a4d41dd355c80d870afa982b7944d4729d5c5a7259dbc",
+  "console/theme.py": "3232b0f53424d1edb1ea5db3c25c3c862eccbec99086492afbac84d93521abc0",
+  "console/timing.py": "68648e4589e202ed7c417ace88c94589d1a2ce7531d376cd25fbbb2be3c7d7cf",
+  "console/transfers.py": "4394bc0fc07719a5482ad3f1b43fabd7653bd9a69f7b1ca8997842a177108abb"
+ }
+}

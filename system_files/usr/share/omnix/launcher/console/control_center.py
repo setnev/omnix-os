@@ -84,12 +84,7 @@ class ControlCenter:
         self.from_overview = True
 
     def overview_action(self, action):
-        if action in ('previous', 'next'):
-            self.cat = 0 if action == 'next' else sum(len(keys) for *_, keys in GROUPS) - 1
-            self.set_row = 0
-            self.set_focus = 'cats'
-            self.load_category()
-        elif action == 'back':
+        if action == 'back':
             self.go('home')
         elif self.set_focus == 'cats':  # on the word Overview, in the list at the left
             if action == 'up':
@@ -230,7 +225,7 @@ class ControlCenter:
         busy = self.transfers_label()
         copying = busy != 'Nothing running'
         return [('controllers', 'Game', game or 'None open', 'Save and close it before you switch off' if game else 'Nothing to save first', not game),
-                ('activity', 'Downloads', busy, 'Let them finish before you switch off' if copying else 'Nothing is being copied', not copying),
+                ('activity', 'Downloads', busy, 'Let them finish before you switch off' if copying else 'Nothing is being installed', not copying),
                 ('time', 'On since the last start', on, 'An update is installed at the next restart' if u['staged'] else 'No update is waiting for a restart', True)]
 
     def given_name(self, d):

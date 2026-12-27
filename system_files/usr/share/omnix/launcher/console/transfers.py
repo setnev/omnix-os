@@ -40,9 +40,9 @@ class Transfers:
                 def progress(phase,n,total): job.progress=(phase,n,total)
                 if job.stop.is_set(): raise InterruptedError('Cancelled')
                 if action=='clear':
-                    progress('Removing from Cached Games',0,0);self.storage.clear(key);path=None
+                    progress('Uninstalling',0,0);self.storage.clear(key);path=None
                 elif action=='remove':
-                    progress('Removing from Cached Games',0,0);self.storage.remove(key);path=None
+                    progress('Uninstalling',0,0);self.storage.remove(key);path=None
                 else:
                     progress('Checking game files',0,0)
                     path=self.storage.acquire(system,game,action=='install',progress,job.stop)
@@ -54,8 +54,7 @@ class Transfers:
 
     def finish(self,key,job,path,error):
         job.error=error;job.done=True
-        job.progress=({'install':'Kept in Cached Games','clear':'Removed from Cached Games','remove':'Removed from Cached Games',
-                       'cache':'Copied to Cached Games'}.get(job.action,'Ready to play'),0,0)
+        job.progress=({'install':'Installed','cache':'Installed','clear':'Uninstalled','remove':'Uninstalled'}.get(job.action,'Ready to play'),0,0)
         self.on_complete(key,job,path)
 
     def active(self,key):

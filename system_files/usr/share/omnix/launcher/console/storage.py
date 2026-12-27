@@ -180,14 +180,14 @@ class Media:
                 with path.open('rb') as src,out.open('xb') as dst:
                     while block:=src.read(2*MIB):
                         if cancel.is_set(): raise InterruptedError('Transfer cancelled.')
-                        dst.write(block);done+=len(block);progress('Copying',done,self.total)
+                        dst.write(block);done+=len(block);progress('Installing',done,self.total)
                 if out.stat().st_size!=st.st_size: raise OSError(f'Incomplete copy of {path.name}')
             after=path.stat()
             if (after.st_size,after.st_mtime_ns)!=(st.st_size,st.st_mtime_ns): raise OSError(f'{path.name} changed during the transfer. Try again.')
             shutil.copystat(path,out)
             if self.system in {'dos', 'pc'}:
                 out.chmod(stat.S_IMODE(st.st_mode) | stat.S_IWUSR)
-        progress('Copied',done,self.total)
+        progress('Installed',done,self.total)
         return destination/self.entry.relative_to(self.base)
 
 def native_media(spec,mounts):
@@ -267,7 +267,7 @@ class LibraryStorage:
                     current=(kind,rec)
                     with self.mutex: self.entries[key]=current
                     break
-                if kind=='Cache': raise ValueError('The Cached Games copy is incomplete. Remove it from Cached Games and try again.')
+                if kind=='Cache': raise ValueError('The installed copy is incomplete. Uninstall the game and try again.')
                 raise ValueError('Game files are missing from the permanent installation in '+str(root))
             if current:
                 if not rec.get('native') and requires_extraction(system,path):
@@ -312,7 +312,7 @@ class LibraryStorage:
                 return prepare(system,entry,cancel=cancel,progress=progress)
             kind='Installed' if install else 'Cache'
             out=self.root/kind;out.mkdir(parents=True,exist_ok=True)
-            if plan and shutil.disk_usage(out).free < plan.total+64*MIB: raise ValueError(f'This title needs {human_size(plan.total)} of free space in Cached Games.')
+            if plan and shutil.disk_usage(out).free < plan.total+64*MIB: raise ValueError(f'This title needs {human_size(plan.total)} of free space on this console.')
             # The temporary and final directories share a filesystem. Interrupted
             # transfers never publish a partial title, and retries reclaim their stage.
             stage=out/('.partial-'+key)

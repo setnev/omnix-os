@@ -13,15 +13,35 @@ Every button has one name, the same on each page (`gamepad.NAMES`). The bar at t
 | Options | − | View | Create or Share | − |
 | Quick Menu | + or R4 | Menu | Options | + |
 | Apps | Heart or L4 | Xbox | PS | Home |
-| Tabs | LB / RB | LB / RB | L1 / R1 | L / R |
+| Next game on Home, console in the Library | LB / RB | LB / RB | L1 / R1 | L / R |
 
 The other two face buttons only type: delete and space on the on-screen keyboard. L4 and R4 can be given something else under Control Center › Controllers.
 
-The tabs are Home, Library, Collections and Consoles. Right of them are search, downloads, the Control Center and the picture of who is playing, which opens their profile. **Apps** opens the side menu with search, the programs, Switch user, Sleep, Restart and Shut down. Hold it to return home. The **Quick Menu** has sound, performance and the running game. Hold the two small menu buttons together to leave Steam or exit a supported emulator. Steam also has its own controller menus.
+The tabs are Home, Favorites, Consoles, Collections and Library: press Up to get to them. The shoulder buttons do not change the page. They turn the carousel on Home, change the console in the Library, and change the tab in the in-game Guide and in Search. Right of the tabs are search, downloads, the Control Center and the picture of who is playing, which opens their profile. **Apps** opens the side menu with search, the programs, Switch user, Sleep, Restart and Shut down. Hold it to return home. The **Quick Menu** has sound, performance and the running game. Hold the two small menu buttons together to leave Steam or exit a supported emulator. Steam also has its own controller menus.
+
+### The page menu
+
+The Options button opens a small menu over the page (`page_menus.py`). It shows the same rows as the Control Center, and Back closes it.
+
+| Page | Its menu |
+|---|---|
+| Home | Remove from Recently Played, add to or remove from Favorites, Home ribbons, Game info, Parental controls |
+| Favorites | Remove, move in the list, sort, layout, and the options of the game |
+| Consoles | The settings of the console, as in the Control Center |
+| Collections | New collection, add to Home, choose games, rename, delete |
+| Library | Search, show, genre, sort, and collections and favorites for the game |
+
+### Home
+
+Home starts with the carousel of **Recently Played** and the **Favorites** below it; both fit on the screen at every text and cover size. **Home ribbons** in the page menu shows and orders the others: collections, consoles, installed games and recently added games.
+
+### Collections
+
+People can make their own collections (`collections.json` in their profile) next to those that fill themselves. **Add to Home** puts a collection in the Collections ribbon.
 
 ### Console pictures
 
-Each console's picture is its photo on a generated stage (`scenes.py`): a background that suits the console, in its colour, with light, reflection and shadow. Consoles › Options › Picture and details changes the photo, the background and the colour.
+Each console's picture is its photo on a generated stage (`scenes.py`): a background that suits the console, in its colour, with light, reflection and shadow. Consoles › Options › Tile and details changes the photo, the background and the colour.
 
 ### PS5 controller firmware
 
@@ -42,7 +62,7 @@ digest in Omnix before installation. No controller firmware is bundled with Omni
 
 Omnix maps connected controllers automatically when you launch a game. The controller you last used in Omnix becomes Player 1. The other connected controllers fill the original console’s available slots. The **Controller map** on each console’s home screen shows the default buttons and opens a full layout with labels for the current controller.
 
-To set a fixed order, open Consoles, choose the console’s **Options → Console settings** and select its controller entry. Pick a controller for each slot, or select **Assign in order** and press both shoulder buttons on each controller in sequence before saving. To leave a gap, assign the later player directly. Saved assignments apply the next time a game opens. Use **Use automatic order** to return to the default.
+To set a fixed order, open Consoles, choose the console’s **Options** and select its controller entry. Pick a controller for each slot, or select **Assign in order** and press both shoulder buttons on each controller in sequence before saving. To leave a gap, assign the later player directly. Saved assignments apply the next time a game opens. Use **Use automatic order** to return to the default.
 
 A disconnected controller keeps its slot and can reconnect during play. Omnix passes standard buttons, sticks and triggers in assigned slots. **Use emulator controls** restores the emulator’s own setup for accessories that need motion, touch or rumble support.
 
@@ -100,7 +120,7 @@ For a batch, open **Control Center → Games → Game cards**. Choose the curren
 
 Open **Favorites** from the top navigation. To add or remove a game, select it, press Options and choose **Add to favorites** or **Remove from favorites**. Favorite games show a star on their cover.
 
-**Layout** and **Sort** are above the list: press Up. The layouts are cover strip, grid, list and grouped by console. The orders are name, console, recently played, most played, date added and manual order. With manual order, **Options → Move in the list** moves a game.
+**Layout** and **Sort by** are in the page menu. The layouts are cover strip, grid, list and grouped by console. The orders are name, console, recently played, most played, date added and manual order. **Move in the list** in the same menu moves a game and starts your own order.
 
 Omnix keeps a play history for recently and most played from this version on. Favorites, the layout, the sort and the history are stored in `~/.config/omnix` (`favorites.json`, `history.json`).
 
@@ -110,21 +130,17 @@ mount and automount units, and only ever mounts read-only. Its settings are in `
 `/etc/omnix/drive-keys`. While a drive is gone its games stay listed (`offline` in the index), and Omnix looks every 30 seconds whether it
 is back. Tests: `python3 test/drivehelper.py` and `test/run.sh drivepages`.
 
-## Network share games and the Local Disk
+## Installing games
 
-The **Local Disk** is the console's own drive. Games stored there start without the network share.
+A game on the console is **Installed** and has **Play**. A game that is only on a network drive is **Not Installed** and has three buttons:
 
-A game that is only on the network share can start three ways:
+- **Install**: copies it to the console. You can keep browsing.
+- **Play While Installing**: starts it from the drive and installs it at the same time.
+- **Play Without Installing**: starts it from the drive; nothing is copied.
 
-- **Play from share**: runs from the share; nothing is copied.
-- **Copy then play**: copies the game to the Local Disk, then starts it.
-- **Play while copying**: starts it from the share and copies it to the Local Disk at the same time, so the next start is local.
+The last two first say that installing is recommended, because running a game this way can make some games unstable, and offer **Install** or **Play Anyway**. Compressed games that have to be unpacked can only be installed. Uninstalling never touches the original on the drive. Steam manages its own installations through **Manage in Steam**.
 
-**Settings → Share games** sets what **Play** does for every share game. It starts as **Ask each time**. When Play asks, it then offers to keep that choice for this game or for all share games. A game's options list the three ways for a single launch, and **Default launch** sets the game's own default: the console default, ask each time, or one of the three ways. Choices are stored in `~/.config/omnix/launch.json`. Compressed games that have to be unpacked first always copy to the Local Disk.
-
-Copies live in `~/Emulation/Omnix/Cache` (temporary) and `~/Emulation/Omnix/Installed` (permanent). A game's options show where it is and offer **Copy to Local Disk** or **Keep permanently**, **Make temporary**, **Remove from Local Disk**, cancelling a copy, and whether a copy started by Play should play when it finishes. Removing a game from the Local Disk never touches the original on the share. Steam manages its own installations through **Manage in Steam**.
-
-**Control Center → Storage → Cached Games** lists every game stored on the console with its size, how it is kept and when it was last played, plus the drive's free space. Select opens a game's actions (play, keep permanently or make temporary, remove, game options). Options selects several games at once to remove them after a confirmation.
+Installed games are in `~/Emulation/Omnix/Installed`; `~/Emulation/Omnix/Cache` holds temporary copies made by earlier versions. **Control Center → Storage** lists them with their size, when they were last played and the free space.
 
 ## System settings
 
@@ -140,7 +156,7 @@ The launcher starts automatically in the KDE session. Its installed files are in
 
 ## User profiles
 
-Up to 12 people, each with their own favorites, play history, theme, avatar, launch choices, player order, button mappings
+Up to 12 people, each with their own favorites, play history, theme, avatar, collections, player order, button mappings
 and controller feel. Control Center › User profiles manages them; the avatar in the top bar opens the profile in use, and Switch user in Apps switches.
 
 - **Files.** The first person uses `~/.config/omnix` itself, the others `~/.config/omnix/users/<id>`. `people.json` is the list

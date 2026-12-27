@@ -12,16 +12,16 @@ KEYWORDS = {
     'bluetooth': 'wireless pair pairing headset playstation ps5 dualsense',
     'controllers': 'gamepad joystick pad buttons remap mapping players 8bitdo playstation ps5 dualsense sony leave exit quit hold time',
     'consoles': 'players buttons mapping emulator rom folder tile tiles pictures artwork wikipedia system profile',
-    'library': 'library games roms scan refresh artwork covers cards network share copy stream default launch mode',
+    'library': 'library games roms scan refresh artwork covers cards network share install',
     'storage': 'disk space drive free saves save data backup memory',
     'performance': 'fps frame rate overlay speed profile power saving retro modern next gen custom clock mhz boost governor memory ram safeguard',
     'time': 'clock zone date hour',
-    'personalize': 'theme themes colour color font wallpaper look style appearance',
+    'personalize': 'theme themes colour color font wallpaper look style appearance home rows ribbons',
     'power': 'sleep shutdown shut down reboot restart off',
     'security': 'pin code lock delay hold time button buttons level levels severity critical risky normal halo chaser colour protection',
     'updates': 'upgrade system version software security patches drivers experimental track channel undo',
     'system': 'about omnix ox-01 info specs hardware kernel hostname computer rename notifications popups pop-ups messages do not disturb kde',
-    'downloads': 'transfers copying progress queue'}
+    'downloads': 'transfers copying installing progress queue'}
 # Rows that only appear once their page has read the hardware; findable before that too.
 EXPECTED = {
     'display': ('Resolution and refresh rate', 'Interface scale', 'Adaptive sync', 'Brightness', 'Dim the screen', 'Turn off the screen',

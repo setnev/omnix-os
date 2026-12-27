@@ -76,10 +76,10 @@ class PeoplePages:
         self.query = Query()
         self.finder = self.subject = self.saves = None
         self.word_lists, self.button_cache = {}, (0, [])
-        self.lib_cursor = self.menu_cursor = self.lib_bar = 0
+        self.lib_cursor = self.menu_cursor = 0
         self.lib_focus = 'grid'
-        self.lib_cache = self.lib_keep = self.hero_game = None
-        self.shelf, self.cols, self.focus, self.hero_col = 0, {}, 'hero', 0
+        self.lib_cache = self.lib_keep = self.mini = self.collecting = None
+        self.shelf, self.cols, self.coll_cursor, self.lib_parent, self.lib_group = 0, {}, 0, 'home', ''
         self.drawers.clear()
         self.ui.update_groups()
 
@@ -145,12 +145,11 @@ class PeoplePages:
         self.quiet()
         self.clear_stack()
         start = self.theme['start']
-        self.focus, self.hero_col, self.hero_game, self.shelf, self.cols = 'hero', 0, None, 0, {}
+        self.shelf, self.cols = 0, {}
         if start == 'library':
-            self.open_library()
+            self.top_library()
         elif start == 'favorites':
-            self.go('home')
-            ui.menu('favorites')
+            self.go('favorites')
         else:
             self.go('home')
         if not first or len(self.people.list) > 1:

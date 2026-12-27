@@ -8,7 +8,6 @@ import gi
 gi.require_version('Gtk','3.0')
 gi.require_version('PangoCairo','1.0')
 from gi.repository import Gdk, GdkPixbuf, GLib, Pango, PangoCairo
-from library_screens import paint_favorites
 import shell_paint
 from shell import PAGES as SHELL_PAGES
 
@@ -196,7 +195,7 @@ class Screen:
         if ui.notice and ui.overlay!='textentry':
             w=min(700,shell_paint.measure(self,ui.notice,16,True)+40)
             # left when a panel is open on the right, so that it never covers its controls
-            x=52 if ui.overlay in ('quick','guide','pick','properties','launch-mode','launch-default','launch-default-title','card-details','card-matches','edit-meta','activity') else 1228-w
+            x=52 if ui.overlay in ('quick','guide','pick',*ui.SHEETS) or ui.overlay=='sysset' and ui.shell.mini else 1228-w
             self.box(x,612,w,48,16,shell_paint.PANEL);self.box(x,612,5,48,2,shell_paint.ACCENT)
             self.text(ui.notice,x+20,626,w-30,16,True,shell_paint.WHITE)
         return False
@@ -223,8 +222,5 @@ class Screen:
         self.c=c;c.translate(*self.origin);c.scale(self.scale,self.scale)
 
     def overlay(self):
-        """What is neither a shell page nor a drawer: Favorites and a game's sheets."""
-        ui=self.ui;kind=ui.overlay
-        if kind=='favorites':
-            self.hits=[];paint_favorites(self)
-        else: shell_paint.paint_sheet(self)
+        """What is neither a shell page nor a drawer: a game's sheets."""
+        shell_paint.paint_sheet(self)

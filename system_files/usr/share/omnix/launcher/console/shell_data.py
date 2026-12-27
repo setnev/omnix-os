@@ -6,13 +6,14 @@ import time
 from pathlib import Path
 
 # Whether a game can start, in the same words on every page.
-OFFLINE, NEEDS, GONE = 'Available offline', 'Needs the network share', 'Network share not connected'
+OFFLINE, NEEDS, GONE = 'Installed', 'Not Installed', 'Network share not connected'
 SHOW = {'all': 'All games', 'local': OFFLINE, 'share': NEEDS,
         'favorites': 'Favorites', 'unplayed': 'Not played yet', 'played': 'Played'}
 SORT = {'name': 'Name', 'recent': 'Recently played', 'most': 'Most played', 'time': 'Play time',
         'year': 'Release year', 'console': 'Console', 'added': 'Recently added'}
 ALL = '*'
-SHELF_TITLES = {'Recently played': 'Jump back in', 'Consoles': 'Browse by console', 'Cached games': OFFLINE}
+SHELF_TITLES = {'Recently played': 'Recently Played', 'Consoles': 'Browse by console', 'Cached games': OFFLINE}
+STARTER = 'Jump in: '  # in place of Recently Played until something has been played
 
 
 def versions(paths):
@@ -50,6 +51,7 @@ class Query:
         self.show = 'all'
         self.genre = None
         self.sort = 'name'
+        self.collection = None  # the id of a collection somebody made
 
     def active(self):
         return [label for label in (
@@ -61,6 +63,7 @@ class Query:
         self.text = ''
         self.show = 'all'
         self.genre = None
+        self.collection = None
 
 
 def _words(text):
@@ -124,12 +127,12 @@ class Catalog:
         return [(console, game) for game in group.get('games', [])]
 
 
-def library(catalog, groups, query, favorites, history, local, console_name):
-    """[(system, game)] for the Library page."""
+def library(catalog, groups, query, favorites, history, local, console_name, members=None):
+    """[(system, game)] for the Library page. members: {(system, path)} of the collection that is open."""
     words = _words(query.text)
     rows = []
     for system, game in catalog.games(query.console, groups):
-        if not matches(game, words):
+        if not matches(game, words) or members is not None and (system, game['path']) not in members:
             continue
         if query.genre and game.get('genre') != query.genre:
             continue
@@ -172,8 +175,8 @@ def genres(catalog, groups, console):
     return sorted(counts, key=lambda g: (-counts[g], g.casefold()))
 
 
-def shelves(catalog, groups, history, favorites_items, local_keys, console_keys, console_name, limit=18):
-    """Home's shelves: [(title, [item])] where an item is ('game', system, game) or ('console', key)."""
+def shelves(catalog, groups, history, favorites_items, local_keys, console_keys, console_name, limit=18, pinned=()):
+    """Home's shelves: [(title, [item])] where an item is ('game', system, game), ('console', key) or ('collection', id)."""
     out = []
     recent = sorted(((row.get('last', 0), key) for key, row in history.items()
                      if key in catalog.by_key and row.get('last') and not row.get('hidden')), reverse=True)
@@ -191,11 +194,13 @@ def shelves(catalog, groups, history, favorites_items, local_keys, console_keys,
     consoles = [('console', key) for key in console_keys if groups.get(key, {}).get('games')]
     if consoles:
         out.insert(1 if recent else 0, ('Consoles', consoles))
-    if not recent and not favorites:
+    if pinned:
+        out.append(('Collections', [('collection', name) for name in pinned]))
+    if not recent:
         # Nothing played yet: offer something to start with.
         first = next((key for key in console_keys if groups.get(key, {}).get('games')), None)
         if first:
-            out.insert(0, ('Jump in: ' + console_name(first),
+            out.insert(0, (STARTER + console_name(first),
                            [('game', first, game) for game in groups[first]['games'][:limit]]))
     return out
 

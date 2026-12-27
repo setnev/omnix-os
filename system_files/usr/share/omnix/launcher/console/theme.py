@@ -37,11 +37,12 @@ DEFAULT = {
     'animations': True,
     'hero': 'full',
     'start': 'home',
-    'shelves': {'Recently played': True, 'Favorites': True, 'Cached games': True, 'Recently added': True,
-                'Consoles': True},
+    'shelves': {'Recently played': True, 'Favorites': True, 'Collections': True, 'Consoles': False, 'Cached games': False,
+                'Recently added': False},  # Collections only shows once some have been added to it
     'shelf_order': [],  # as chosen; empty: SHELF_ORDER
+    'home': 2,  # the Home these rows were chosen for
 }
-SHELF_ORDER = ['Recently played', 'Consoles', 'Favorites', 'Cached games', 'Recently added']
+SHELF_ORDER = ['Recently played', 'Favorites', 'Collections', 'Consoles', 'Cached games', 'Recently added']  # the first one stays first
 
 # The two OMNIX themes use the brand colours (brand.py). The first one is what a new console starts with.
 STANDARD = 'Omnix Dark'
@@ -144,6 +145,11 @@ def safe_name(name):
     return re.sub(r'[^\w\- ]+', '', name).strip()[:40] or 'Theme'
 
 
+def fresh_home(data):
+    """Rows chosen for an earlier Home are left behind: it starts with Recently Played and Favorites."""
+    return data if data.get('home') == DEFAULT['home'] else {k: v for k, v in data.items() if k not in ('shelves', 'shelf_order', 'home')}
+
+
 class Theme:
     def __init__(self):
         self.version = 0
@@ -155,6 +161,7 @@ class Theme:
         try:
             saved = json.loads(current_file().read_text())
             if isinstance(saved, dict):
+                saved = fresh_home(saved)
                 self.data.update({k: v for k, v in saved.items() if k in DEFAULT})
                 self.data['shelves'] = {**DEFAULT['shelves'], **(saved.get('shelves') or {})}
                 if self.data['focus'] == OLD_FOCUS.get(self.data['name']):
@@ -167,14 +174,14 @@ class Theme:
         return self.data.get(key, DEFAULT.get(key))
 
     def shelf_order(self):
-        chosen = [s for s in dict.fromkeys(self['shelf_order'] or ()) if s in SHELF_ORDER]
-        return chosen + [s for s in SHELF_ORDER if s not in chosen]
+        chosen = [s for s in dict.fromkeys(self['shelf_order'] or ()) if s in SHELF_ORDER[1:]]
+        return SHELF_ORDER[:1] + chosen + [s for s in SHELF_ORDER[1:] if s not in chosen]
 
     def move_shelf(self, shelf, step):
         """One place up or down; True when it moved."""
         order = self.shelf_order()
         i = order.index(shelf)
-        if not 0 <= i + step < len(order):
+        if not i or not 1 <= i + step < len(order):
             return False
         order.insert(i + step, order.pop(i))
         self.set('shelf_order', order)
@@ -232,7 +239,7 @@ class Theme:
         self.save()
 
     def apply_file(self, path):
-        data = json.loads(Path(path).read_text())
+        data = fresh_home(json.loads(Path(path).read_text()))
         base = preset(STANDARD)
         base.update({k: v for k, v in data.items() if k in DEFAULT})
         base['shelves'] = {**DEFAULT['shelves'], **(data.get('shelves') or {})}

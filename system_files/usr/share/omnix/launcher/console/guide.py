@@ -523,11 +523,11 @@ class Guide:
             s.set_volume(s.audio['volume'] + 5 * d)
             self.check_sound('volume', s.audio['volume'])
         elif ident == 'overlay':
-            s.set_perf('overlay', max(0, min(len(OVERLAY) - 1, s.prefs.get('overlay', 0) + d)))
+            s.set_perf('overlay', (s.prefs.get('overlay', 0) + d) % len(OVERLAY))
         elif ident == 'fps':
             fps = s.prefs.get('fps', 0)
             i = FPS_LIMITS.index(fps) if fps in FPS_LIMITS else 0
-            s.set_perf('fps', FPS_LIMITS[max(0, min(len(FPS_LIMITS) - 1, i + d))])
+            s.set_perf('fps', FPS_LIMITS[(i + d) % len(FPS_LIMITS)])
 
     def check_sound(self, what, wanted):
         """Read back what the sound system made of a change, a moment after the last one."""

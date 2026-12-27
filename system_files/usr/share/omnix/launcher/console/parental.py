@@ -181,15 +181,10 @@ class ParentalPages:
         self.pick(person['name'], [('Follow the rating', self.ratings.label(key), None), ('Always allow', '', 'allow'), ('Always block', '', 'block')],
                   current, lambda v: self.set_rule(person, key, v, name), detail=name, id='rule for a game')
 
-    def open_title_rules(self, system, game, parent='details'):
-        """A game's own page: its rating, and a rule for each person. Opened from its Options."""
+    def title_rules(self, system, game):
+        """The rows about one game: its rating, and a rule for each person."""
         from shell import row
         key, name = title_id(system, game), game.get('name', '')
-        if parent == 'details':
-            self.subject = (system, game)
-        self.go('sysset')
-        self.cat = self.category('people')
-        self.load_category()
 
         def rate(value):
             self.ratings.set(key, value, name)
@@ -203,7 +198,8 @@ class ParentalPages:
                 r.own[key]['rating'] if key in r.own else None, rate, detail=name, id='esrb rating'))]
             if not r.of(key) and r.other(key):
                 out.append(row('Another version is rated', NAMES[r.other(key)], 'info'))
-            out.append(row('Who may play it', '', 'header'))
+            if any(not p['admin'] for p in self.people.list):
+                out.append(row('Who may play it', '', 'header'))
             for p in self.people.list:
                 if p['admin']:
                     continue
@@ -213,6 +209,17 @@ class ParentalPages:
                 line['person'] = p
                 out.append(line)
             return out
-        self.push(name, rows)
+        return rows
+
+    def open_title_rules(self, system, game, parent='details'):
+        """A game's own page: its rating, and a rule for each person. Opened from its Options."""
+        name = game.get('name', '')
+        if parent == 'details':
+            self.subject = (system, game)
+        self.go('sysset')
+        self.cat = self.category('people')
+        self.load_category()
+
+        self.push(name, self.title_rules(system, game))
         self.stack[-1]['parent'] = parent
         self.set_focus = 'rows'

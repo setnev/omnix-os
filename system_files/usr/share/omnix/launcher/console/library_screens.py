@@ -1,5 +1,5 @@
 """The Favorites screen: layout rows for navigation and its painter (1280x720 logical)."""
-from library_prefs import LAYOUTS, SORTS, ago
+from library_prefs import SORTS, ago
 
 GRID_COLUMNS = 6
 GROUP_COLUMNS = 8
@@ -39,40 +39,27 @@ def scroll(top, row, visible):
     return top
 
 
-def favorite_bar(fav):
-    """What can be changed above the games: [(name, label, value)]."""
-    return [('layout', 'Layout', LAYOUTS[fav.layout]), ('sort', 'Sort', SORTS[fav.sort])]
-
-
 def paint_favorites(s, active=True):
     import shell_paint as P  # it imports shell, which loads after this module
     ui = s.ui
     fav, sh = ui.favorites, ui.shell
     items = ui.favorite_items()
     P.backdrop(s)
-    P.top_bar(s, 'collections')
+    P.top_bar(s, 'favorites')
     s.text('Favorites', 56, 78, 400, 26, True)
     s.text(f'{len(items):,} game' + ('' if len(items) == 1 else 's'), 68 + P.measure(s, 'Favorites', 26, True), 88, 300, 16, col=P.MUTED)
-    x = 1232
-    for i, (_, label, value) in reversed(list(enumerate(favorite_bar(fav)))):
-        on = active and ui.fav_focus == 'bar' and i == ui.fav_bar
-        w = P.measure(s, label, 14, True) + P.measure(s, value, 15, True) + 46
-        x -= w
-        s.box(x, 76, w, 38, 10, P.FOCUS if on else P.RAISED)
-        s.text(label, x + 14, 86, w, 14, True, (*P.INK[:3], .7) if on else P.MUTED)
-        s.text(value, x + 26 + P.measure(s, label, 14, True), 85, w, 15, True, P.INK if on else P.WHITE)
-        s.hit(x, 76, w, 38, ('favbar', i))
-        x -= 12
+    if items:
+        P.rtext(s, 'Sorted by ' + SORTS[fav.sort].lower(), 1228, 88, 16, False, P.MUTED)
     if active:
         P.button_bar(s, *(('accept', 'back', 'move') if ui.fav_moving else P.ALL_BUTTONS))
     if not items:
         s.text('No favorites yet', 56, 250, 1100, 30, True)
-        s.text('Select a game, press Options and choose Add to favorites.', 58, 298, 1100, 18, col=P.MUTED)
+        s.text('Press the Options button on a game anywhere and choose Add to Favorites.', 58, 298, 1100, 18, col=P.MUTED)
         return
     cur = min(ui.fav_cursor, len(items) - 1)
     rows = favorite_rows(fav.layout, [system for system, _ in items])
     top, layout = ui.fav_top, fav.layout
-    here = cur if active and ui.fav_focus == 'grid' and not sh.top_on else -1
+    here = cur if active and sh.top_on != 'favorites' else -1
 
     def card(i, x, y, size, r=12):
         game = items[i][1]

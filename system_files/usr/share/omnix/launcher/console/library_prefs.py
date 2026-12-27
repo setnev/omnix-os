@@ -1,4 +1,4 @@
-"""Launch modes for games on a network share, favorites and play history, of the person signed in."""
+"""Ways to start a game that is not installed; favorites, collections and play history of the person signed in."""
 import json
 import time
 from pathlib import Path
@@ -6,13 +6,15 @@ from pathlib import Path
 import people
 from storage import title_id
 
-# How a game that is only on the network share starts.
+# How a game that is not installed starts.
 MODES = {
-    'share': ('Play from share', 'Runs from the network share. Nothing is copied.'),
-    'copy': ('Copy then play', 'Copies it to Cached Games first, then starts it.'),
-    'stream': ('Play while copying', 'Starts from the share and copies it to Cached Games meanwhile.'),
+    'install': ('Install', 'Copies it to this console. Then it plays from here.'),
+    'stream': ('Play While Installing', 'Starts now from the network share and installs meanwhile.'),
+    'share': ('Play Without Installing', 'Runs from the network share. Nothing is copied.'),
 }
-MODE_ORDER = ('share', 'copy', 'stream')
+MODE_ORDER = ('install', 'stream', 'share')
+RISK = ('It is recommended to install this game to the system. '
+        'Running this game may cause instability and crashes for some games.')
 
 LAYOUTS = {'strip': 'Cover strip', 'grid': 'Grid', 'list': 'List', 'grouped': 'Grouped by console'}
 SORTS = {'name': 'Name', 'console': 'Console', 'recent': 'Recently played', 'most': 'Most played',
@@ -35,52 +37,61 @@ def _save(name, data):
     tmp.replace(path)
 
 
-def mode_label(mode):
-    return MODES[mode][0] if mode in MODES else 'Ask each time'
-
-
-class LaunchPrefs:
-    """The console-wide launch mode for share games and each game's own choice.
-
-    Console default: None (ask each time) or a mode. A game's value: missing (follow the console default),
-    'ask' (always ask) or a mode."""
+class Collections:
+    """The groups of games somebody made, and which collections (also the ones that fill themselves) are on Home."""
 
     def __init__(self):
-        data = _load('launch.json', {})
-        self.default = data.get('default') if data.get('default') in MODES else None
-        self.titles = {k: v for k, v in data.get('titles', {}).items() if v in MODES or v == 'ask'}
+        data = _load('collections.json', {})
+        self.items = [{**c, 'games': [g for g in c.get('games') or [] if isinstance(g, dict) and g.get('system') and g.get('path')]}
+                      for c in data.get('items') or [] if isinstance(c, dict) and c.get('id') and c.get('name')]
+        self.pinned = [p for p in data.get('pinned') or [] if isinstance(p, str)]
 
     def save(self):
-        _save('launch.json', {'default': self.default, 'titles': self.titles})
+        _save('collections.json', {'items': self.items, 'pinned': self.pinned})
 
-    def mode_for(self, key):
-        """The mode Play uses, or None when the player is asked."""
-        value = self.titles.get(key)
-        if value == 'ask':
-            return None
-        return value or self.default
+    def get(self, ident):
+        return next((c for c in self.items if c['id'] == ident), None)
 
-    def title_setting(self, key):
-        return self.titles.get(key)
+    def add(self, name):
+        """A new, empty one; returns its id."""
+        n = 1
+        while self.get(f'c{n}') or f'c{n}' in self.pinned:
+            n += 1
+        self.items.append({'id': f'c{n}', 'name': name[:60], 'games': []})
+        self.save()
+        return f'c{n}'
 
-    def set_title(self, key, value):
-        if value is None:
-            self.titles.pop(key, None)
+    def rename(self, ident, name):
+        self.get(ident)['name'] = name[:60]
+        self.save()
+
+    def delete(self, ident):
+        self.items = [c for c in self.items if c['id'] != ident]
+        self.pinned = [p for p in self.pinned if p != ident]
+        self.save()
+
+    def pin(self, ident, on=True):
+        self.pinned = [p for p in self.pinned if p != ident] + [ident] * on
+        self.save()
+
+    def keys(self, ident):
+        """{(system, path)} of its games."""
+        found = self.get(ident)
+        return {(g['system'], g['path']) for g in found['games']} if found else set()
+
+    def has(self, ident, system, game):
+        return (system, game.get('path')) in self.keys(ident)
+
+    def toggle(self, ident, system, game):
+        """Put a game in or take it out; True when it is in it now."""
+        games = self.get(ident)['games']
+        i = next((i for i, g in enumerate(games) if (g['system'], g['path']) == (system, game['path'])), None)
+        if i is None:
+            games.append({'system': system, 'path': game['path'], 'name': game.get('name', ''), 'added': time.time()})
         else:
-            self.titles[key] = value
+            del games[i]
         self.save()
-
-    def set_default(self, mode):
-        self.default = mode if mode in MODES else None
-        self.save()
-
-    def title_label(self, key):
-        value = self.titles.get(key)
-        if value == 'ask':
-            return 'Ask each time'
-        if value in MODES:
-            return MODES[value][0]
-        return 'Console default · ' + mode_label(self.default)
+        return i is None
 
 
 class Favorites:
@@ -120,6 +131,13 @@ class Favorites:
         if i != j:
             self.items.insert(j, self.items.pop(i))
             self.save()
+
+    def arrange(self, items):
+        """Manual order from here on, starting with the order of `items`: [(system, game)]."""
+        place = {(system, game['path']): n for n, (system, game) in enumerate(items)}
+        self.items.sort(key=lambda i: place.get((i['system'], i['path']), len(place)))
+        self.sort = 'manual'
+        self.save()
 
     def played(self, key):
         row = self.history.get(key) or {}

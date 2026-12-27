@@ -234,7 +234,7 @@ def storage(s, x, y, w, h):
     saves = sum(v['size'] for v in sh.saves or [])
     games = min(games, st['used'])
     saves = min(saves, st['used'] - games)
-    parts = [('Cached games', games, P.ACCENT), ('Save data', saves, P.GOLD),
+    parts = [('Installed games', games, P.ACCENT), ('Save data', saves, P.GOLD),
              ('System and everything else', st['used'] - games - saves, (*P.MUTED[:3], .75)), ('Free', st['free'], (*P.MUTED[:3], .2))]
     drives = sh.drives_label()
     bad = 'not connected' in drives

@@ -163,7 +163,7 @@ def prepare(system,path,destination=None,cancel=None,progress=None):
         if (target/'entry').exists():
             local=target/(target/'entry').read_text()
             if local.is_file(): return local
-            raise ValueError('The prepared game is incomplete. Remove it from Cached Games and try again.')
+            raise ValueError('The prepared game is incomplete. Uninstall it and try again.')
         size=st.st_size
         if archived:
             size,member=archive_member(system,path)
