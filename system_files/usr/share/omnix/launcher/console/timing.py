@@ -13,9 +13,10 @@ PARTS = (
         'home': ('Go to Home with the Apps button', (.4, .5, .65, .8, 1, 1.5, 2), .65),
         'joycons': ('Put Joy-Cons together or apart', (.4, .6, .8, 1, 1.5, 2, 3), .6),
         'mute': ('Mute all sound with the PS5 mute button', (.5, .8, 1, 1.5, 2, 3), 1)}),
-    ('Holding a direction', {
+    ('Holding a direction or a key', {
         'repeat': ('Before it repeats', (.2, .25, .34, .5, .75, 1), .34),
-        'speed': ('How fast it repeats', (2, 1.5, 1, .75, .5), 1)}),
+        'speed': ('How fast it repeats', (2, 1.5, 1, .75, .5), 1),
+        'typing': ('Before a held key repeats, while typing', (.3, .4, .5, .75, 1, 1.5), .5)}),
     ('On the screen', {
         'message': ('Messages stay', (.5, 1, 1.5, 2, 3), 1),
         'overlay': ('A controller stays on the button overlay', (1, 2, 3, 5, 8, 10), 3),

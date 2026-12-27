@@ -1,0 +1,25 @@
+{
+ "id": 7,
+ "track": "patches",
+ "title": "Game cards find more games",
+ "notes": [
+  "Games are matched by themselves far more often, Windows games such as Helldivers 2 too.",
+  "When a game is not certain, you choose from the likely ones.",
+  "Suggestions on the keyboard can be reached with a controller, and a held key repeats."
+ ],
+ "date": "2026-12-27",
+ "needs": [
+  1,
+  6
+ ],
+ "files": {
+  "console/README.md": "c0c91bd03d7511398f0a72868bdb3b7a82cea7de93e640d6279e93f693c4aa38",
+  "console/cards.py": "4864092f80ef91e579b06ff577880be5063570b526c4adfc621d5782f1a2effd",
+  "console/console.py": "6107b2330cdd34eb1cdc4cff360beb42cac1c0ad53a051dc33851ba877eb7fbe",
+  "console/keyboard.py": "7d77bef32653f7222f791ca9ae005ce1a471369748d274a06dae63e3efa87213",
+  "console/ratings.py": "a0cdaeff8c2c68e118f296a8f6ceab6447b141b3ca0415513d754d82f42cbac6",
+  "console/shell.py": "c7d001bf00ce03b057e55964c857e117815cd66524a42c30cb979db5bf6c019f",
+  "console/shell_paint.py": "6dc745a391d2d28c7c33f57ec5ee576eb139d9448bcc2717507b6086f60b9f8c",
+  "console/timing.py": "351ae75771edfce09ca72b008a4d119243a8c1bf2ce8499a684153d804a3e8b2"
+ }
+}

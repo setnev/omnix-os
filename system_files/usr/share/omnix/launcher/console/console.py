@@ -1133,6 +1133,7 @@ class Console(Gtk.Application):
         if isinstance(action,tuple) and action[0]=='ps5-button':
             return self.ps5_button(*action[1:])
         if action in ('play-up','back-up','steam-up','consoles-up'):
+            if self.typing and self.typing[0]+'-up'==action: self.typing=None
             if self.hold and action==self.hold['action']+'-up': self.too_short();self.release_hold()
             return False
         if isinstance(action,str) and (self.overlay=='lock' or self.shell.linking or self.shell.is_quiet()
@@ -1173,9 +1174,27 @@ class Console(Gtk.Application):
             if self.hold and action!=self.hold['action']: self.release_hold()
             if self.start_hold(action): return False
             before=self.focus_signature()
+            again=self.shell.key_repeats(action)
             self.action(action)
             self.feedback(action,before)
+            self.typing=None
+            if again: self.hold_key(action)
         return False
+
+    typing=None  # (button, when it went down): a key of the on-screen keyboard that is being held
+    def hold_key(self,action):
+        """As on any keyboard: a held key types again after a moment, and faster the longer it is held."""
+        self.typing=mine=(action,time.monotonic());entry=self.shell.typing_entry();key=(entry.cursor,entry.layer)
+        def again():
+            here=self.shell.typing_entry()
+            if self.typing is not mine or here is not entry or (here.cursor,here.layer)!=key or not self.shell.key_repeats(action) or self.shell.is_quiet():
+                if self.typing is mine: self.typing=None
+                return False
+            text=(entry.text,entry.caret);self.action(action);held=time.monotonic()-mine[1]
+            if (entry.text,entry.caret)==text: self.typing=None;return False  # nothing left to delete, or no room
+            self.feel('move')
+            GLib.timeout_add(int((130 if held<1.4 else 75 if held<3 else 45)*timing.now['speed']),again);return False
+        GLib.timeout_add(int(timing.now['typing']*1000),again)
 
     mute_at=None
     def mute_press(self,path,up):
@@ -1210,7 +1229,7 @@ class Console(Gtk.Application):
 
     def focus_signature(self):
         sh=self.shell
-        typing=lambda e: (e.cursor,e.caret,e.choice,e.shift)
+        typing=lambda e: (e.cursor,e.caret,e.choice,e.shift,e.offer)
         return (self.overlay,self.cursor,sh.finder and (sh.finder['focus'],sh.finder['cursor'],sh.finder['tile'],sh.finder['filters'].kind,*typing(sh.finder['entry'])),sh.shelf,sh.coll_cursor,tuple(sorted(sh.cols.items())),sh.lib_cursor,sh.lib_focus,sh.mini,sh.collecting and len(self.collections.keys(sh.collecting)),
                 sh.top_on,sh.top,sh.overview,sh.over_at,sh.cat,sh.set_row,sh.set_focus,sh.set_adjust,len(sh.stack),sh.quick_item,sh.quick_adjust,sh.profile_col,sh.tile_col,sh.menu_moving,
                 sh.detail_button,sh.picker and sh.picker['cursor'],sh.entry and typing(sh.entry),sh.saves_cursor,
@@ -1320,6 +1339,7 @@ class Console(Gtk.Application):
         self.area.queue_draw();return True
 
     def release_hold(self):
+        self.typing=None
         if self.hold: self.hold=None;self.area.queue_draw()
 
     def press(self,action='play'):

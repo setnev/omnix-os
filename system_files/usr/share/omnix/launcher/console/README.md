@@ -112,7 +112,7 @@ Measured on a BC-250 with software controllers over an OpenGL test program, in a
 
 ## Game cards
 
-Open a game’s **Options → Game info → Download card** for one ROM. Use **Choose match** to pick a different result or resolve an ambiguous match. Game info displays the release year, genre, developer, publisher, player count, and community rating when available.
+Open a game’s **Options → Game info → Download card** for one ROM. Use **Choose match** to pick a different result or resolve an ambiguous match. Omnix first looks for the same title, then leaves out what the file name adds (regions, tags, release groups), reads the title inside Wii, GameCube and PSP files, and last accepts a title that holds it whole. When nothing is certain it offers what fewer words find. Without a front cover in the catalog it uses a poster, a flyer, a 3D box or the cover from another console. Newer games that the catalog only knows as Windows games (Helldivers II) are found too, also by their other names. PlayStation games that are folders are looked up by the title inside them. Game info displays the release year, genre, developer, publisher, player count, and community rating when available.
 
 For a batch, open **Control Center → Games → Game cards**. Choose the current console or every console, then update missing cards or all cards. Follow progress under **Downloads** and select the game card task to cancel it. Completed cards stay available offline. Omnix refreshes the [LaunchBox Games Database](https://gamesdb.launchbox-app.com/) catalog when needed. Card files live in `~/.local/share/omnix/cards` and stay available when a game's storage cache is cleared.
 
@@ -215,3 +215,7 @@ administrator.
   rating. `python3 ratings.py --download` fetches them without the launcher.
 
 `consoles.json` holds each console's settings and `tiles.json` the console tiles (one file until December 2026).
+
+## The on-screen keyboard
+
+Hold a key, delete or space to repeat it; **Control Center → Controllers → Timing** sets how soon. The suggestions are above the keys: press Up from the top row, or step through them with the shoulder buttons.

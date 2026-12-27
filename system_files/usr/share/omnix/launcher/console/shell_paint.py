@@ -480,9 +480,14 @@ def art_of(game, *roles):
 def cover(s, system, game, x, y, w, h, selected=False, label=True):
     ui = s.ui
     s.box(x, y, w, h, 10, CARD)
-    pic = s.pic(art_of(game, 'covers', 'miximages', 'screenshots'), False)
+    pic = s.pic(art_of(game, 'covers', 'miximages'), False)
+    scene = None if art_of(game, 'covers', 'miximages') else s.pic(art_of(game, 'fanart', 'screenshots'), False)
     if pic:
         s.image(pic, x, y, w, h, 10, contain=True)
+    elif scene:  # no cover anywhere: a picture of the game with its name on it, so that it reads as one
+        s.image(scene, x, y, w, h, 10)
+        fill_gradient(s, x, y, w, h, 0, y, 0, y + h, [(0, (.02, .04, .08, .25)), (.45, (.02, .04, .08, .45)), (1, (.02, .04, .08, .95))], 10)
+        s.text(game.get('name', ''), x + 10, y + h - 74, w - 20, 14, True, (1, 1, 1, 1), lines=3)
     else:
         fill_gradient(s, x, y, w, h, x, y, x + w, y + h, [(0, RAISED), (1, CARD)])
         icon = s.pic(s.ui.consoles.icon(system), False)
@@ -1800,8 +1805,8 @@ def text_line(s, text, caret, x, y, w, size):
     s.c.restore()
 
 
-def suggestions(s, e, x, y, w):
-    """The words on offer, between the two shoulder buttons that step through them."""
+def suggestions(s, e, x, y, w, active=True):
+    """The words on offer, between the two shoulder buttons that step through them. The focus can also go there."""
     offers = e.suggestions()
     if not offers:
         return
@@ -1810,15 +1815,18 @@ def suggestions(s, e, x, y, w):
     key_glyphs(s, right, x + w - wide, y + 5, 24)
     x0, room = x + wide + 10, w - 2 * wide - 20
     widths = [min(300, measure(s, label, 16, True) + 28) for label, _, _ in offers]
-    start = 0
-    while start < e.choice and sum(widths[start:e.choice + 1]) + 8 * (e.choice - start) > room:
+    start, at = 0, e.choice if e.offer is None else e.offer
+    while start < at and sum(widths[start:at + 1]) + 8 * (at - start) > room:
         start += 1
     for i in range(start, len(offers)):
         if x0 + widths[i] > x + w - wide - 10:
             break
         on = i == e.choice
         s.box(x0, y, widths[i], 34, 11, ACCENT if on else RAISED)
-        s.text(offers[i][0], x0 + 14, y + 7, widths[i] - 24, 16, True, ON_ACCENT if on else WHITE)
+        focus = active and i == e.offer
+        if focus:
+            s.box(x0 - 3, y - 3, widths[i] + 6, 40, 13, FOCUS)
+        s.text(offers[i][0], x0 + 14, y + 7, widths[i] - 24, 16, True, INK if focus else ON_ACCENT if on else WHITE)
         hit(s, x0, y, widths[i], 34, 'suggest', i)
         x0 += widths[i] + 8
 
@@ -1935,7 +1943,7 @@ def paint_finder_keys(s):
             s.text(value, x + 14, y + 26, 148, 16, True, WHITE)
             rtext(s, '›', x + 178, y + 16, 20, True, MUTED)
         hit(s, x, y, 191, 56, 'findtile', i)
-    suggestions(s, f['entry'], 474, 387, 776)
+    suggestions(s, f['entry'], 474, 387, 776, f['focus'] == 'keys')
     key_grid(s, f['entry'], 468, 429, 788, 'findkey', f['focus'] == 'keys', 48)
     button_bar(s, 'accept', 'back', 'view', *(() if f['focus'] == 'keys' and f['entry'].text else ('shoulder',)), y=676, x=474, force=True)
 
@@ -2039,7 +2047,7 @@ def key_grid(s, e, x0, y0, width, kind, active, pitch=50):
         x = x0
         for key in keys:
             w = unit * e.width(key)
-            on = active and e.cursor == i
+            on = active and e.cursor == i and e.offer is None
             special = len(key) > 1
             lit = key == 'Shift' and e.shift
             s.box(x + 3, y, w - 6, h, 9, FOCUS if on else ACCENT if lit else RAISED if special or key in '◀▶⌫' else CARD)

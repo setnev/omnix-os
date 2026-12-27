@@ -1486,13 +1486,14 @@ class Shell(PageMenus, ConsoleEditor, ControlCenter, PeoplePages, ParentalPages,
             ui.cursor = len(self.menu_items()) - 1
         elif action == 'properties':
             f['focus'] = 'filters'
-        elif action == 'left' and e.where()[1] == 0:
+        elif action == 'left' and not e.on_offers() and e.where()[1] == 0:
             if f['results']:
                 f['focus'] = 'list'
-        elif action == 'up' and e.where()[0] == 0:  # out of the keyboard's top row: the filters
-            column = e.where()[1]
-            f['focus'] = 'filters'
-            f['tile'] = min(4 + column * 4 // FIRST, len(self.finder_tiles()) - 1)
+        elif action == 'up' and (e.on_offers() or e.where()[0] == 0):  # the suggestions, and above them the filters
+            column = e.where()[1] if e.column is None else int(e.column)
+            if e.move('up', True) if e.on_offers() else not e.to_offers():
+                f['focus'] = 'filters'
+                f['tile'] = min(4 + min(column, FIRST - 1) * 4 // FIRST, len(self.finder_tiles()) - 1)
         elif action in ('left', 'right', 'up', 'down'):
             e.move(action)
         elif action == 'consoles':
@@ -4181,6 +4182,18 @@ class Shell(PageMenus, ConsoleEditor, ControlCenter, PeoplePages, ParentalPages,
         if e.on_done:
             e.on_done(e.text)
 
+    def typing_entry(self):
+        """The text that the on-screen keys type into, when they have the focus."""
+        if self.ui.overlay == 'textentry':
+            return self.entry
+        f = self.finder
+        return f['entry'] if self.ui.overlay == 'finder' and f and f['focus'] == 'keys' else None
+
+    def key_repeats(self, action):
+        """Whether what this button types goes on while it is held: the key with the focus, delete and space."""
+        e = self.typing_entry()
+        return bool(e) and (action in ('steam', 'consoles') and not (action == 'consoles' and e.digits) or action == 'play' and e.repeats())
+
     def type_key(self, text):
         entry = self.finder['entry'] if self.ui.overlay == 'finder' else self.entry
         if entry:
@@ -4286,7 +4299,7 @@ class Shell(PageMenus, ConsoleEditor, ControlCenter, PeoplePages, ParentalPages,
             self.picker['cursor'] = value
             ui.press()
         elif kind == 'key':
-            self.entry.cursor = value
+            self.entry.cursor, self.entry.offer = value, None
             ui.press()
         elif kind == 'suggest':
             (self.finder['entry'] if ui.overlay == 'finder' else self.entry).choose(value)

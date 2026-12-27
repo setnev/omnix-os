@@ -38,6 +38,7 @@ class TextEntry:
         self.shift = 0        # 1: the next character, 2: locked
         self.layer = 'letters'
         self.reveal = False
+        self.offer = None     # the suggestion that has the focus, instead of a key
 
     # ----- the text -----
     @property
@@ -92,6 +93,8 @@ class TextEntry:
             if found is None:  # still being collected
                 return []
             self.offers = found
+        if self.offer is not None:
+            self.offer = min(self.offer, len(self.offers) - 1) if self.offers else None
         return self.offers
 
     def cycle(self, step):
@@ -109,6 +112,30 @@ class TextEntry:
         self._text, self.caret = self.base if i < 0 else self.offers[i][1:]
         if self.on_change:
             self.on_change(self._text)
+
+    def on_offers(self):
+        """Whether the focus is on the suggestions. It goes back to the keys by itself when there are none left."""
+        if self.offer is not None and not self.suggestions() and self.offers is not None:
+            self.offer = None
+        return self.offer is not None
+
+    def to_offers(self):
+        """From the top row of keys to the suggestion above it. False when there is none."""
+        offers = self.suggestions()
+        if not offers:
+            return False
+        if self.column is None:
+            r, c = self.where()
+            self.column = self.centers(r)[c]
+        self.offer = max(0, self.choice) if self.choice >= 0 else min(len(offers) - 1, int(self.column * len(offers) / FIRST))
+        return True
+
+    def take(self):
+        """Select on a suggestion: it is the text now, and what is offered next goes on from it."""
+        self.choose(self.offer)
+        self.settle()
+        self.offer = 0
+        self.on_offers()
 
     # ----- the keys -----
     def rows(self):
@@ -150,8 +177,29 @@ class TextEntry:
             x += self.width(key)
         return out
 
-    def move(self, action):
+    def move(self, action, outside=False):
+        """outside: what is above the suggestions belongs to the page (True is returned then), not to the bottom row."""
         rows = self.rows()
+        if self.on_offers():
+            offers = self.suggestions()
+            if not offers:  # still being collected
+                self.offer = None
+            elif action in ('left', 'right'):
+                self.offer = (self.offer + (1 if action == 'right' else -1)) % len(offers)
+                self.column = None
+                return False
+            else:
+                if self.column is None:
+                    self.column = (self.offer + .5) * FIRST / len(offers)
+                self.offer = None
+                if action == 'up' and outside:
+                    return True
+                r = 0 if action == 'down' else len(rows) - 1
+                centers = self.centers(r)
+                self.cursor = sum(map(len, rows[:r])) + min(range(len(centers)), key=lambda i: abs(centers[i] - self.column))
+                return False
+        if action == 'up' and self.where()[0] == 0 and self.to_offers():
+            return False
         r, c = self.where()
         if action in ('left', 'right'):
             c = (c + (1 if action == 'right' else -1)) % len(rows[r])
@@ -165,12 +213,21 @@ class TextEntry:
         self.cursor = sum(len(k) for k in rows[:r]) + c
 
     def on_key_done(self):
-        return self.key() == 'Done'
+        return self.offer is None and self.key() == 'Done'
+
+    def repeats(self):
+        """Whether the key goes on while it is held. Not the numbers of a PIN: one too many cannot be seen."""
+        key = self.key()
+        return self.offer is None and (key in ('⌫', 'Space', '◀', '▶') or len(key) == 1 and not self.digits)
 
     def to_done(self):
+        self.offer = None
         self.cursor = sum(map(len, self.rows())) - 1
 
     def press(self, key=None):
+        if key is None and self.on_offers():
+            self.take()
+            return None
         key = key or self.key()
         if key == 'Shift':
             self.shift = (self.shift + 1) % 3

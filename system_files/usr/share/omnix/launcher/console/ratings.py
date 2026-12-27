@@ -102,7 +102,7 @@ class Ratings:
             return False
         targets = [(title_id(system, g), system, {'path': g['path'], 'name': g['name']})
                    for system, group in groups.items() for g in group.get('games', [])]
-        ids = {k: r.get('id') for k, r in records.items()}
+        ids = {k: r.get('id') for k, r in records.items() if not r.get('loose')}  # a guess says nothing about the age
         self.busy = True
 
         def work():

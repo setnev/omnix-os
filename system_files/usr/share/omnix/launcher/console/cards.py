@@ -28,7 +28,7 @@ EDIT_FIELDS = [('name', 'Name'), ('year', 'Year'), ('genre', 'Genre'), ('develop
                ('publisher', 'Publisher'), ('players', 'Players'), ('description', 'Description')]
 CATALOG_URL = 'https://gamesdb.launchbox-app.com/Metadata.zip'
 IMAGE_URL = 'https://images.launchbox-app.com/'
-CATALOG_VERSION = 2  # 2: with ESRB ratings
+CATALOG_VERSION = 3  # 2: with ESRB ratings, 3: with every kind of picture that shows the front, 4: with Windows games
 PLATFORMS = {
     '3do': '3DO Interactive Multiplayer',
     'amiga': 'Commodore Amiga', 'amigacd32': 'Commodore Amiga CD32', 'c64': 'Commodore 64',
@@ -51,13 +51,28 @@ PLATFORMS = {
     'scummvm': 'ScummVM', 'wswan': 'WonderSwan', 'wswanc': 'WonderSwan Color',
 }
 PLATFORM_COMPANIONS = {'psp': ('Sony PSP Minis',)}
-IMAGE_TYPES = {
-    'Box - Front': ('covers', 0),
-    'Box - Front - Reconstructed': ('covers', 1),
+# The catalog knows many newer games (Helldivers II) only as Windows games. They are never a console of their own here.
+WINDOWS, WINDOWS_SINCE = 'Windows', 2006
+RELATIVES = {'ps5': ('ps4', 'windows', 'ps3'), 'ps4': ('ps5', 'windows', 'ps3'), 'ps3': ('ps4', 'ps5', 'windows'), 'gbc': ('gb',), 'gb': ('gbc',),
+             'fds': ('nes',), 'nes': ('fds',), 'n64dd': ('n64',), 'xbox360': ('xbox', 'windows'), 'switch': ('wiiu', 'windows'),
+             'wiiu': ('switch', 'wii'), 'megadrive': ('mastersystem',), 'genesis': ('mastersystem',), 'psp': ('psx', 'psvita'),
+             'pcenginecd': ('pcengine',), 'pcengine': ('pcenginecd',), 'wswan': ('wswanc',), 'wswanc': ('wswan',)}
+
+
+def platforms_of(system):
+    """The names the catalog has for a console."""
+    return (WINDOWS,) if system == 'windows' else (PLATFORMS[system], *PLATFORM_COMPANIONS.get(system, ()))
+
+
+# What can stand for the cover, best first: many games, above all downloads and arcade games, never had a box.
+IMAGE_TYPES = {name: ('covers', i) for i, name in enumerate((
+    'Box - Front', 'Box - Front - Reconstructed', 'Fanart - Box - Front', 'Steam Poster', 'Epic Games Poster', 'GOG Poster',
+    'Origin Poster', 'Amazon Poster', 'Advertisement Flyer - Front', 'Box - 3D', 'Square', 'Cart - Front', 'Disc'))}
+IMAGE_TYPES.update({
     'Fanart - Background': ('fanart', 0),
     'Screenshot - Gameplay': ('screenshots', 0),
     'Screenshot - Game Title': ('screenshots', 1),
-}
+})
 REGIONS = {
     'usa': 'North America', 'us': 'North America', 'north america': 'North America',
     'europe': 'Europe', 'eur': 'Europe', 'japan': 'Japan', 'jpn': 'Japan',
@@ -80,6 +95,9 @@ ROM_EXTENSION = re.compile(
 )
 
 
+ARTICLE = re.compile(r'^(.*?),\s*(the|an|a)(?=\s*(?:[-:~]|$))', re.I)
+
+
 def cleaned(value):
     value = re.sub(r'^3DS\d+\s*-\s*', '', value.strip().replace('_',' '), flags=re.I)
     while match := ROM_EXTENSION.search(value):
@@ -89,9 +107,110 @@ def cleaned(value):
 
 
 def normalized(value):
-    value = re.sub(r'^(.*),\s*(the|an|a)$', r'\2 \1', cleaned(value), flags=re.I)
+    value = ARTICLE.sub(r'\2 \1', cleaned(value))  # also "Simpsons, The - Road Rage"
     value = unicodedata.normalize('NFKD', value.casefold()).replace('&', ' and ')
     return ''.join(c for c in value if c.isalnum())
+
+
+FOLDERS = ('ps3', 'ps4', 'ps5')  # their games can be folders
+NOT_A_GAME = re.compile(r'^zzz\(notgame\):\s*', re.I)
+GROUPS = re.compile(r'\s*(?:\([^()]*\)|\[[^\[\]]*\])')
+RELEASE = re.compile(r'\s+(?:v\d\S*\s+)?(?:(?:USA|EUR|JPN|ASIA|MULTI\d*|PSN|Minis|PROPER|READNFO)\s+)*PSP(?:[- ]\w+)?$', re.I)
+SYSTEM_NAME = re.compile(r'\s*(?:-\s*|\s)(?:PS[1-5]|PSP|NSP|XCI|NKIT)$', re.I)
+ROMAN = {'ii': '2', 'iii': '3', 'iv': '4', 'vi': '6', 'vii': '7', 'viii': '8', 'ix': '9'}
+
+
+def plain(value):
+    """A title without anything that a file name adds: every bracket, the release group, dots in place of spaces."""
+    value = NOT_A_GAME.sub('', cleaned(value))
+    if ' ' not in value and (value.count('.') > 1 or value.count('_') > 1):
+        value = value.replace('.', ' ')
+    before = None
+    while before != value:
+        before, value = value, GROUPS.sub('', value).strip()
+    value = re.sub(r'[.\s-]nkit$', '', value, flags=re.I)
+    return SYSTEM_NAME.sub('', RELEASE.sub('', value)).strip(' -_.') or cleaned(value)
+
+
+def title_words(value):
+    """The words that tell titles apart; 'II' is '2', and an article does not count."""
+    value = unicodedata.normalize('NFKD', value.casefold()).replace('&', ' and ').replace("'", '').replace('’', '')
+    words = re.findall(r'[a-z0-9]+', ''.join(c for c in value if not unicodedata.combining(c)))
+    return tuple(ROMAN.get(w, w) for w in words if w not in ('the', 'a', 'an'))
+
+
+class Inside:
+    """The titles in the files, for one run. A share that does not answer must not hold it up: a file gets a few seconds,
+    and after two that took longer no more are read."""
+    WAIT = 6
+
+    def __init__(self):
+        self.known, self.slow = {}, 0
+
+    def title(self, game):
+        path = game['path']
+        if path not in self.known and self.slow < 2:
+            found = []
+            reader = threading.Thread(target=lambda: found.append(disc_title(game)), daemon=True, name='title in the file')
+            reader.start()
+            reader.join(self.WAIT)
+            self.slow += not found
+            self.known[path] = found[0] if found else ''
+        return self.known.get(path, '')
+
+
+def disc_title(game):
+    """The title that is written in the file itself, for files that are named after their number (SXFE52.wbfs)."""
+    path = Path(game['path'])
+    try:
+        if path.is_dir():
+            return folder_title(path)
+        with path.open('rb') as file:
+            start = file.read(0x300)
+            if start[:4] == b'\0PBP':
+                begin, end = (int.from_bytes(start[i:i + 4], 'little') for i in (8, 12))
+                file.seek(begin)
+                return sfo_title(file.read(min(65536, max(0, end - begin))))
+        at = {b'WBFS': 0x220, b'RVZ\x01': 0x78, b'WIA\x01': 0x78}.get(start[:4], 0x20)
+        disc = start[at - 0x20:at + 0x40]
+        if disc[0x18:0x1c] != b'\x5d\x1c\x9e\xa3' and disc[0x1c:0x20] != b'\xc2\x33\x9f\x3d':  # Wii, GameCube
+            return ''
+        return disc[0x20:].split(b'\0')[0].decode('ascii', 'ignore').strip()
+    except OSError:
+        return ''
+
+
+def folder_title(path):
+    """A PlayStation game that is a folder says its title in sce_sys; the folder may be called anything."""
+    for base in (path, *sorted(p for p in path.iterdir() if p.is_dir())[:20]):
+        for file in (base / 'sce_sys/param.json', base / 'sce_sys/param.sfo', base / 'PS3_GAME/PARAM.SFO', base / 'PARAM.SFO'):
+            if not file.is_file() or file.stat().st_size > 2**20:
+                continue
+            data = file.read_bytes()
+            if file.suffix == '.json':
+                try:
+                    names = json.loads(data)['localizedParameters']
+                    name = (names.get('en-US') or names[names['defaultLanguage']])['titleName']
+                except (ValueError, KeyError, TypeError, AttributeError):
+                    continue
+            else:
+                name = sfo_title(data)
+            if isinstance(name, str) and name.strip():
+                return re.sub('[™®©]', '', ' '.join(name.split()))[:200]
+    return ''
+
+
+def sfo_title(data):
+    if data[:4] != b'\0PSF':
+        return ''
+    number = lambda at, size=4: int.from_bytes(data[at:at + size], 'little')
+    keys, values = number(8), number(12)
+    for i in range(min(64, number(16))):
+        at = 20 + i * 16
+        if data[keys + number(at, 2):].split(b'\0')[0] == b'TITLE':
+            begin = values + number(at + 12)
+            return data[begin:begin + number(at + 4)].split(b'\0')[0].decode('utf-8', 'ignore').strip()
+    return ''
 
 
 def rom_names(game):
@@ -102,6 +221,9 @@ def rom_names(game):
     elif filename.casefold() in ('default.xex','eboot.pbp'):
         filename = path.parent.name
     return list(dict.fromkeys(filter(None, (normalized(filename), normalized(game['name'])))))
+
+
+REGION_TAG = re.compile(r'\((?:[^)]*\b)?(?:usa|us|europe|japan|world|korea|asia|china|brazil|australia|france|germany|spain|italy)\b', re.I)
 
 
 def preferred_regions(path):
@@ -238,7 +360,9 @@ class Catalog:
                     if item.tag == 'Game':
                         platform = get('Platform', '')
                         if platform not in platforms:
-                            continue
+                            year = (get('ReleaseYear') or get('ReleaseDate', ''))[:4]
+                            if platform != WINDOWS or not year.isdecimal() or int(year) < WINDOWS_SINCE:
+                                continue
                         name = get('Name', '').strip()
                         if not name:
                             continue
@@ -272,8 +396,9 @@ class Catalog:
             db.commit()
 
     @staticmethod
-    def match(db, system, game, saved=None, suggested=False):
-        platforms = (PLATFORMS[system], *PLATFORM_COMPANIONS.get(system, ()))
+    def match(db, system, game, saved=None):
+        """Only the same title, letter for letter (also for the age ratings, where a guess could let a child in)."""
+        platforms = platforms_of(system)
         available = 'platform IN ('+','.join('?' for _ in platforms)+')'
         if saved:
             found = (db.execute(f'SELECT * FROM games WHERE {available} AND id=?', (*platforms, saved)).fetchone()
@@ -291,21 +416,7 @@ class Catalog:
             """
             for row in db.execute(query, (*platforms, name, *platforms, name)):
                 exact[row['id']] = row
-        if not suggested or not names:
-            return list(exact.values())[:10]
-        rows = db.execute(f'SELECT * FROM games WHERE {available}', platforms)
-        scores = []
-        for row in rows:
-            if row['id'] in exact:
-                continue
-            title = row['normalized']
-            if not any(abs(len(title) - len(name)) <= max(4, len(name)//2) for name in names):
-                continue
-            score = max(1.0 if min(len(title),len(name)) >= 10 and (title.startswith(name) or name.startswith(title))
-                        else SequenceMatcher(None, title, name).ratio() for name in names)
-            if score >= .69:
-                scores.append((score, row['id'], row))
-        return (list(exact.values()) + [row for _, _, row in sorted(scores, reverse=True)[:8]])[:10]
+        return list(exact.values())[:10]
 
     @staticmethod
     def search(db, system, text, limit=12):
@@ -313,14 +424,16 @@ class Catalog:
         words = [w for w in (normalized(part) for part in text.replace('&', ' and ').split()) if w]
         if not words:
             return []
-        platforms = (PLATFORMS[system], *PLATFORM_COMPANIONS.get(system, ()))
-        where = ' AND '.join('normalized LIKE ?' for _ in words)
-        args = [f'%{w}%' for w in words]
+        platforms = platforms_of(system)
+        has = ' AND '.join('normalized LIKE ?' for _ in words)
+        where = f'({has} OR id IN (SELECT id FROM aliases WHERE {has}))'
+        args = [f'%{w}%' for w in words] * 2
         marks = ','.join('?' for _ in platforms)
         target = normalized(text)
+        called = {row['id'] for row in db.execute('SELECT id FROM aliases WHERE normalized=?', (target,))}
 
         def ranked(rows):
-            return sorted(rows, key=lambda r: (-SequenceMatcher(None, r['normalized'], target).ratio(), r['year'] or ''))
+            return sorted(rows, key=lambda r: (r['id'] not in called, -SequenceMatcher(None, r['normalized'], target).ratio(), r['year'] or ''))
         here = ranked(db.execute(f'SELECT * FROM games WHERE platform IN ({marks}) AND {where} LIMIT 200',
                                  (*platforms, *args)).fetchall())
         rows = here[:limit]
@@ -341,6 +454,174 @@ class Catalog:
             if role not in images or order < images[role][0]:
                 images[role] = (order, row['file'], row['checksum'])
         return {role: (file, checksum) for role, (_, file, checksum) in images.items()}
+
+
+class Matcher:
+    """Finds the catalog entry of a file, step by step: the same title, the title without what the file name adds, and
+    then one that holds it whole. What stays unclear is a list for a person to choose from."""
+    def __init__(self, db):
+        self.db, self.lists, self.inside = db, {}, Inside()
+
+    def platform(self, system):
+        if system not in self.lists:
+            names = platforms_of(system)
+            rows = self.db.execute('SELECT id, name, normalized, votes FROM games WHERE platform IN (%s)' % ','.join('?' * len(names)), names)
+            titles, by_name = [], {}
+            for row in rows:
+                title = NOT_A_GAME.sub('', GROUPS.sub('', row['name'])).strip()
+                titles.append((row['id'], title_words(title)))
+                by_name.setdefault(normalized(title), []).append(row['id'])
+            self.lists[system] = titles, by_name
+        return self.lists[system]
+
+    def rows(self, ids):
+        found = (self.db.execute('SELECT * FROM games WHERE id=?', (i,)).fetchone() for i in dict.fromkeys(ids))
+        return [row for row in found if row]
+
+    @staticmethod
+    def titles(game):
+        """The titles a file may have, as they are read: without additions, and both sides of "A ~ B"."""
+        path = Path(game['path'])
+        name = path.parent.name if path.name.casefold() in ('eboot.bin', 'eboot.pbp', 'default.xex') else path.name
+        out = []
+        for value in (name, game['name']):
+            serial = re.match(r'^[A-Z]{4}\d{5}\s*-?\s*\[([^\]]+)\]', value)  # BLUS31584-[The title].ps3
+            whole = plain(serial[1] if serial else value)
+            out += [part.strip() for part in (whole, *whole.split(' ~ ')) if part.strip()]
+        return list(dict.fromkeys(out))
+
+    @staticmethod
+    def best(rows, game):
+        """One of several with the same title, when it is clear which: the region and state of the file, then how known it is."""
+        if len(rows) < 2:
+            return rows
+        file, names = Path(game['path']).name.casefold(), {normalized(t) for t in Matcher.titles(game)}
+        unfinished = re.compile(r'\((?:[^)]*\b)?(?:proto|beta|demo|hack|homebrew|unlicensed|unl)\b', re.I)
+        home = preferred_regions(file)[0] if REGION_TAG.search(file) else 'North America'
+
+        def rank(row):
+            name = row['name']
+            tags = {REGIONS[t] for t in re.findall(r'[a-z ]+', ' '.join(re.findall(r'\(([^)]*)\)', name.casefold()))) if t in REGIONS}
+            said = [w for w in re.findall(r'\(([^)]*)\)', name.casefold()) if w not in REGIONS and f'({w})' in file]  # the publisher
+            return (bool(said), bool(unfinished.search(name)) == bool(unfinished.search(file)), not tags or home in tags,
+                    normalized(GROUPS.sub('', name)) in names, normalized(name) in names or home in tags)
+
+        def votes(row):
+            return int(row['votes'] or 0) if str(row['votes'] or 0).isdecimal() else 0
+        top = max(map(rank, rows))
+        left = sorted((row for row in rows if rank(row) == top), key=lambda row: (-votes(row), row['id']))
+        if len(left) > 1 and len({(normalized(row['name']), row['year']) for row in left}) > 1 and votes(left[0]) < max(3, 3 * votes(left[1])):
+            return left
+        return left[:1]
+
+    def same_title(self, system, titles, game):
+        by_name = self.platform(system)[1]
+        for title in titles:
+            key = normalized(title)
+            ids = by_name.get(key, [])
+            if not ids and key:
+                ids = [row['id'] for row in Catalog.match(self.db, system, {'path': title, 'name': title})]
+            if ids:
+                return self.best(self.rows(ids), game), len(set(ids)) == 1
+        return [], False
+
+    def holding(self, system, titles, game):
+        """Entries that have the whole title in theirs, or the other way round; never with another number."""
+        for title in titles:
+            mine = title_words(title)
+            if len(mine) < 2 or len(''.join(mine)) < 8:
+                continue
+            numbers = sorted(w for w in mine if w.isdecimal())
+            near = [(i, words) for i, words in self.platform(system)[0] if sorted(w for w in words if w.isdecimal()) == numbers]
+            found = [i for i, words in near if inside(mine, words) or
+                     len(words) > 1 and len(''.join(words)) >= 8 and 2 * len(words) >= len(mine) and inside(words, mine)]
+            if not found:  # a letter that differs
+                text = ' '.join(mine)
+                match = SequenceMatcher(None, '', text)
+                scores = []
+                for i, words in near:
+                    match.set_seq1(' '.join(words))
+                    if match.real_quick_ratio() >= .93 and match.quick_ratio() >= .93 and match.ratio() >= .93:
+                        scores.append(i)
+                found = scores
+            if found:
+                return self.best(self.rows(found), game)
+        return []
+
+    def find(self, system, game, saved=None):
+        """(entries, sure): one entry is the answer, several are a question. sure: the title is really the same, and no other game has it."""
+        exact = Catalog.match(self.db, system, game, saved) if saved or system not in FOLDERS or not self.inside.title(game) else []
+        if exact and not saved and any('(' in row['name'] for row in exact):  # "Name (Japan)": there may be others of that name
+            by_name = self.platform(system)[1]
+            exact = self.rows([row['id'] for row in exact] + [i for name in rom_names(game) for i in by_name.get(name, ())])
+        if exact:
+            return self.best(exact, game), len(exact) == 1
+        titles = self.titles(game)
+        inner = self.inside.title(game) if system in FOLDERS else ''
+        if inner:  # what the game says it is, before what its folder is called
+            titles = [plain(inner)]
+        found, sure = self.same_title(system, titles, game)
+        if found:
+            return found, sure
+        if system in ('wii', 'gc', 'psp', 'psx'):
+            inner = self.inside.title(game)
+            if inner:
+                titles.insert(0, plain(inner))
+                found, sure = self.same_title(system, titles[:1], game)
+                if found:
+                    return found, sure
+        near = RELATIVES.get(system, ())
+        found = [] if 'windows' in near else self.holding(system, titles, game)
+        for other in near:
+            found = found or self.same_title(other, titles, game)[0]
+        if not found and 'windows' in near:  # newer games: the same title elsewhere says more than a longer one here
+            found = self.holding(system, titles, game)
+        return found, False
+
+    def suggest(self, system, game, query=None, limit=12):
+        """Something to choose from: the words of the title, with fewer and fewer of them until the catalog knows some."""
+        out = {}
+        titles = [query] if query else self.titles(game)
+        if not query:
+            inner = self.inside.title(game) if system in ('wii', 'gc', 'psp', 'psx', *FOLDERS) else ''
+            titles = [*([plain(inner)] if inner else []), *titles]
+            for row in self.find(system, game)[0]:
+                out[row['id']] = row
+        for title in titles:
+            words = title.replace(' - ', ' ').replace(':', ' ').split()
+            tries = [words[:n] for n in range(len(words), 0, -1)] + [words[n:] for n in range(1, len(words))]
+            tries += [[w] for w in sorted(words, key=len, reverse=True)]
+            for some in tries:
+                text = ' '.join(some)
+                if some != words and len(normalized(text)) < 3 or len(some) == 1 and some[0].casefold() in ('the', 'and', 'for', 'of'):
+                    continue
+                rows = Catalog.search(self.db, system, text, limit)
+                rows = rows or (Catalog.search(self.db, system, ' '.join(title_words(text)), limit) if title_words(text) else [])
+                for row in rows:
+                    out.setdefault(row['id'], row)
+                if rows:
+                    break
+            if len(out) >= limit:
+                break
+        return list(out.values())[:limit]
+
+    def cover_elsewhere(self, system, row, path):
+        """The cover of the same game on another console, for one that has none of its own."""
+        key = normalized(GROUPS.sub('', row['name']))
+        others = [o for o in self.db.execute(
+            'SELECT id, platform FROM games WHERE id<>? AND (normalized=? OR id IN (SELECT id FROM aliases WHERE normalized=?))', (row['id'], key, key))]
+        near = [platforms_of(s)[0] for s in RELATIVES.get(system, ())]
+        others.sort(key=lambda o: (near.index(o['platform']) if o['platform'] in near else len(near), o['id']))
+        for other in others:
+            image = Catalog.images(self.db, other['id'], path).get('covers')
+            if image:
+                return image
+        return None
+
+
+def inside(short, long):
+    """Whether these words stand in the others, one after the other."""
+    return any(long[i:i + len(short)] == short for i in range(len(long) - len(short) + 1))
 
 
 class CardStore:
@@ -499,28 +780,32 @@ class CardDownloads:
         try:
             warning = self.catalog.ready(job.stop, lambda phase: setattr(job, 'status', phase))
             with closing(connect(self.catalog.path, read_only=True)) as db:
+                matcher = Matcher(db)
                 for index, (system, game, previous) in enumerate(targets, 1):
                     if job.stop.is_set():
                         raise InterruptedError
                     job.at = index
                     job.status = f'{index:,} / {job.total:,} · {game["name"]}'
                     if query is not None:
-                        suggestions = [dict(row) for row in self.catalog.search(db, system, query)]
+                        suggestions = [dict(row) for row in matcher.suggest(system, game, query)]
                         skipped += 1
                         continue
                     saved_id = (previous or {}).get('id') if not choose else None
-                    matches = self.catalog.match(db, system, game, match_id or saved_id)
+                    matches, sure = matcher.find(system, game, match_id or saved_id)
                     if choose or len(matches) != 1 or (match_id and matches[0]['id'] != match_id):
                         skipped += 1
                         if job.key and not match_id:
-                            candidates = self.catalog.match(db, system, game, suggested=True) if choose or not matches else matches
-                            suggestions = [dict(row) for row in candidates]
+                            suggestions = [dict(row) for row in matcher.suggest(system, game)]
                         continue
                     row = matches[0]
                     key = title_id(system, game)
                     same = previous and previous['id'] == row['id']
                     art = dict(previous['art']) if same else {}
                     roles = self.catalog.images(db, row['id'], game['path'])
+                    if 'covers' not in roles:
+                        cover = matcher.cover_elsewhere(system, row, game['path'])
+                        if cover:
+                            roles['covers'] = cover
                     if 'fanart' in roles:
                         roles.pop('screenshots', None)
                     failures = not ('covers' in roles or 'covers' in game.get('art', {}))
@@ -529,7 +814,7 @@ class CardDownloads:
                                            role in art and (self.store.root/'art'/art[role]).is_file()):
                             continue
                         try:
-                            art[role] = self.store.artwork(file, checksum, job.stop)
+                            art[role] = self.picture(file, checksum, job.stop)
                         except HTTPError as error:
                             if error.code == 429:
                                 raise ValueError('Artwork server asked Omnix to retry later.') from error
@@ -545,6 +830,8 @@ class CardDownloads:
                         for field in info.keys() - {'name'}:
                             info[field] = game.get(field) or info[field]
                     card = {'id': row['id'], 'info': info, 'art': art}
+                    if not match_id and (not sure or same and previous.get('loose')):
+                        card['loose'] = True  # a likely one: not good enough for the age rating
                     self.store.save(key, card)
                     pending[key] = card
                     changed += 1
@@ -568,6 +855,17 @@ class CardDownloads:
         if pending:
             self.dispatch(self.on_cards, pending)
         self.dispatch(self.finish, job, text, suggestions)
+
+    def picture(self, file, checksum, stop):
+        """One picture; a connection that broke off gets a second try."""
+        try:
+            return self.store.artwork(file, checksum, stop)
+        except HTTPError:
+            raise
+        except (OSError, HTTPException, ValueError):
+            if stop.wait(1.5):
+                raise InterruptedError from None
+            return self.store.artwork(file, checksum, stop)
 
     def finish(self, job, status, suggestions):
         job.status = status
