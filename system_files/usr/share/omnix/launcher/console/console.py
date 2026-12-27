@@ -57,7 +57,8 @@ class Console(Gtk.Application):
         self.working=False;self.rescan_pending=False;self.notice='';self.notice_id=0;self.external=None
         self.storage=LibraryStorage();self.transfers=Transfers(self.storage,self.job_done)
         self.cards=CardStore()
-        self.card_downloads=CardDownloads(self.cards,GLib.idle_add,self.cards_changed,self.cards_finished)
+        self.card_downloads=CardDownloads(self.cards,GLib.idle_add,self.cards_changed,self.cards_finished,
+                                          lambda:self.shell.sys.prefs.get('steam_cards',True) is True)
         self.consoles=ConsoleStore()
         self.console_downloads=ConsoleDownloads(self.consoles,GLib.idle_add,self.console_art_changed,self.console_art_done)
         self.card_scope='current'
@@ -163,6 +164,7 @@ class Console(Gtk.Application):
         if self.rescan_pending:
             self.rescan_pending=False
             self.scan()
+        else: self.scan_result()
 
     def watch_drives(self,now=False):
         """While games wait for a drive: look now and then whether it is back, and read the library again."""
@@ -359,7 +361,21 @@ class Console(Gtk.Application):
             try: GLib.idle_add(self.set_groups,refresh())
             except Exception as ex: GLib.idle_add(self.scan_error,str(ex))
         threading.Thread(target=work,daemon=True).start()
+    scan_before=None  # the games there were, while somebody waits to hear what a scan finds
+    def look_for_games(self):
+        """A scan that somebody asked for: it says what came of it."""
+        if self.scan_before is None: self.scan_before=set(self.game_index)
+        self.message('Looking for new games…',0);self.scan()
+    def scan_result(self):
+        if self.scan_before is None: return
+        before,self.scan_before=self.scan_before,None
+        new=[g['name'] for k,g in self.game_index.items() if k not in before];gone=len(before-set(self.game_index))
+        text=f'New: {new[0]}' if len(new)==1 else f'{len(new):,} new games found.' if new else 'No new games found.'
+        if gone: text+=f' {gone:,} no longer there.'
+        if self.drive_notice: text+=' A network drive is not connected.'
+        self.message(text,8)
     def scan_error(self,msg):
+        self.scan_before=None
         self.working=False;self.message('Library refresh failed: '+msg)
         if self.rescan_pending:
             self.rescan_pending=False
@@ -912,7 +928,7 @@ class Console(Gtk.Application):
         if self.overlay=='card-details':
             system,game=self.subject()
             saved=self.cards.records.get(title_id(system,game))
-            return [('Update card' if saved else 'Download card','LaunchBox Games Database','download-card'),
+            return [('Update card' if saved else 'Download card','From LaunchBox and Steam' if self.shell.sys.prefs.get('steam_cards',True) is True else 'From LaunchBox','download-card'),
                     ('Choose match','Suggestions for this name','choose-card'),
                     ('Search the catalog','Type a name to look up','search-card'),
                     ('Edit details','Name, year, genre and more','edit-meta')]
@@ -1054,7 +1070,7 @@ class Console(Gtk.Application):
                                     hint='Leave empty to use the downloaded value',
                                     words=self.shell.words('field-'+field,[str(g.get(field) or '') for _,g in self.shell.catalog.by_key.values()]))
         elif old=='card-matches':
-            self.download_card(match_id=int(choice.removeprefix('card-match-')))
+            chosen=choice.removeprefix('card-match-');self.download_card(match_id=int(chosen) if chosen.isdecimal() else chosen)
 
     def save_settings(self):
         people.write(people.folder()/'titles.json',self.autoplay)

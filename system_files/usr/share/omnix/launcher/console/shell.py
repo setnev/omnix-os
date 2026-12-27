@@ -2914,7 +2914,7 @@ class Shell(PageMenus, ConsoleEditor, ControlCenter, PeoplePages, ParentalPages,
     def rows_library(self):
         ui = self.ui
         rows = [row('Refresh the library', 'Working…' if ui.working else 'Scan for new games',
-                    act=lambda: (ui.scan(), ui.message('Refreshing the library in the background.')), do='Scan')]
+                    act=ui.look_for_games, do='Scan')]
         from gamepad import PROFILES
         g = ui.guide
         rows += [row('In a game', '', 'header'),
@@ -2944,11 +2944,19 @@ class Shell(PageMenus, ConsoleEditor, ControlCenter, PeoplePages, ParentalPages,
             rows[-1] = row('Game', job.name, 'info')
         rows.append(row('Cards to update', 'All cards' if ui.card_update else 'Missing info or cover art', kind,
                         adjust=step_filter, hold=0))
+        on = self.sys.prefs.get('steam_cards', True) is True
+
+        def switch_steam():
+            self.sys.prefs['steam_cards'] = not on
+            self.sys.save_prefs()
+
+        rows.append(row('Also look on Steam', 'On' if on else 'Off', 'toggle', act=switch_steam, on=on,
+                        detail='For newer consoles, when LaunchBox has no game or cover. Sends the title to Steam.'))
         if busy:
             return rows + [row('Downloading', job.status, 'meter', on=job.at / max(1, job.total)),
                            row('Cancel the download', 'Cancelling…' if job.stop.is_set() else 'Keeps finished cards',
                                act=job.stop.set, do='Cancel')]
-        return rows + [row('Download game cards', job.status if job else 'LaunchBox Games Database',
+        return rows + [row('Download game cards', job.status if job else 'From LaunchBox and Steam' if on else 'From LaunchBox',
                            act=ui.download_cards, do='Download')]
 
     def rows_downloads(self):

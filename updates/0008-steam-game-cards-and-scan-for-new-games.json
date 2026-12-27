@@ -1,0 +1,23 @@
+{
+ "id": 8,
+ "track": "features",
+ "title": "Steam game cards and Scan for new games",
+ "notes": [
+  "Steam is a second source for covers, backgrounds and descriptions.",
+  "Library > Options > Scan for new games looks for games you added."
+ ],
+ "date": "2026-12-27",
+ "needs": [
+  1,
+  6,
+  7
+ ],
+ "files": {
+  "console/README.md": "3d012edc8fbd9932aee77d7e75f9f8c10b7fd96d664ae5d396471a2d63824ce3",
+  "console/cards.py": "27605a443db38a9dfe2d98115e28be4a527d638ed9b8792471aaf25415f4e7df",
+  "console/console.py": "e82d17137eb0a22fdab2fb41cb72842e11581f97424b647c3cdf768ff18c4326",
+  "console/page_menus.py": "99b28f733f41343529f685caccb06dde8c83972be07b323904036b63cccac419",
+  "console/shell.py": "84f269cdace3173e6bc3ccfdb3e1e7ec9cfc6c3e5edf41f1815c8dead9a8cec7",
+  "console/steam.py": "52d2dd29674caf2575d92d91513cc7c802fd478a6cd0da65056076167c9abae9"
+ }
+}

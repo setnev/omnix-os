@@ -20,6 +20,7 @@ from urllib.request import Request, urlopen
 from xml.etree.ElementTree import ParseError, iterparse
 from zipfile import BadZipFile, ZipFile
 
+import steam
 from storage import title_id
 
 ROOT = Path.home() / '.local/share/omnix/cards'
@@ -550,6 +551,8 @@ class Matcher:
 
     def find(self, system, game, saved=None):
         """(entries, sure): one entry is the answer, several are a question. sure: the title is really the same, and no other game has it."""
+        if steam.is_steam(saved):  # Steam is off or did not answer
+            saved = None
         exact = Catalog.match(self.db, system, game, saved) if saved or system not in FOLDERS or not self.inside.title(game) else []
         if exact and not saved and any('(' in row['name'] for row in exact):  # "Name (Japan)": there may be others of that name
             by_name = self.platform(system)[1]
@@ -577,6 +580,11 @@ class Matcher:
         if not found and 'windows' in near:  # newer games: the same title elsewhere says more than a longer one here
             found = self.holding(system, titles, game)
         return found, False
+
+    def called(self, system, game):
+        """What the game says it is; else what its file or folder is called."""
+        inner = self.inside.title(game) if system in FOLDERS else ''
+        return [plain(inner)] if inner else self.titles(game)
 
     def suggest(self, system, game, query=None, limit=12):
         """Something to choose from: the words of the title, with fewer and fewer of them until the catalog knows some."""
@@ -696,7 +704,7 @@ class CardStore:
             finally:
                 stage.unlink(missing_ok=True)
 
-    def artwork(self, name, checksum, stop):
+    def artwork(self, name, checksum, stop, url=None):
         directory = self.root/'art'
         directory.mkdir(parents=True, exist_ok=True)
         source = Path(name)
@@ -709,7 +717,7 @@ class CardStore:
         with tempfile.NamedTemporaryFile('w+b', dir=directory, delete=False) as output:
             stage = Path(output.name)
             try:
-                req = Request(IMAGE_URL + quote(name, safe=''), headers={'User-Agent': 'Omnix/1.0'})
+                req = Request(url or IMAGE_URL + quote(name, safe=''), headers={'User-Agent': 'Omnix/1.0'})
                 with urlopen(req, timeout=12) as response:
                     Catalog.copy(response, output, stop, 18 * 2**20,
                                  total=int(response.headers.get('Content-Length') or 0))
@@ -749,8 +757,8 @@ class CardJob:
 
 
 class CardDownloads:
-    def __init__(self, store, dispatch, on_cards, on_finished):
-        self.store = store
+    def __init__(self, store, dispatch, on_cards, on_finished, use_steam=lambda: False):
+        self.store, self.use_steam = store, use_steam
         self.catalog = Catalog(store.root)
         self.dispatch = dispatch
         self.on_cards = on_cards
@@ -781,40 +789,59 @@ class CardDownloads:
             warning = self.catalog.ready(job.stop, lambda phase: setattr(job, 'status', phase))
             with closing(connect(self.catalog.path, read_only=True)) as db:
                 matcher = Matcher(db)
+                store = steam.Steam(self.use_steam(), title_words)
                 for index, (system, game, previous) in enumerate(targets, 1):
                     if job.stop.is_set():
                         raise InterruptedError
                     job.at = index
                     job.status = f'{index:,} / {job.total:,} · {game["name"]}'
                     if query is not None:
-                        suggestions = [dict(row) for row in matcher.suggest(system, game, query)]
+                        suggestions = self.offers(matcher, store, system, game, query)
                         skipped += 1
                         continue
                     saved_id = (previous or {}).get('id') if not choose else None
-                    matches, sure = matcher.find(system, game, match_id or saved_id)
+                    wanted = match_id or saved_id
+                    if steam.is_steam(wanted):
+                        found = store.game(wanted) if store.on else None
+                        if not found:  # keep the card as it is
+                            skipped += 1
+                            continue
+                        matches, sure = [found], False
+                    else:
+                        matches, sure = matcher.find(system, game, wanted)
+                        if not matches and not choose and system in steam.SYSTEMS:
+                            found = store.same(matcher.called(system, game))
+                            matches = [found] if found else []
                     if choose or len(matches) != 1 or (match_id and matches[0]['id'] != match_id):
                         skipped += 1
                         if job.key and not match_id:
-                            suggestions = [dict(row) for row in matcher.suggest(system, game)]
+                            suggestions = self.offers(matcher, store, system, game)
                         continue
                     row = matches[0]
                     key = title_id(system, game)
                     same = previous and previous['id'] == row['id']
                     art = dict(previous['art']) if same else {}
-                    roles = self.catalog.images(db, row['id'], game['path'])
-                    if 'covers' not in roles:
-                        cover = matcher.cover_elsewhere(system, row, game['path'])
-                        if cover:
-                            roles['covers'] = cover
+                    if steam.is_steam(row['id']):
+                        roles = dict(row['pictures'])
+                        row['genre'] = store.genre(row)
+                    else:
+                        roles = self.catalog.images(db, row['id'], game['path'])
+                        if 'covers' not in roles:
+                            cover = matcher.cover_elsewhere(system, row, game['path'])
+                            if cover:
+                                roles['covers'] = cover
+                        if 'covers' not in roles and system in steam.SYSTEMS:
+                            found = store.same([GROUPS.sub('', row['name'])])
+                            roles = {**(found['pictures'] if found else {}), **roles}
                     if 'fanart' in roles:
                         roles.pop('screenshots', None)
                     failures = not ('covers' in roles or 'covers' in game.get('art', {}))
-                    for role, (file, checksum) in roles.items():
+                    for role, source in roles.items():
                         if not update and (role in game.get('art', {}) or
                                            role in art and (self.store.root/'art'/art[role]).is_file()):
                             continue
                         try:
-                            art[role] = self.picture(file, checksum, job.stop)
+                            art[role] = self.picture(source, job.stop)
                         except HTTPError as error:
                             if error.code == 429:
                                 raise ValueError('Artwork server asked Omnix to retry later.') from error
@@ -846,6 +873,8 @@ class CardDownloads:
                 text = f'{changed:,} updated · {skipped:,} unmatched'
             if missing_art:
                 text += f' · {missing_art:,} with unavailable artwork'
+            if store.failed:
+                text += ' · Steam did not answer'
             if warning:
                 text += ' · ' + warning
         except InterruptedError:
@@ -856,16 +885,24 @@ class CardDownloads:
             self.dispatch(self.on_cards, pending)
         self.dispatch(self.finish, job, text, suggestions)
 
-    def picture(self, file, checksum, stop):
-        """One picture; a connection that broke off gets a second try."""
+    def offers(self, matcher, store, system, game, query=None):
+        """What to choose from, the catalog's first; Steam's are marked as such."""
+        rows = [dict(row) for row in matcher.suggest(system, game, query)]
+        if system in steam.SYSTEMS:
+            rows += store.suggest([query] if query else matcher.called(system, game))
+        return rows
+
+    def picture(self, source, stop):
+        """One picture; a connection that broke off gets a second try. source: name, checksum and, for Steam, the address."""
+        file, checksum, *url = source
         try:
-            return self.store.artwork(file, checksum, stop)
+            return self.store.artwork(file, checksum, stop, *url)
         except HTTPError:
             raise
         except (OSError, HTTPException, ValueError):
             if stop.wait(1.5):
                 raise InterruptedError from None
-            return self.store.artwork(file, checksum, stop)
+            return self.store.artwork(file, checksum, stop, *url)
 
     def finish(self, job, status, suggestions):
         job.status = status

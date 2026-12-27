@@ -180,6 +180,7 @@ class PageMenus:
                    row('Sort by', SORT[q.sort], act=lambda: self.filter_choose('sort'), id='page.sort')]
             if q.active():
                 out.append(row('Clear filters', '', act=self.closing(self.clear_filters), do='Clear', id='page.clear'))
+            out.append(row('Scan for new games', 'Scanning…' if self.ui.working else '', act=self.closing(self.ui.look_for_games), do='Scan', id='page.scan'))
             if game:
                 out += [row(short(game[1].get('name', '')), '', 'header'), self.collect_line(*game), self.favorite_line(*game)]
             return out
