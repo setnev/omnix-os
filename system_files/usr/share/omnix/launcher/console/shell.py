@@ -95,7 +95,7 @@ BUTTON_GROUPS = {
         ('game.restart', 'Restart game', CHANGE), ('game.close', 'Close game', CHANGE)],
     'Games': [
         ('game.play', 'Play', NORMAL), ('game.stream', 'Play While Installing', NORMAL), ('game.share', 'Play Without Installing', NORMAL),
-        ('game.open', 'Open a game or console', NORMAL), ('game.favorite', 'Favorite', NORMAL),
+        ('game.ways', 'Install options', NORMAL), ('game.open', 'Open a game or console', NORMAL), ('game.favorite', 'Favorite', NORMAL),
         ('game.properties', 'Options', NORMAL), ('game.info', 'Game info', NORMAL)],
     'Every page': [
         ('press.select', 'Select on everything else', NORMAL), ('press.back', 'Back', NORMAL), ('press.type', 'Typing on the keyboard', NORMAL),
@@ -198,6 +198,7 @@ class Shell(PageMenus, ConsoleEditor, ControlCenter, PeoplePages, ParentalPages,
         # details
         self.subject = None
         self.detail_button = 0
+        self.ways_at = None  # the menu under Install is open: which line has the focus
         self.seen_choices = {}  # same_choice(): what there was to choose
         self.details_parent = 'home'
         # quick access
@@ -260,6 +261,8 @@ class Shell(PageMenus, ConsoleEditor, ControlCenter, PeoplePages, ParentalPages,
     def play_target(self):
         """What Select starts on the page that is open: it may change under the player's thumb when files go."""
         if self.ui.overlay == 'details' and self.subject:
+            if self.ways_at is not None:
+                return 'details', self.way()
             return 'details', self.detail_buttons()[min(self.detail_button, len(self.detail_buttons()) - 1)][0]
         return None
 
@@ -271,7 +274,7 @@ class Shell(PageMenus, ConsoleEditor, ControlCenter, PeoplePages, ParentalPages,
         if was != subject or seen == names or index >= len(seen):
             return index
         name = seen[index]
-        return names.index(name) if name in names else 0 if name in ('stream', 'share', 'mode-stream', 'mode-share') else index
+        return names.index(name) if name in names else 0 if name in ('ways', 'mode-stream', 'mode-share') else index
 
     def settling(self):
         return time.monotonic() < self.settle_until
@@ -291,7 +294,7 @@ class Shell(PageMenus, ConsoleEditor, ControlCenter, PeoplePages, ParentalPages,
             with ui.storage.mutex:
                 local = sorted(ui.storage.entries, key=lambda k: -(ui.favorites.history.get(k) or {}).get('last', 0))
             rows = shelves(self.catalog, ui.groups, ui.favorites.history, ui.favorite_items(), local,
-                           ui.console_keys(), ui.console_name, pinned=self.pinned())
+                           ui.console_keys(), ui.console_name, pinned=self.pinned(), hidden=ui.collections.hidden)
             self.all_shelves = rows
             latest = rows[0][1][0] if rows and rows[0][0] == 'Recently played' else None
             latest = latest and title_id(*latest[1:])
@@ -311,7 +314,7 @@ class Shell(PageMenus, ConsoleEditor, ControlCenter, PeoplePages, ParentalPages,
             ui = self.ui
             members = ui.collections.keys(self.query.collection) if self.query.collection else None
             self.lib_cache = library(self.catalog, ui.groups, self.query, ui.favorites, ui.favorites.history,
-                                     self.is_local, ui.console_name, members)
+                                     self.is_local, ui.console_name, members, ui.collections.hidden)
             if self.lib_keep:  # the list was read again, not chosen again: stay on the same game, wherever it is now
                 self.lib_cursor = next((i for i, x in enumerate(self.lib_cache) if title_id(*x) == self.lib_keep), self.lib_cursor)
                 self.lib_keep = None
@@ -475,7 +478,7 @@ class Shell(PageMenus, ConsoleEditor, ControlCenter, PeoplePages, ParentalPages,
     # ----- navigation -----
     def go(self, page, **kw):
         ui = self.ui
-        self.mini = None
+        self.mini = self.ways_at = None
         if self.collecting and page not in ('library', 'details'):
             self.collecting = None
             self.query.clear()
@@ -643,6 +646,8 @@ class Shell(PageMenus, ConsoleEditor, ControlCenter, PeoplePages, ParentalPages,
         if page in ui.SHEETS:
             rows = ui.sheet_rows()
             return self.row_button(rows[min(ui.cursor, len(rows) - 1)]) if rows else BUTTONS['press.select']
+        if page == 'details' and self.subject and self.ways_at is not None:
+            return BUTTONS['game.' + self.way()]
         if page == 'details' and self.subject:
             buttons = self.detail_buttons()
             return BUTTONS['game.' + buttons[min(self.detail_button, len(buttons) - 1)][0]]
@@ -1090,15 +1095,48 @@ class Shell(PageMenus, ConsoleEditor, ControlCenter, PeoplePages, ParentalPages,
             self.keep_console(kw['console'])
 
     # details
+    def other_ways(self):
+        """What the gear at Install offers: the ways to start without waiting for the installation."""
+        system, game = self.subject
+        if not self.ui.is_remote(system, game):
+            return []
+        job = self.ui.transfers.active(title_id(system, game))
+        ways = self.install_ways(system, game)
+        return list(ways[1:]) if not job else [m for m in ways if m == 'stream' and job.action == 'install']
+
+    def way(self):
+        """The line of that menu with the focus; the menu closes when there is nothing to choose any more."""
+        ways = self.other_ways()
+        if self.ways_at is None or not ways:
+            self.ways_at = None
+            return 'play'
+        self.ways_at = min(self.ways_at, len(ways) - 1)
+        return ways[self.ways_at]
+
+    def ways_action(self, action):
+        ways, mode = self.other_ways(), self.way()
+        if self.ways_at is None:
+            return
+        if action in ('up', 'down'):
+            self.ways_at += 1 if action == 'down' else -1
+            if self.ways_at < 0:
+                self.ways_at = None
+            else:
+                self.ways_at = min(self.ways_at, len(ways) - 1)
+        elif action in ('back', 'left', 'right', 'properties'):
+            self.ways_at = None
+        elif action == 'play' and not self.settling():
+            self.ways_at = None
+            self.ui.launch_with(*self.subject, mode)
+
     def detail_buttons(self):
         ui = self.ui
         system, game = self.subject
         fav = ui.favorites.has(system, game)
         buttons = [('play', self.play_label(system, game))]
         if ui.is_remote(system, game) and not (ui.running and ui.running['key'] == title_id(system, game)):
-            job = ui.transfers.active(title_id(system, game))
-            ways = self.install_ways(system, game)[1:] if not job else [m for m in self.install_ways(system, game) if m == 'stream' and job.action == 'install']
-            buttons += [(mode, MODES[mode][0]) for mode in ways]
+            if self.other_ways():
+                buttons.append(('ways', ''))  # the gear at Install
         buttons += [('favorite', 'Unfavorite' if fav else 'Favorite'),
                    ('properties', 'Options')]
         if system in PLATFORMS and not game.get('spec'):
@@ -1111,9 +1149,13 @@ class Shell(PageMenus, ConsoleEditor, ControlCenter, PeoplePages, ParentalPages,
         if not self.subject:
             self.go('home')
             return
+        if self.ways_at is not None:
+            return self.ways_action(action)
         system, game = self.subject
         buttons = self.detail_buttons()
         self.detail_button = min(self.detail_button, len(buttons) - 1)
+        if action == 'down' and buttons[self.detail_button][0] == 'ways':
+            action = 'play'
         if action in ('left', 'right'):
             self.detail_button = (self.detail_button + (1 if action == 'right' else -1)) % len(buttons)
         elif action == 'up':
@@ -1129,8 +1171,8 @@ class Shell(PageMenus, ConsoleEditor, ControlCenter, PeoplePages, ParentalPages,
                 ui.launch_with(system, game, 'install')
             elif name == 'play':
                 ui.request_play(system, game)
-            elif name in MODES:
-                ui.launch_with(system, game, name)
+            elif name == 'ways':
+                self.ways_at = 0
             elif name == 'favorite':
                 added = ui.favorites.toggle(system, game)
                 ui.message(game['name'] + (' added to favorites.' if added else ' removed from favorites.'), 3)
@@ -1342,6 +1384,8 @@ class Shell(PageMenus, ConsoleEditor, ControlCenter, PeoplePages, ParentalPages,
                             lambda name=name, argv=argv, wm=wm: ui.os_controls.open_app(name, argv, wm), icon,
                             'app application'))
         for system, game in self.catalog.by_key.values():
+            if ui.collections.is_hidden(system, game):
+                continue
             out.append(item('game', game.get('name', ''), ui.console_name(system),
                             lambda system=system, game=game: self.open_details(system, game), '',
                             f"{system} {find.genre(game)} {game.get('genre') or ''} {game.get('year') or ''}", system, game))
@@ -1420,7 +1464,7 @@ class Shell(PageMenus, ConsoleEditor, ControlCenter, PeoplePages, ParentalPages,
             count = lambda test: sum(1 for it in games if test(it))
             if key == 'show':
                 options = [(label, f'{total if k == "all" else count(lambda it: self.game_shown(it["system"], it["game"], k)):,}',
-                            k) for k, label in SHOW.items()]
+                            k) for k, label in SHOW.items() if k != 'hidden']
             elif key == 'players':
                 options = [('Any', f'{total:,}', None)] + [
                     (f'{n} or more', f'{count(lambda it: find.players(it["game"]) >= n):,}', n) for n in (2, 3, 4)]
@@ -4242,7 +4286,11 @@ class Shell(PageMenus, ConsoleEditor, ControlCenter, PeoplePages, ParentalPages,
             ui.press()
         elif kind == 'libtab':
             self.set_query(console=value)
+        elif kind == 'way':
+            self.ways_at = value
+            ui.press()
         elif kind == 'detail':
+            self.ways_at = None
             self.detail_button = value
             ui.press()
         elif kind == 'menu':

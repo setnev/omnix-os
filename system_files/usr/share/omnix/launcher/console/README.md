@@ -228,3 +228,8 @@ Hold a key, delete or space to repeat it; **Control Center → Controllers → T
 - **Restart needed:** the start script, the keeper, services and the system image. `cover.py` shows "Updating" over the whole screen until the new launcher has drawn its first page; **Timing** sets how long at most.
 - If a new version does not start, it is taken back and Omnix goes on.
 - `scripts/updates.py new` decides by the files; `--restart` asks for a restart anyway.
+
+## Install options and hidden titles
+
+- The gear at **Install** opens Play While Installing and Play Without Installing (`Shell.other_ways`, `ways_action`).
+- **Hide Title** in the options of a game takes it out of the Library, Home and the search, per profile (`library_prefs.Collections.hidden`). Favorites and collections keep it. **Library > Options > Show > Hidden** lists them.

@@ -45,9 +45,21 @@ class Collections:
         self.items = [{**c, 'games': [g for g in c.get('games') or [] if isinstance(g, dict) and g.get('system') and g.get('path')]}
                       for c in data.get('items') or [] if isinstance(c, dict) and c.get('id') and c.get('name')]
         self.pinned = [p for p in data.get('pinned') or [] if isinstance(p, str)]
+        self.hidden = {(g['system'], g['path']) for g in data.get('hidden') or [] if isinstance(g, dict) and g.get('system') and g.get('path')}
 
     def save(self):
-        _save('collections.json', {'items': self.items, 'pinned': self.pinned})
+        _save('collections.json', {'items': self.items, 'pinned': self.pinned,
+                                   'hidden': [{'system': s, 'path': p} for s, p in sorted(self.hidden)]})
+
+    def is_hidden(self, system, game):
+        """Hidden titles show only in the Library's filter Hidden, in Favorites and in the collections they were put in."""
+        return (system, game.get('path')) in self.hidden
+
+    def hide(self, system, game):
+        """Hide a title or bring it back; True when it is hidden now."""
+        self.hidden ^= {(system, game['path'])}
+        self.save()
+        return self.is_hidden(system, game)
 
     def get(self, ident):
         return next((c for c in self.items if c['id'] == ident), None)

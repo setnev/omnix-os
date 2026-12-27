@@ -17,6 +17,7 @@ from shell_data import ALL, NEEDS, OFFLINE, SHELF_TITLES, SHOW, SORT
 from storage import human_size, title_id
 from theme import COVER_SIZES
 import timing
+from library_prefs import MODES
 
 THEME = None
 BG_TOP = (.05, .085, .15, 1)
@@ -1108,7 +1109,10 @@ def paint_details(s, active=True):
 
     def wide(name, label, k):
         size = (22 if name == 'play' else 17) - 5 * k
+        if name == 'ways':
+            return 52
         return max(200 - 60 * k, measure(s, label, size, True) + 80) if name == 'play' else measure(s, label, size, True) + 40 - 12 * k + 26 * (name == 'favorite')
+    anchor = 54
     k = 0  # 0..1: how much closer together the buttons are, until they all fit
     while k < 1 and 54 + sum(wide(*b, k) + 12 for b in buttons) > 1236:
         k += .1
@@ -1122,11 +1126,18 @@ def paint_details(s, active=True):
             w = wide(name, label, k)
             s.box(x, 392, w, 60, 14, ACCENT)
             glyph(s, 'activity' if label.startswith(('Install', 'Uninstall')) else 'play', x + 22, 410, 24, ON_ACCENT)
+            anchor = x
             s.text(label, x + 56, 407 + 3 * k, w - 60, size, True, ON_ACCENT)
             if on:
                 halo(s, BUTTONS['game.play'], x - 4, 388, w + 8, 68, 17, True)
             else:
                 halo(s, BUTTONS['game.play'], x, 392, w, 60, 14, False)
+        elif name == 'ways':  # part of the button before it
+            x -= 8
+            w, here = 52, on or sh.ways_at is not None
+            s.box(x, 392, w, 60, 14, FOCUS if here else (*ACCENT[:3], .8))
+            glyph(s, 'settings', x + 14, 410, 24, INK if here else ON_ACCENT)
+            halo(s, BUTTONS['game.ways'], x, 392, w, 60, 14, on and sh.ways_at is None)
         else:
             icon = name == 'favorite'
             w = wide(name, label, k)
@@ -1157,8 +1168,27 @@ def paint_details(s, active=True):
         s.text(label, 840, y, 120, 15, col=DIM)
         s.text(value, 960, y, 250, 15, True)
         y += 28
+    ways = sh.other_ways() if sh.ways_at is not None else ()
+    if ways:
+        ways_menu(s, ways, anchor)
     if active:
         button_bar(s, 'accept', 'back', 'view', 'more', 'guide')
+
+
+def ways_menu(s, ways, x):
+    """The menu that hangs under Install."""
+    sh = s.ui.shell
+    w = max(measure(s, MODES[m][0], 17, True) for m in ways) + 76
+    s.box(x, 460, w, 12 + 52 * len(ways), 14, (*PANEL[:3], 1))
+    s.box(x, 460, w, 12 + 52 * len(ways), 14, (*ACCENT[:3], .55), 1.5)
+    for i, mode in enumerate(ways):
+        y, on = 466 + 52 * i, i == sh.ways_at
+        if on:
+            s.box(x + 6, y, w - 12, 48, 10, FOCUS)
+        halo(s, BUTTONS['game.' + mode], x + 6, y, w - 12, 48, 10, on)
+        glyph(s, 'play', x + 20, y + 14, 20, INK if on else WHITE)
+        s.text(MODES[mode][0], x + 52, y + 13, w - 60, 17, True, INK if on else WHITE)
+        hit(s, x + 6, y, w - 12, 48, 'way', i)
 
 
 def step_mark(s, how, x, y):

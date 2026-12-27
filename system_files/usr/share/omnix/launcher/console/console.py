@@ -919,6 +919,7 @@ class Console(Gtk.Application):
                 fav=self.favorites.has(system,game)
                 choices.append(('Remove from favorites' if fav else 'Add to favorites','Show it on the Favorites screen','favorite'))
             choices.append(('Collections',self.shell.collected(system,game),'collect'))
+            choices.append(('Unhide Title' if self.collections.is_hidden(system,game) else 'Hide Title','','hide'))
             if self.properties_parent=='favorites' and self.favorites.sort=='manual':
                 choices.append(('Move in the list','','fav-move'))
             if self.favorites.recent(key): choices.append(('Remove from Recently Played','Its play time stays','forget-recent'))
@@ -957,7 +958,7 @@ class Console(Gtk.Application):
     # What a choice on a game's sheet does: opens something (an arrow), or acts (a button with that word).
     OPENS=('collect','fav-move','parental','activity','card-details','edit-meta','choose-card','search-card','pad-map','steam-storage')
     VERBS={'launch':'Play','mode-install':'Install','mode-stream':'Play','mode-share':'Play','install':'Install','cancel':'Cancel','remove-cached':'Uninstall',
-           'autoplay':'Change','favorite':'Change','forget-recent':'Remove','download-card':'Download','reset-edits':'Undo'}
+           'autoplay':'Change','favorite':'Change','hide':'Change','forget-recent':'Remove','download-card':'Download','reset-edits':'Undo'}
     CHANGES=('remove-cached','autoplay','reset-edits')
 
     def sheet_rows(self):
@@ -1031,6 +1032,7 @@ class Console(Gtk.Application):
             elif choice=='favorite':
                 added=self.favorites.toggle(system,game)
                 self.message(game['name']+(' added to favorites.' if added else ' removed from favorites.'),3)
+            elif choice=='hide': self.shell.hide_title(system,game)
             elif choice=='fav-move': self.back();self.fav_moving=True
             elif choice=='forget-recent':
                 self.favorites.forget_recent(key);self.shell.home_cache=None

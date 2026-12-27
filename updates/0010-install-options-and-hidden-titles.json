@@ -1,0 +1,27 @@
+{
+ "id": 10,
+ "track": "features",
+ "title": "Install options and hidden titles",
+ "notes": [
+  "A gear at Install opens Play While Installing and Play Without Installing.",
+  "Hide Title takes a game out of the Library, Home and search. Library > Options > Show > Hidden lists hidden titles."
+ ],
+ "date": "2026-12-27",
+ "needs": [
+  1,
+  6,
+  7,
+  8,
+  9
+ ],
+ "files": {
+  "console/README.md": "81a47ca65daec50d582d983782af85bea80579523337bd9b8366adaa37a6c40c",
+  "console/console.py": "47aa8b00b461c634a91c9c911363dffd565e6bb2c8c6dc49f9e919ee5a7c392e",
+  "console/library_prefs.py": "9e8b9fda126b9864e0f1820272c1751602d1b6b12d11fd9808b7d2d9fff150c7",
+  "console/page_menus.py": "c1537433eb72fbb442d234723fd71eee9d7841e2af9d94dfbd810d84931347e0",
+  "console/shell.py": "d34369b5773555881e3124789388aa1d9e5f587042a2897f3179ff353cb1a645",
+  "console/shell_data.py": "a9ab6419a52ee16c06ca12689b90de5b48bf02fea3fd793720c8920452274cf0",
+  "console/shell_paint.py": "c9d4021166ee1651edc327b11cae327aeaf077c56dc40d50ac8e8336aebb070f"
+ },
+ "live": true
+}

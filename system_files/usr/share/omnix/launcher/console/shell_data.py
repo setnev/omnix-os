@@ -8,7 +8,7 @@ from pathlib import Path
 # Whether a game can start, in the same words on every page.
 OFFLINE, NEEDS, GONE = 'Installed', 'Not Installed', 'Network share not connected'
 SHOW = {'all': 'All games', 'local': OFFLINE, 'share': NEEDS,
-        'favorites': 'Favorites', 'unplayed': 'Not played yet', 'played': 'Played'}
+        'favorites': 'Favorites', 'unplayed': 'Not played yet', 'played': 'Played', 'hidden': 'Hidden'}
 SORT = {'name': 'Name', 'recent': 'Recently played', 'most': 'Most played', 'time': 'Play time',
         'year': 'Release year', 'console': 'Console', 'added': 'Recently added'}
 ALL = '*'
@@ -127,12 +127,15 @@ class Catalog:
         return [(console, game) for game in group.get('games', [])]
 
 
-def library(catalog, groups, query, favorites, history, local, console_name, members=None):
-    """[(system, game)] for the Library page. members: {(system, path)} of the collection that is open."""
+def library(catalog, groups, query, favorites, history, local, console_name, members=None, hidden=()):
+    """[(system, game)] for the Library page. members: {(system, path)} of the collection that is open, hidden: those that
+    only the filter Hidden shows."""
     words = _words(query.text)
     rows = []
     for system, game in catalog.games(query.console, groups):
         if not matches(game, words) or members is not None and (system, game['path']) not in members:
+            continue
+        if members is None and ((system, game['path']) in hidden) != (query.show == 'hidden'):
             continue
         if query.genre and game.get('genre') != query.genre:
             continue
@@ -175,21 +178,23 @@ def genres(catalog, groups, console):
     return sorted(counts, key=lambda g: (-counts[g], g.casefold()))
 
 
-def shelves(catalog, groups, history, favorites_items, local_keys, console_keys, console_name, limit=18, pinned=()):
+def shelves(catalog, groups, history, favorites_items, local_keys, console_keys, console_name, limit=18, pinned=(), hidden=()):
     """Home's shelves: [(title, [item])] where an item is ('game', system, game), ('console', key) or ('collection', id)."""
     out = []
+    seen = {key: sg for key, sg in catalog.by_key.items() if (sg[0], sg[1]['path']) not in hidden} if hidden else catalog.by_key
     recent = sorted(((row.get('last', 0), key) for key, row in history.items()
-                     if key in catalog.by_key and row.get('last') and not row.get('hidden')), reverse=True)
+                     if key in seen and row.get('last') and not row.get('hidden')), reverse=True)
     if recent:
         out.append(('Recently played', [('game', *catalog.by_key[key]) for _, key in recent[:limit]]))
-    favorites = [('game', system, game) for system, game in favorites_items if not game.get('missing')]
+    favorites = [('game', system, game) for system, game in favorites_items
+                 if not game.get('missing') and (system, game['path']) not in hidden]
     if favorites:
         out.append(('Favorites', favorites[:limit]))
-    local = [('game', *catalog.by_key[key]) for key in local_keys if key in catalog.by_key]
+    local = [('game', *catalog.by_key[key]) for key in local_keys if key in seen]
     if local:
         out.append(('Cached games', local[:limit]))
     if catalog.added and catalog.by_key:
-        newest = sorted(catalog.by_key.values(), key=lambda sg: -catalog.added.get(sg[1]['path'], 0))
+        newest = sorted(seen.values(), key=lambda sg: -catalog.added.get(sg[1]['path'], 0))
         out.append(('Recently added', [('game', system, game) for system, game in newest[:limit]]))
     consoles = [('console', key) for key in console_keys if groups.get(key, {}).get('games')]
     if consoles:
@@ -199,9 +204,9 @@ def shelves(catalog, groups, history, favorites_items, local_keys, console_keys,
     if not recent:
         # Nothing played yet: offer something to start with.
         first = next((key for key in console_keys if groups.get(key, {}).get('games')), None)
-        if first:
+        if first and any((first, g['path']) not in hidden for g in groups[first]['games']):
             out.insert(0, (STARTER + console_name(first),
-                           [('game', first, game) for game in groups[first]['games'][:limit]]))
+                           [('game', first, game) for game in groups[first]['games'] if (first, game['path']) not in hidden][:limit]))
     return out
 
 

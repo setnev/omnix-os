@@ -67,6 +67,18 @@ class PageMenus:
         return row('Remove from Favorites' if on else 'Add to Favorites', act=self.closing(flip), do='Remove' if on else 'Add',
                    id='page.favorite')
 
+    def hide_line(self, system, game):
+        from shell import row
+        hidden = self.ui.collections.is_hidden(system, game)
+        return row('Unhide Title' if hidden else 'Hide Title', act=self.closing(lambda: self.hide_title(system, game)),
+                   do='Unhide' if hidden else 'Hide', id='page.hide')
+
+    def hide_title(self, system, game):
+        hidden = self.ui.collections.hide(system, game)
+        self.data_changed()
+        self.lib_keep = None  # the next one takes its place in the list
+        self.ui.message(game['name'] + (' hidden. Library › Show › Hidden lists it.' if hidden else ' is no longer hidden.'), 4)
+
     def collect_line(self, system, game):
         from shell import row
         return row('Collections', self.collected(system, game), act=lambda: self.open_collect(system, game), id='page.collect')
@@ -121,7 +133,7 @@ class PageMenus:
                 out.append(self.pin_line(item[1]))
             out.append(self.ribbons_line())
             if game:
-                out += [self.info_line(*game), self.rules_line(*game)]
+                out += [self.info_line(*game), self.rules_line(*game), self.hide_line(*game)]
             return out
         self.open_mini(self.item_name(item) if item else 'Home', rows)
 
@@ -182,7 +194,8 @@ class PageMenus:
                 out.append(row('Clear filters', '', act=self.closing(self.clear_filters), do='Clear', id='page.clear'))
             out.append(row('Scan for new games', 'Scanning…' if self.ui.working else '', act=self.closing(self.ui.look_for_games), do='Scan', id='page.scan'))
             if game:
-                out += [row(short(game[1].get('name', '')), '', 'header'), self.collect_line(*game), self.favorite_line(*game)]
+                out += [row(short(game[1].get('name', '')), '', 'header'), self.collect_line(*game), self.favorite_line(*game),
+                        self.hide_line(*game)]
             return out
         self.open_mini('Library', rows)
 
