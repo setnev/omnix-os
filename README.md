@@ -228,6 +228,9 @@ Game cards, covers and ESRB ratings come from the LaunchBox Games Database and p
 | System image | A new Bazzite under Omnix (only on the OMNIX OS image) | On |
 | Experimental features | Unfinished things to try. They can break | Off |
 
+Updates that need no restart install by themselves while nobody plays, and a message tells you; a switch on the same page turns that off. For the
+others Omnix restarts behind a page that says "Updating".
+
 An update that is built on one from another track brings that one along, and the page says so. Every update is signed by this repository's
 workflow and checked before anything is written. **Undo the last installation** goes back one step, and a launcher that does not start after an
 update goes back by itself. In a terminal: `/usr/libexec/omnix/omnix-update status`. More: [docs/UPDATES.md](docs/UPDATES.md).

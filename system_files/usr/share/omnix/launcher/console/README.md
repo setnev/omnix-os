@@ -221,3 +221,10 @@ administrator.
 ## The on-screen keyboard
 
 Hold a key, delete or space to repeat it; **Control Center → Controllers → Timing** sets how soon. The suggestions are above the keys: press Up from the top row, or step through them with the shoulder buttons.
+
+## Updates while Omnix is open
+
+- **No restart needed:** when an update has only files that the launcher reads itself, the new version loads behind the old one and takes over on the same page (`inflight.py`, `handover.py`). It waits until no game runs and nobody is in the middle of something. Afterwards a message says what was updated. **Control Center → Updates → Install small updates by itself** switches this off.
+- **Restart needed:** the start script, the keeper, services and the system image. `cover.py` shows "Updating" over the whole screen until the new launcher has drawn its first page; **Timing** sets how long at most.
+- If a new version does not start, it is taken back and Omnix goes on.
+- `scripts/updates.py new` decides by the files; `--restart` asks for a restart anyway.

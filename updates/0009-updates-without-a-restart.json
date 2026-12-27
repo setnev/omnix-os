@@ -1,0 +1,30 @@
+{
+ "id": 9,
+ "track": "features",
+ "title": "Updates without a restart",
+ "notes": [
+  "Updates that need no restart install by themselves while nobody plays. A message tells you, and you stay on the same page.",
+  "When Omnix has to restart, a page that says Updating covers the screen until it is back.",
+  "If a new version does not start, the old one goes on.",
+  "This update itself still needs one restart."
+ ],
+ "date": "2026-12-27",
+ "needs": [
+  1,
+  7,
+  8
+ ],
+ "files": {
+  "console/README.md": "d399a4d1732c6e35736850a1d00600ccf9fd7e7ca2cf6e25b3fdc68d14a916fc",
+  "console/console.py": "0cf84955ed85965dc0fb2eb8cde8e76091c454f310919198e68d48471dd27dec",
+  "console/cover.py": "e6bbbfeed4a5f863daddab8d87ee2ae10750b6a2a3d3b886deeadce8354f6b80",
+  "console/handover.py": "e4f1a73a8056882717f0e2e178dc4320f8f0427fb3921bf8495638c0dea63f94",
+  "console/inflight.py": "6d47af359294e14d96eded15ef010667325ea968e0ec9617934612d4a9a443b1",
+  "console/start": "1e850ad39585a2be750fde3c1d168e7716b0da036bf85e80cf4e764cf711a396",
+  "console/timing.py": "b289c44eb3579f177f8c341882b980924b14dad4f1c32c9c023ec3ce2ffe1eea",
+  "console/update_pages.py": "136cf01dab6a06ea0eac6b3948cfdbe96941054e8794be5ba3efa331e1f3dfde",
+  "console/updates.py": "7a451645e9f20395e4b4d57712dd707d0782ad2829229748febd6c4b35073398",
+  "root-libexec/omnix-update": "7a451645e9f20395e4b4d57712dd707d0782ad2829229748febd6c4b35073398"
+ },
+ "live": false
+}

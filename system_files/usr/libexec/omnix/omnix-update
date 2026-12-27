@@ -47,6 +47,7 @@ PLACES = {'console': (USER, '.local/share/omnix-console', 0o644), 'emulators': (
           'user-units': (USER, '.config/systemd/user', 0o644),
           'root-libexec': (ROOT, '/usr/local/libexec/omnix', 0o755), 'root-units': (ROOT, '/etc/systemd/system', 0o644),
           'root-udev': (ROOT, '/etc/udev/rules.d', 0o644)}
+NEEDS_RESTART = ('console/start', 'console/inflight.py')  # what keeps running while the launcher is replaced
 RUNNABLE = ('start', 'steam-entry')
 NAME = re.compile(r'[a-z0-9-]+/[A-Za-z0-9_][A-Za-z0-9_.@-]*')
 OURS = re.compile(r'(\d\d-)?(omnix|bc250)[a-z0-9.@-]*')
@@ -166,6 +167,17 @@ def choose(index, tracks, have, able=lambda u: True):
             out.add(i)
             todo += by[i]['needs']
     return [by[i] for i in sorted(out)]
+
+
+def live(u):
+    """Whether the running launcher can take it over without a restart: whoever made the update said so, and it has only
+    files that the launcher, or a game when it starts, reads by itself."""
+    return (u.get('live') is True and not u.get('image') and not u.get('enable') and bool(u['files'])
+            and all(can_be_live(name) for name in u['files']))
+
+
+def can_be_live(name):
+    return name.partition('/')[0] in ('console', 'emulators', 'library-bin') and name not in NEEDS_RESTART
 
 
 def result(index, chosen, have, who):
@@ -467,6 +479,15 @@ class Updates:
         save(self.prefs_file, self.prefs)
 
     @property
+    def by_itself(self):
+        """Updates that need no restart are installed without asking."""
+        return self.prefs.get('by_itself', True) is True
+
+    def set_by_itself(self, on):
+        self.prefs['by_itself'] = bool(on)
+        save(self.prefs_file, self.prefs)
+
+    @property
     def due(self):
         every = LOOKS[self.look]
         return bool(every) and not 0 <= time.time() - self.half.state.get('looked', 0) < every
@@ -500,7 +521,7 @@ class Updates:
         short = lambda u: {k: u.get(k) for k in ('id', 'track', 'title', 'notes', 'date')}
         return {'tracks': [{'name': k, 'title': t, 'on': k in self.tracks, 'about': about,
                             'waiting': sum(u['track'] == k for u in waiting)} for k, t, _, about in TRACKS],
-                'waiting': [{**short(u), 'asked': u['track'] in self.tracks} for u in waiting],
+                'waiting': [{**short(u), 'asked': u['track'] in self.tracks, 'live': live(u)} for u in waiting], 'by_itself': self.by_itself,
                 'installed': [short(u) for u in reversed(index['updates']) if u['id'] in have],
                 'looked': half.state.get('looked', 0), 'look': self.look, 'staged': bool(half.state.get('staged')),
                 'undo': len(set(half.state['have']) - set(journal['before']['have'])) if journal.get('state') == 'done' else 0,

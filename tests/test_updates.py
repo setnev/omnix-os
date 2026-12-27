@@ -361,6 +361,15 @@ class Published(unittest.TestCase):
         us, have = tool.check()
         self.assertEqual(tool.changed(us), {}, 'Changed files belong into an update: scripts/updates.py new')
 
+    def test_what_needs_no_restart(self):
+        up = module('updates_live', 'system_files/usr/share/omnix/launcher/console/updates.py')
+        u = {'live': True, 'files': {'console/shell.py': '0'}}
+        self.assertTrue(up.live(u))
+        self.assertFalse(up.live({'files': u['files']}), 'nobody said so')
+        self.assertFalse(up.live({**u, 'image': 'sha256:0'}) or up.live({**u, 'enable': ['x']}))
+        for name in ('console/start', 'console/inflight.py', 'root-libexec/omnix-update', 'user-units/x.service'):
+            self.assertFalse(up.live({**u, 'files': {**u['files'], name: '0'}}), name)
+
     def test_the_check_finds_a_missing_part(self):
         tool = module('updates_tool', 'scripts/updates.py')
         self.assertEqual(tool.fits_together({'a': 'import b\nb.x()\nb.y', 'b': 'def x(): pass'}), ['a wants b.y'])

@@ -236,6 +236,8 @@ def new(args):
     needs = sorted({last[f] for f in left if f in last} | set(args.needs) | ({1} if us else set()))
     u = {'id': i, 'track': args.track, 'title': args.title, 'notes': args.note or [args.title], 'date': datetime.date.today().isoformat(),
          'needs': needs, 'files': left}
+    stops = [f for f in left if not updates.can_be_live(f)]
+    u['live'] = not (args.restart or stops or args.image or args.enable)
     for key in ('hardware', 'enable', 'image'):
         if getattr(args, key):
             u[key] = getattr(args, key)
@@ -250,6 +252,8 @@ def new(args):
         to.unlink()
         raise
     print(f'{to.relative_to(TOP)}: {len(left)} files, needs {needs or "nothing"}. Commit it together with its files.')
+    print('Consoles take it over while Omnix is shown, and only say so afterwards.' if u['live'] else
+          'Omnix restarts behind the page "Updating"' + (': ' + ', '.join(stops) if stops else '') + '.')
 
 
 def build(folder):
@@ -274,6 +278,7 @@ def main():
     x.add_argument('--needs', type=int, action='append', default=[])
     x.add_argument('--hardware', choices=['bc250'])
     x.add_argument('--enable', action='append')
+    x.add_argument('--restart', action='store_true', help='needs a restart of the launcher although its files alone would not')
     x.add_argument('--image', help='digest of a published image: sha256:...')
     args = ap.parse_args()
     try:

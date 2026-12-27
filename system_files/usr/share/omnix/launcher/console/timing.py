@@ -30,6 +30,7 @@ PARTS = (
         'nopad': ('When no controller is left in a game', (3, 6, 10, 15, 30), 6),
         'cable': ('Before Wi-Fi comes back without the cable', (3, 5, 10, 20, 30, 60), 5),
         'rejoin': ('During a game, look for an 8BitDo that wakes up, every', (10, 20, 30, 60, 120), 30),
+        'cover': ('Longest “Updating” page while Omnix restarts', (30, 60, 90, 120, 180), 90),
         'stuck': ('Before an unchanged vibration is stopped', (3, 5, 10, 15, 20, 30), 10)}))
 ALL = {key: entry for _, part in PARTS for key, entry in part.items()}
 USUAL = {key: usual for key, (_, _, usual) in ALL.items()}

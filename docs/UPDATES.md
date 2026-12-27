@@ -14,6 +14,8 @@ Consoles get small updates from this repository. Each update belongs to one **tr
    ```
 
    `--hardware bc250` keeps it to that board, `--enable omnix-x.service` turns on a service, `--needs 7` adds something it is built on.
+   The script says whether consoles can take it over without a restart: only launcher files, but not `start` and `inflight.py`. Add `--restart`
+   when the files alone do not show that a restart is needed.
 4. **Commit the update together with its files** and push to `main`. The workflow *Publish updates* tests, signs and publishes it.
 
 Tracks: `security`, `patches`, `controllers`, `drivers`, `features`, `emulators`, `system`, `experimental`.
@@ -38,6 +40,10 @@ Tracks: `security`, `patches`, `controllers`, `drivers`, `features`, `emulators`
 - Only the places in `PLACES` can be written, and as root only files whose names start with `omnix` or `bc250`.
 - Files are saved before they are replaced. An error or a power cut in the middle puts all of them back.
 - A file that somebody changed by hand is not replaced without asking.
-- Nothing is installed by itself or during a game. Looking for updates happens every day, every week or never.
+- Looking for updates happens every day, every week or never. Nothing is installed during a game.
+- **No restart needed** (`"live": true`): installed by itself when nobody is in the middle of something. The new launcher loads behind the old one and
+  takes over on the same page; a message says what was updated. Only when every waiting update is of this kind, and the person has not switched off
+  *Install small updates by itself*. If the new version does not start, the old one goes on and the update is taken back.
+- **Restart needed**: the person installs it. The page "Updating" (`console/cover.py`) covers the screen until the new launcher has drawn its first page.
 - After an update, a launcher that has not come up in three starts is taken back.
 - Once an image contains an update, the console's own copy of those files goes away.

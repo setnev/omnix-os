@@ -34,6 +34,7 @@ from controller_menu import ControllerMenu
 from controller_adapters import adapter_for
 from controller_runtime import recover_orphaned_settings
 import nintendo
+from handover import Handover
 from console_preferences import console_preferences, effective_bindings, load_preferences, title_bindings
 from console_settings import ConsoleSettings
 from emulator_preferences import graphics_values
@@ -52,6 +53,7 @@ SHORTCUTS=('volume-up','volume-down','mute-toggle','screenshot','overlay-toggle'
 class Console(Gtk.Application):
     def __init__(self):
         super().__init__(application_id='net.omnix.Console')
+        self.handover=Handover(self)
         self.splash=Splash(self)
         self.window=None;self.hud=self.hud_area=None;self.hud_on=False;self.groups={};self.keys=[];self.system='psx';self.pos=0;self.overlay=None;self.cursor=0
         self.working=False;self.rescan_pending=False;self.notice='';self.notice_id=0;self.external=None
@@ -113,11 +115,13 @@ class Console(Gtk.Application):
         self.window.connect('notify::is-active',self.splash.activated)
         self.window.connect('key-press-event',self.key)
         self.window.connect('key-release-event',self.key_release)
-        self.window.fullscreen();self.window.show_all();self.window.present()
+        self.handover.before();self.window.fullscreen();self.window.show_all();self.window.present()
         if INDEX.exists():
             try: self.set_groups(json.loads(INDEX.read_text()))
             except (ValueError,OSError): pass
-        self.shell.start_people()
+        if not self.handover.same_person(): self.shell.start_people()
+        if not self.shell.signin: self.handover.restore()
+        self.handover.watch();self.handover.shown()
         self.scan()
         GLib.timeout_add_seconds(3,self.restage_tiles)
         self.reopen_pads=threading.Event()
@@ -144,6 +148,7 @@ class Console(Gtk.Application):
         games=self.group().get('games',[])
         return games[self.pos] if games else {}
     def remember(self):
+        if self.handover.frozen: return
         if self.current(): self.positions[self.system]=self.current()['path']
         CACHE.mkdir(parents=True,exist_ok=True)
         people.write(state_file(),{'system':self.system,'positions':self.positions,'library':self.library_console})
@@ -353,6 +358,7 @@ class Console(Gtk.Application):
         self.card_downloads.start(targets,name,update=self.card_update,bulk=True)
         self.area.queue_draw()
     def scan(self):
+        if self.handover.frozen: return
         if self.working:
             self.rescan_pending=True
             return
@@ -472,6 +478,7 @@ class Console(Gtk.Application):
         p=subprocess.run(['wmctrl','-lx'],capture_output=True,text=True)
         return p.stdout.splitlines()
     def tick(self):
+        if self.handover.frozen: return True
         self.shell.profiles.sync()
         if self.running and self.running.get('memory'): self.running['memory'].look()
         if time.monotonic()-self.last_action<120: self.check_drives()  # somebody is looking at a game
@@ -1086,6 +1093,7 @@ class Console(Gtk.Application):
         return 'library'
 
     def pad(self,action):
+        if self.handover.frozen: return False
         done=self.handle_pad(action)
         self.hud_check()
         return done
@@ -1471,6 +1479,7 @@ class Console(Gtk.Application):
 
 
     def key(self,widget,event):
+        if self.handover.frozen: return True
         if self.shell.firmware_busy: return True
         k=Gdk.keyval_name(event.keyval)
         if self.behind() and k not in ('F1','F3'): return True
@@ -1508,6 +1517,7 @@ class Console(Gtk.Application):
             self.press(acts[k]);return True
         return False
     def click(self,widget,event):
+        if self.handover.frozen: return True
         if self.shell.firmware_busy: return True
         if event.button!=1 or self.behind(): return False
         x=(event.x-self.screen.origin[0])/self.screen.scale;y=(event.y-self.screen.origin[1])/self.screen.scale
