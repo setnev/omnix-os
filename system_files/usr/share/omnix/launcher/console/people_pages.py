@@ -63,7 +63,7 @@ class PeoplePages:
     def open_signin(self, first=False):
         ui = self.ui
         if not first and (ui.running or ui.external):
-            ui.message('Close the game before changing to another profile.', 5)
+            ui.message('Close the game first.', 5)
             return
         everyone = self.people.list
         self.signin = {'cursor': everyone.index(self.people.me), 'moved': False, 'first': first}
@@ -116,13 +116,13 @@ class PeoplePages:
         if not (self.signin and self.signin['first']) and person['id'] == self.people.current:
             self.leave_signin()
             return
-        self.unlock(person, 'Sign in', lambda: self.switch_to(person['id']))
+        self.unlock(person, 'Sign In', lambda: self.switch_to(person['id']))
 
     def switch_to(self, ident):
         """Change to another person: everything that is their own is read again."""
         ui, s = self.ui, self.sys
         if ui.running or ui.external:
-            ui.message('Close the game before changing to another profile.', 5)
+            ui.message('Close the game first.', 5)
             return
         first, self.signin = self.locked_out(), None
         person = self.people.get(ident)
@@ -183,14 +183,14 @@ class PeoplePages:
 
         def answer(value):
             if value == 'switch':
-                self.unlock(owner, 'Sign in', lambda: self.switch_to(owner['id']))
+                self.unlock(owner, 'Sign In', lambda: self.switch_to(owner['id']))
             else:
                 self.stay.add(key)
         if self.people.switch == 'auto':
             self.stay.add(key)  # asked once for a lock, not at every press
             return answer('switch')
         self.pick(f"Switch to {owner['name']}?", [('Switch', '', 'switch'), (f"Stay with {self.people.me['name']}", '', 'stay')], None,
-                  answer, detail=f"This controller belongs to {owner['name']}.", secs='normal', id='switch profile')
+                  answer, detail=f"Linked to {owner['name']}", secs='normal', id='switch profile')
 
     # ----- locks -----
     def unlock(self, person, title, go, parent=None, why=''):
@@ -201,25 +201,25 @@ class PeoplePages:
             return
         parent = parent or ui.overlay
         if lock.wait():
-            ui.message(f'Too many wrong tries. Try again in {lock.wait()} seconds.', 5)
+            ui.message(f'Locked for {lock.wait()} seconds.', 5)
             return
 
         def check(text):
             if lock.check(text):
                 go()
             elif lock.wait():
-                ui.message(f'Too many wrong tries. Try again in {lock.wait()} seconds.', 5)
+                ui.message(f'Locked for {lock.wait()} seconds.', 5)
             else:
                 self.ui.feel('error')
-                ask('Wrong PIN. Try again.' if lock.kind == 'pin' else 'That was not right. Try again.')
+                ask('Incorrect PIN.' if lock.kind == 'pin' else 'Incorrect sequence.')
 
         def ask(hint=''):
             ui.overlay = parent
             if lock.kind == 'pin':
-                self.keyboard(f"{title} · {person['name']}", '', on_done=check, secret=True, hint=hint or (why + ' ' if why else '') + 'Enter the PIN',
+                self.keyboard(f"{title} · {person['name']}", '', on_done=check, secret=True, hint=hint or (why + ' ' if why else '') + '',
                               hold='normal', digits=True)
             else:
-                self.open_lock(title, person, check, hint or why or 'Press your button sequence')
+                self.open_lock(title, person, check, hint or why or 'Enter your button sequence')
         ask()
 
     def open_lock(self, title, person, done, text, show=False, parent=None):
@@ -260,15 +260,15 @@ class PeoplePages:
             return go()  # has just been given
         if not locked:
             if not me['admin']:
-                return self.ui.message('An administrator has to set up a sign-in lock first.', 5)
-            return self.pick('This needs your sign-in lock', [('Set up a lock', '', 'new'), ('Cancel', '', None)], '',
+                return self.ui.message('Administrator sign-in lock required.', 5)
+            return self.pick('Sign-In Lock Required', [('Set Up Lock', '', 'new'), ('Cancel', '', None)], '',
                              lambda v: v and self.choose_lock(me, then=go), secs='normal', id='needs a lock',
-                             detail=f"A {self.guard.levels['critical']['name']} button is only made easier with it.")
+                             detail=f"Required to lower a {self.guard.levels['critical']['name']} button.")
         if me in locked:
             return self.unlock(me, what, go)
         if len(locked) == 1:
             return self.unlock(locked[0], what, go)
-        self.pick('Which administrator?', [(p['name'], '', p['id']) for p in locked] + [('Cancel', '', None)], '',
+        self.pick('Administrator', [(p['name'], '', p['id']) for p in locked] + [('Cancel', '', None)], '',
                   lambda ident: ident and self.unlock(self.people.get(ident), what, go), detail=what, secs='normal', id='approve')
 
     def choose_lock(self, person, then=None):
@@ -279,45 +279,45 @@ class PeoplePages:
         def chosen(kind):
             if kind == 'none':
                 lock.clear()
-                self.ui.message(f"{person['name']} signs in without a PIN or sequence.", 4)
+                self.ui.message(f"{person['name']}: sign-in lock off.", 4)
             elif kind == 'pin':
                 self.new_lock_pin(person, then)
             elif kind == 'sequence':
                 self.new_sequence(person, then)
 
         def ask():
-            self.pick('Sign-In Lock', [('PIN', '4 to 8 digits', 'pin'),
-                                       ('Button sequence', f'{SHORTEST} to {LONGEST} buttons', 'sequence'),
-                                       ('No lock' if then is None else 'Not now', '', 'none' if then is None else 'later')],
+            self.pick('Sign-In Lock', [('PIN', '4–8 digits', 'pin'),
+                                       ('Button Sequence', f'{SHORTEST}–{LONGEST} buttons', 'sequence'),
+                                       ('No Lock' if then is None else 'Not Now', '', 'none' if then is None else 'later')],
                       lock.kind or 'none', chosen, detail=person['name'], secs='normal', id='sign in lock')
         if mine and lock.is_set:
-            self.unlock(person, 'Change the lock', ask)
+            self.unlock(person, 'Change Lock', ask)
         else:
             ask()
 
     def save_lock(self, person, kind, text, then):
         self.people.lock(person['id']).put(kind, text)
-        self.ui.message({'pin': 'The PIN', 'sequence': 'The button sequence'}[kind] + f" of {person['name']} is set.", 4)
+        self.ui.message({'pin': 'PIN', 'sequence': 'Button sequence'}[kind] + ' saved.', 4)
         if callable(then):
             then()
 
     def new_lock_pin(self, person, then=None, hint=''):
         def again(first):
             if not Lock.valid(first):
-                return self.new_lock_pin(person, then, 'Use 4 to 8 digits.')
-            self.keyboard('Enter the new PIN again', '', secret=True, hint='To make sure', hold='normal', digits=True,
+                return self.new_lock_pin(person, then, '4–8 digits')
+            self.keyboard('Confirm PIN', '', secret=True, hint='', hold='normal', digits=True,
                           on_done=lambda second: self.save_lock(person, 'pin', first, then) if second == first else
-                          self.new_lock_pin(person, then, 'The two did not match. Start again.'))
-        self.keyboard('Choose a PIN', '', on_done=again, secret=True, hint=hint or '4 to 8 digits', hold='normal', digits=True)
+                          self.new_lock_pin(person, then, 'Entries do not match.'))
+        self.keyboard('New PIN', '', on_done=again, secret=True, hint=hint or '4–8 digits', hold='normal', digits=True)
 
     def new_sequence(self, person, then=None, hint=''):
         def again(first):
             if not Lock.good([int(b) for b in first.split()]):
-                return self.new_sequence(person, then, f'Use {SHORTEST} to {LONGEST} buttons, and not just one of them.')
-            self.open_lock('Press the sequence again', person, lambda second: self.save_lock(person, 'sequence', first, then)
-                           if second == first else self.new_sequence(person, then, 'The two did not match. Start again.'),
-                           'To make sure')
-        self.open_lock('Choose a button sequence', person, again, hint or f'{SHORTEST} to {LONGEST} buttons', show=True)
+                return self.new_sequence(person, then, f'Use {SHORTEST}–{LONGEST} buttons, at least two different ones.')
+            self.open_lock('Confirm Sequence', person, lambda second: self.save_lock(person, 'sequence', first, then)
+                           if second == first else self.new_sequence(person, then, 'Entries do not match.'),
+                           '')
+        self.open_lock('New Button Sequence', person, again, hint or f'{SHORTEST}–{LONGEST} buttons', show=True)
 
     # ----- what needs an administrator -----
     def over_page(self):
@@ -405,12 +405,12 @@ class PeoplePages:
             if ident:
                 self.unlock(self.people.get(ident), 'Approve ' + what, approved, parent=base, why=why)
         if len(locked) == 1:
-            ui.message(why or 'An administrator has to approve this.', 6)
+            ui.message(why or 'Administrator approval required.', 6)
             chosen(locked[0]['id'])
             return
         # With no lock there is nothing to check: it is a reminder and no protection, and says so.
-        self.pick('An administrator has to approve this',
-                  [(p['name'], '' if locked else 'No lock', p['id']) for p in locked or self.people.admins()] + [('Cancel', '', None)],
+        self.pick('Administrator Approval',
+                  [(p['name'], '' if locked else 'No Lock', p['id']) for p in locked or self.people.admins()] + [('Cancel', '', None)],
                   '', chosen, detail=why or what, secs='normal', id='approve')
 
     # ----- Control Center › Profiles -----
@@ -420,9 +420,9 @@ class PeoplePages:
         rows = [self.person_row(p) for p in crowd.list]
         if len(crowd.list) < MOST:
             rows.append(row('Add Profile', act=self.add_person, do='Add', hold='risky', id='people.admin.add'))
-        rows += [row('Sign-In', 'Ask at startup' if crowd.ask else 'Automatic', act=lambda: self.open_sub('signins'))]
+        rows += [row('Sign-In', 'Ask at Startup' if crowd.ask else 'Automatic', act=lambda: self.open_sub('signins'))]
         if len(crowd.list) > 1 and (open_ := [p['name'] for p in crowd.admins() if not crowd.lock(p['id']).is_set]):
-            rows.append(row('No Sign-In Lock', ', '.join(open_), detail='Anyone can sign in to this administrator profile and approve changes.',
+            rows.append(row('No Sign-In Lock', ', '.join(open_), detail='Changes can be approved without a PIN or sequence.',
                             act=lambda: self.choose_lock(next(p for p in crowd.admins() if not crowd.lock(p['id']).is_set)), id='people.admin.lock'))
         return rows
 
@@ -430,10 +430,11 @@ class PeoplePages:
         from shell import row
         crowd = self.people
         return [row('Profile Select at Startup', 'On' if crowd.ask else 'Off', 'toggle', act=self.flip_ask, on=crowd.ask, id='people.admin.ask',
-                    detail='Profiles with a PIN or button sequence always ask for it, also when this is off.'),
+                    detail='Profiles with a sign-in lock always ask for it.'),
                 row('Unrecognized Controller', people.SWITCH[crowd.switch], 'cycle', adjust=self.step_switch, id='people.admin.switch',
-                    detail='What happens when a controller that is linked to another profile is used.'),
-                row('Controller IDs', f'{len(self.ui.controllers.connected)} connected', act=self.open_ids)]
+                    detail='For controllers linked to another profile.',
+                    facts=[('Ask', 'Choose whether to switch'), ('Switch', 'Sign in the linked profile'), ('Ignore', 'Stay signed in')]),
+                row('Controller IDs', f'{len(self.ui.controllers.connected)} Connected', act=self.open_ids)]
 
     def rows_me(self):
         """The signed-in profile's own page."""
@@ -444,8 +445,8 @@ class PeoplePages:
     def person_row(self, p):
         from shell import row
         crowd = self.people
-        facts = ['Administrator' if p['admin'] else 'Standard', {'pin': 'PIN', 'sequence': 'Button sequence', None: ''}[crowd.lock(p['id']).kind],
-                 'Signed in' if p['id'] == crowd.current else '']
+        facts = ['Administrator' if p['admin'] else 'Standard', {'pin': 'PIN', 'sequence': 'Button Sequence', None: ''}[crowd.lock(p['id']).kind],
+                 'Signed In' if p['id'] == crowd.current else '']
         r = row(p['name'], ' · '.join(f for f in facts if f), act=lambda: self.open_person(p['id']), id='people.open.' + p['id'])
         r['person'] = p
         return r
@@ -464,15 +465,15 @@ class PeoplePages:
             color = list(AVATAR_COLORS)[len(self.people.list) % len(AVATAR_COLORS)]
             person = self.people.add(text, {'symbol': 'Initial', 'color': color})
             if not person:
-                self.ui.message('Choose a name that is not in use yet.', 4)
+                self.ui.message('Name already in use.', 4)
                 return
             self.open_person(person['id'])
             me = self.people.me
             if me['admin'] and not any(self.people.lock(p['id']).is_set for p in self.people.admins()):
                 self.choose_lock(me, then=lambda: None)
-                self.picker['title'] = 'Protect your own profile?'
-                self.picker['detail'] = 'So that only you can approve what others change.'
-        self.keyboard('Name of the new profile', '', on_done=done, hint=f'Up to {NAME} characters')
+                self.picker['title'] = 'Protect Your Profile?'
+                self.picker['detail'] = 'Only you can then approve changes.'
+        self.keyboard('Profile Name', '', on_done=done, hint=f'Up to {NAME} characters')
 
     def person_rows(self, ident, short=False):
         """short: as My Profile, without what only an administrator decides."""
@@ -486,10 +487,10 @@ class PeoplePages:
         lock = crowd.lock(ident)
         out = [row('Name', p['name'], act=lambda: self.rename_person(ident), id=pre + 'name'),
                row('Avatar', self.avatar_label(p), act=lambda: self.open_avatar(ident), id=pre + 'avatar'),
-               row('Sign-In Lock', {'pin': 'PIN', 'sequence': 'Button sequence', None: 'None'}[lock.kind],
+               row('Sign-In Lock', {'pin': 'PIN', 'sequence': 'Button Sequence', None: 'None'}[lock.kind],
                    act=lambda: self.choose_lock(p), id=pre + 'lock')]
         if not mine:
-            out.append(row('Sign in', act=lambda: self.enter(p), do='Sign in', id='people.enter'))
+            out.append(row('Sign In', act=lambda: self.enter(p), do='Sign In', id='people.enter'))
         if not short:
             out.append(row('Administrator', 'On' if p['admin'] else 'Off', 'toggle', act=lambda: self.flip_admin(ident), on=p['admin'],
                        hold='critical', id='people.admin.role'))
@@ -499,7 +500,7 @@ class PeoplePages:
         present = {pad.key for pad in self.ui.controllers.connected}
         names = self.ui.controllers.names()
         for r in p['pads']:
-            out.append(row(names.get(r['key'], {}).get('name') or r['name'], '' if r['key'] in present else 'Not connected', do='Unlink',
+            out.append(row(names.get(r['key'], {}).get('name') or r['name'], '' if r['key'] in present else 'Not Connected', do='Unlink',
                            act=lambda k=r['key']: crowd.unlink(ident, k), id=pre + 'unlink', hold='risky'))
         out.append(row('Link Controller', act=lambda: self.start_link(ident), do='Link', id=pre + 'link', hold='risky'))
         if crowd.can_delete(ident) and not short:
@@ -518,28 +519,28 @@ class PeoplePages:
         def done(text):
             name = self.people.free_name(text, ident)
             if not name:
-                self.ui.message('Choose a name that is not in use yet.', 4)
+                self.ui.message('Name already in use.', 4)
                 return
             self.people.get(ident)['name'] = name
             self.people.save()
             if self.stack:
                 self.stack[-1]['title'] = name
-        self.keyboard('Name of this profile', self.people.get(ident)['name'], on_done=done, hint=f'Up to {NAME} characters')
+        self.keyboard('Profile Name', self.people.get(ident)['name'], on_done=done, hint=f'Up to {NAME} characters')
         if ident == self.people.current:
             self.entry.hold = 'normal'
 
     def flip_admin(self, ident):
         p = self.people.get(ident)
         if not self.people.set_admin(ident, not p['admin']):
-            self.ui.message('One administrator has to stay.', 4)
+            self.ui.message('At least one administrator is required.', 4)
         elif p['admin'] and not self.people.lock(ident).is_set:
-            self.ui.message(f"{p['name']} is an administrator now. Set a PIN or button sequence as well.", 6)
+            self.ui.message(f"{p['name']} is now an administrator. A sign-in lock is recommended.", 6)
 
     def delete_person(self, ident):
         name = self.people.get(ident)['name']
-        self.pick(f'Delete {name}?', [('Keep', '', 'no'), ('Delete', 'Favorites, themes and settings', 'yes')], None,
-                  lambda v: v == 'yes' and self.people.delete(ident) and (self.pop(), self.ui.message(f'{name} was deleted.', 4)),
-                  hold=('yes',), id='delete profile')
+        self.pick(f'Delete {name}?', [('Keep', '', 'no'), ('Delete', '', 'yes')], None,
+                  lambda v: v == 'yes' and self.people.delete(ident) and (self.pop(), self.ui.message(f'{name} deleted.', 4)),
+                  hold=('yes',), id='delete profile', detail='Deletes its favorites, theme and settings.')
 
     # avatars
     @staticmethod
@@ -561,9 +562,9 @@ class PeoplePages:
             except OSError:
                 files = []
             if not files:
-                self.ui.message('Put PNG, JPEG or WebP pictures in Pictures › Avatars first.', 6)
+                self.ui.message('No pictures in Pictures › Avatars.', 6)
                 return
-            self.pick('Picture', [('No picture', '', '')] + [(f.stem, '', str(f)) for f in files[:200]],
+            self.pick('Picture', [('None', '', '')] + [(f.stem, '', str(f)) for f in files[:200]],
                       person['avatar'].get('picture', ''), lambda v: change(picture=v), secs='normal', id='avatar picture')
 
         def rows():
@@ -595,18 +596,18 @@ class PeoplePages:
                 crowd.unlink(owner['id'], key)
         who = crowd.list if me['admin'] or not ours else [me]
         return row('Linked Profile', owner['name'] if owner else 'Nobody', id='people.mine.pad' if ours else 'people.admin.pad', act=lambda: self.pick(
-            'Signs in', [(p['name'], '', p['id']) for p in who] + [('Nobody', '', None)], owner and owner['id'], done, id='people.pad', secs='risky'))
+            'Linked Profile', [(p['name'], '', p['id']) for p in who] + [('Nobody', '', None)], owner and owner['id'], done, id='people.pad', secs='risky'))
 
     def start_link(self, ident):
         from shell import row
         person = self.people.get(ident)
 
         def rows():
-            return [row('Press any button on the controller', '', 'info'), row('B cancels', '', 'info')]
+            return [row('Press Any Button', '', 'info'), row('B cancels', '', 'info')]
 
         def leave():
             self.linking = None
-        self.push('Link a controller to ' + person['name'], rows, leave=leave)
+        self.push('Link Controller · ' + person['name'], rows, leave=leave)
         self.linking = (ident, time.monotonic() + .6)
 
     def link_press(self, path, new):
@@ -624,16 +625,16 @@ class PeoplePages:
         if back in new:
             return
         if key is None:
-            ui.message('This controller has no ID to remember it by.', 5)
+            ui.message('This controller cannot be linked.', 5)
             return
         owner, person = self.people.owner(key), self.people.get(ident)
         name = ui.controllers.names().get(key, {}).get('name', 'Controller')
         if owner and owner['id'] != ident and not self.people.me['admin']:
-            ui.message(f"{name} belongs to {owner['name']}.", 5)
+            ui.message(f"{name} is linked to {owner['name']}.", 5)
             return
         self.people.link(ident, key, name)
         self.stay.discard(key)
-        ui.message(f"{name} signs in {person['name']} now.", 4)
+        ui.message(f"{name} linked to {person['name']}.", 4)
 
     # ----- which controller is which -----
     def open_ids(self):
@@ -650,7 +651,7 @@ class PeoplePages:
                 pressed = bool(ui.pressed.get(pad.path))
                 out += [row(pad.name, 'Pressed' if pressed else '', 'header'),
                         row('ID', pad.key[:12], 'info'),
-                        row('Known by', ('USB port' if pad.port else 'Own address'), 'info'),
+                        row('Identified By', ('USB Port' if pad.port else 'Address'), 'info'),
                         row('Port' if pad.port else 'Address', pad.address[-46:], 'info'),
                         row('Connection', link(pad.path)['link'], 'info'),
                         row('Linked Profile', owner['name'] if owner else 'Nobody', 'info')]

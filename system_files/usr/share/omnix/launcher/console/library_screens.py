@@ -5,7 +5,7 @@ GRID_COLUMNS = 6
 GROUP_COLUMNS = 8
 # Rows shown at once, per layout.
 VISIBLE = {'strip': 1, 'grid': 2, 'list': 8, 'grouped': 3}
-DISK_SORTS = {'size': 'Size', 'name': 'Name', 'console': 'Console', 'recent': 'Recently played'}
+DISK_SORTS = {'size': 'Size', 'name': 'Name', 'console': 'Console', 'recent': 'Recently Played'}
 
 
 def favorite_rows(layout, systems):
@@ -47,14 +47,14 @@ def paint_favorites(s, active=True):
     P.backdrop(s)
     P.top_bar(s, 'favorites')
     s.text('Favorites', 56, 78, 400, 26, True)
-    s.text(f'{len(items):,} game' + ('' if len(items) == 1 else 's'), 68 + P.measure(s, 'Favorites', 26, True), 88, 300, 16, col=P.MUTED)
+    s.text(f'{len(items):,} Game' + ('' if len(items) == 1 else 's'), 68 + P.measure(s, 'Favorites', 26, True), 88, 300, 16, col=P.MUTED)
     if items:
-        P.rtext(s, 'Sorted by ' + SORTS[fav.sort].lower(), 1228, 88, 16, False, P.MUTED)
+        P.rtext(s, 'Sort By ' + SORTS[fav.sort].lower(), 1228, 88, 16, False, P.MUTED)
     if active:
         P.button_bar(s, *(('accept', 'back', 'move') if ui.fav_moving else P.ALL_BUTTONS))
     if not items:
-        s.text('No favorites yet', 56, 250, 1100, 30, True)
-        s.text('Press the Options button on a game anywhere and choose Add to Favorites.', 58, 298, 1100, 18, col=P.MUTED)
+        s.text('No Favorites', 56, 250, 1100, 30, True)
+        s.text('Options › Add to Favorites', 58, 298, 1100, 18, col=P.MUTED)
         return
     cur = min(ui.fav_cursor, len(items) - 1)
     rows = favorite_rows(fav.layout, [system for system, _ in items])
@@ -87,7 +87,7 @@ def paint_favorites(s, active=True):
         s.text(game['name'], 56, 379, 1100, 42, True, lines=2)
         last, played = fav.stats(system, game)
         facts = '   ·   '.join(filter(None, (game.get('genre', ''), game.get('year', ''), ui.storage_status(system, game),
-                                             ago(last), f'{played} plays' if played > 1 else '')))
+                                             ago(last), f'{played} Plays' if played > 1 else '')))
         s.text(facts, 58, 488, 1120, 17, col=P.MUTED)
         s.text(' '.join(game.get('description', '').split()), 58, 520, 1100, 17, lines=3)
         return
@@ -106,7 +106,7 @@ def paint_favorites(s, active=True):
             s.text(ui.console_name(system), 127, y + 32, 470, 14, col=P.MUTED)
             s.text(ui.storage_status(system, game), 640, y + 19, 330, 15, col=P.MUTED)
             last, played = fav.stats(system, game)
-            s.text(ago(last) + (f' · {played} plays' if played > 1 else ''), 1000, y + 19, 215, 15, col=P.MUTED)
+            s.text(ago(last) + (f' · {played} Plays' if played > 1 else ''), 1000, y + 19, 215, 15, col=P.MUTED)
             s.hit(54, y, 1172, 58, ('fav', i))
         return
     if layout == 'grid':

@@ -24,14 +24,14 @@ COLORS = {'Red': (.97, .27, .25), 'Orange': (1, .52, .16), 'Amber': (1, .74, .18
           'Pink': (1, .46, .74), 'White': (.95, .97, 1)}
 BUILT_IN = {
     'critical': {'name': 'Critical', 'secs': 5, 'color': 'Red',
-                 'about': 'Could break the console, the interface, the system or its software'},
-    'risky': {'name': 'Risky', 'secs': 2, 'color': 'Amber', 'about': 'Best left to the owner of this console'},
-    'normal': {'name': 'Normal', 'secs': .25, 'color': 'Green', 'about': 'Stops accidental and repeated presses'}}
+                 'about': 'Can affect the system or its software.'},
+    'risky': {'name': 'Risky', 'secs': 2, 'color': 'Amber', 'about': 'Changes a setting.'},
+    'normal': {'name': 'Normal', 'secs': .25, 'color': 'Green', 'about': 'Prevents accidental presses.'}}
 QUICK = {'press.type': 0}  # typing on the on-screen keyboard: no delay until one is chosen
 for _level in BUILT_IN.values():
     _level['chaser'] = None  # the line that runs around a held button: None is the colour of the halo
 NAME, ABOUT = 24, 80  # longest name and description
-HALOS = {'all': 'Every button', 'focus': 'Only the selected button', 'off': 'Off'}
+HALOS = {'all': 'All Buttons', 'focus': 'Selected Button', 'off': 'Off'}
 
 
 def steps(level):
@@ -78,7 +78,7 @@ class Guard:
                 kept['chaser'] = level['chaser']
             if isinstance(level.get('name'), str) and level['name'].strip():
                 kept['name'] = level['name'].strip()[:NAME]
-            if isinstance(level.get('about'), str) and level['about'] != 'Your own level':  # what new ones used to say
+            if isinstance(level.get('about'), str) and level['about'] != 'Custom level.':  # what new ones used to say
                 kept['about'] = level['about'].strip()[:ABOUT]
         buttons = data.get('buttons') if isinstance(data.get('buttons'), dict) else {}
         self.buttons = {}

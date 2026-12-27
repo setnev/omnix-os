@@ -80,7 +80,7 @@ class ConsoleSettings:
         try:
             save_preferences(self.system, values)
         except OSError as error:
-            self.ui.message(f'Could not save console settings. {error}')
+            self.ui.message(f'Settings not saved. {error}')
             return False
         self.values = values
         self.ui.console_preferences[self.system] = values
@@ -116,7 +116,7 @@ class ConsoleSettings:
 
     def reset_bindings(self):
         if self.save('bindings', {}):
-            self.ui.message('Default button layout restored.')
+            self.ui.message('Default layout restored.')
 
     def change_folder(self, value):
         if value is None:
@@ -124,7 +124,7 @@ class ConsoleSettings:
             return
         self.folder_token += 1
         system, token = self.system, self.folder_token
-        self.ui.message('Checking the ROM folder…', seconds=0)
+        self.ui.message('Checking ROM folder…', seconds=0)
 
         def validate():
             try:
@@ -137,7 +137,7 @@ class ConsoleSettings:
 
     def folder_error(self, token, error):
         if token == self.folder_token:
-            self.ui.message(f'Could not use this ROM folder. {error}')
+            self.ui.message(f'ROM folder not usable. {error}')
         return False
 
     def finish_folder(self, system, value, token=None):
@@ -147,7 +147,7 @@ class ConsoleSettings:
             value = None
         if self.save('rom_folder', value):
             self.ui.scan()
-            self.ui.message('ROM folder saved. Refreshing games in the background.')
+            self.ui.message('ROM folder saved.')
         return False
 
     def arm(self, target, handler=None):
@@ -160,7 +160,7 @@ class ConsoleSettings:
         self.capture = None
         self.capture_handler = None
         self.capture_timeout = 0
-        self.ui.message('No button pressed. Select a control to try again.')
+        self.ui.message('No button pressed.')
         return False
 
     def stop_input(self):
@@ -201,6 +201,6 @@ class ConsoleSettings:
                 write_assignments(assignments)
                 controllers.assignments = assignments
             except OSError as error:
-                self.ui.message(f'Binding saved. Could not switch from emulator controls. {error}')
+                self.ui.message(f'Button saved. Emulator controls are still active. {error}')
                 return False
         return True

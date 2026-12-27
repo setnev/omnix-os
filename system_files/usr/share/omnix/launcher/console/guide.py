@@ -259,7 +259,7 @@ class Guide:
             ui.capture_game()
             ui.restore()
             self.settle()
-            ui.message('No controller. Arrow keys, Enter and Esc work here.', 8)
+            ui.message('No controller. Use the arrow keys, Enter and Esc.', 8)
         return False
 
     def pad_changed(self):
@@ -331,45 +331,45 @@ class Guide:
     def lines_session(self):
         run = self.ui.running
         if not run:
-            return [[cell('none', 'No active game', 'Start a game, then press this button again.', 'text', h=60)],
-                    [cell('home', 'Go to Home', icon='home')]]
+            return [[cell('none', 'No Game Running', '', 'text', h=60)],
+                    [cell('home', 'Home', icon='home')]]
         busy = 'The game is closing.' if run['closing'] else ''
-        out = [[cell('resume', 'Back to the game' if run['closing'] else 'Resume game', icon='play')],
-               [cell('shot', 'Take a screenshot', icon='shot', why=session.can_capture())],
-               [cell('center', 'Control Center', 'All settings', 'link', icon='sysset')],
-               [cell('apps', 'Apps', 'Search, switch user, power', 'link', icon='grid')],
-               [cell('home', 'Go to Home', 'The game keeps running', 'link', icon='home')],
+        out = [[cell('resume', 'Back to Game' if run['closing'] else 'Resume Game', icon='play')],
+               [cell('shot', 'Take Screenshot', icon='shot', why=session.can_capture())],
+               [cell('center', 'Control Center', '', 'link', icon='sysset')],
+               [cell('apps', 'Apps', '', 'link', icon='grid')],
+               [cell('home', 'Home', '', 'link', icon='home')],
                [cell('gap', '', kind='space', h=10)],
-               [cell('restart', 'Restart game', icon='refresh', why=busy), cell('close', 'Close game', icon='close', why=busy)]]
+               [cell('restart', 'Restart Game', icon='refresh', why=busy), cell('close', 'Close Game', icon='close', why=busy)]]
         if run.get('refused') and not run['closing']:
-            out.append([cell('force', 'Force close', 'It did not close when asked', icon='warning')])
+            out.append([cell('force', 'Force Close', '', icon='warning')])
         return out
 
     def live_overlay(self):
         """'' when a change of the overlay or frame limit reaches the running game, else what to say about it."""
         run = self.ui.running
-        return '' if run and run.get('wrapped') else 'From the next start'
+        return '' if run and run.get('wrapped') else 'Next Start'
 
     def overlay_cells(self):
         s = self.ui.shell.sys
         later = self.live_overlay()
         level, fps = s.prefs.get('overlay', 0), s.prefs.get('fps', 0)
         return (cell('overlay', 'Overlay', OVERLAY[level] if level < len(OVERLAY) else '…', 'step', note=later, icon='overlay'),
-                cell('fps', 'Frame limit', s.fps_label(), 'step', note=later, icon='fps', on=fps))
+                cell('fps', 'Frame Rate Limit', s.fps_label(), 'step', note=later, icon='fps', on=fps))
 
     def lines_quick(self):
         s = self.ui.shell.sys
         a, n, b = s.audio, s.network, s.bluetooth
-        silent = '' if a['volume'] is not None else 'No sound output was found.'
+        silent = '' if a['volume'] is not None else 'No sound output.'
         wired = any(w.get('state') == 'connected' for w in n['wired'])
         joined = (n.get('wifi') or {}).get('connection')
-        blue = 'No adapter' if b['present'] is False else 'On' if b['powered'] else 'Off'
+        blue = 'No Adapter' if b['present'] is False else 'On' if b['powered'] else 'Off'
         return [[cell('volume', 'Volume', '—' if silent else f"{a['volume']} %", 'slider', silent, 60, on=min(100, a['volume'] or 0) / 100,
                       icon='mute' if a['muted'] else 'sound')],
                 [cell('mute', 'Mute', 'On' if a['muted'] else 'Off', 'toggle', silent, on=a['muted'], icon='mute')],
-                [cell('output', 'Sound output', s.sink_label(), 'link', '' if a['sinks'] else 'No sound output was found.', icon='output')],
+                [cell('output', 'Sound Output', s.sink_label(), 'link', '' if a['sinks'] else 'No sound output.', icon='output')],
                 [self.overlay_cells()[0]],
-                [cell('network', 'Network', 'Cable' if wired else 'Wi-Fi · ' + joined if joined else 'Not connected', 'link', icon='wifi')],
+                [cell('network', 'Network', 'Cable' if wired else 'Wi-Fi · ' + joined if joined else 'Not Connected', 'link', icon='wifi')],
                 [cell('bluetooth', 'Bluetooth', blue, 'link', icon='bluetooth')],
                 [cell('to-performance', 'Performance', icon='performance'), cell('to-controllers', 'Controllers', icon='controllers')]]
 
@@ -378,14 +378,14 @@ class Guide:
         p, run = self.ui.shell.profiles, self.ui.running
         want = p.values(p.current)
         if p.error:
-            now = 'Could not be set'
+            now = 'Failed'
         elif not p.actual or p.applied != p.target():
-            now = 'Being set…'
+            now = 'Applying…'
         else:
             now = f'{p.actual[0]}–{p.actual[1]} MHz · {profiles.CPU.get(p.actual[2], p.actual[2])}'
         later = ''
         if p.has_units() and run and run.get('units') and run['units'] != want['units']:
-            later = f"{want['units']} graphics units from the next start, {run['units']} now"
+            later = f"{run['units']} of 40 Units · Next Start {want['units']}"
         return profiles.NAMES[p.current], now, later
 
     def lines_performance(self):
@@ -393,42 +393,42 @@ class Guide:
                 [cell('p-' + name, profiles.NAMES[name], kind='profile', h=56) for name in profiles.IDS],
                 [cell('effect', '', kind='text', h=40)],
                 [*self.overlay_cells()],
-                [cell('set-performance', 'Performance settings', 'Control Center', 'link', icon='sysset')]]
+                [cell('set-performance', 'Performance Settings', 'Control Center', 'link', icon='sysset')]]
 
     def lines_controllers(self):
         found = self.facts.get('pads')
         pads = found if found is not None else [(pad, {}) for pad in self.ui.controllers.connected]
         out = [[cell('pad-' + str(i), pad.name, kind='pad', h=58, pad=pad, link=link)] for i, (pad, link) in enumerate(pads[:4])]
         if not out:
-            out = [[cell('none', 'No controller connected', 'Switch one on, or pair a new one.', 'text', h=60)]]
-        return out + [[cell('pair', 'Pair a controller', 'Control Center', 'link', icon='bluetooth')],
-                      [cell('players', 'Players, buttons and vibration', 'Control Center', 'link', icon='controllers')]]
+            out = [[cell('none', 'No Controller', '', 'text', h=60)]]
+        return out + [[cell('pair', 'Add Controller', 'Control Center', 'link', icon='bluetooth')],
+                      [cell('players', 'Controller Settings', 'Control Center', 'link', icon='controllers')]]
 
     def lines_media(self):
         run = self.ui.running
         known = self.facts.get('saves')
         if not run:
-            words = ('No active game', '')
+            words = ('No Game Running', '')
         elif known is None:
-            words = ('Looking for its saves…', '') if (self.facts.game, 'saves') in self.facts.busy else ('Its saves could not be read', '')
+            words = ('Reading saves…', '') if (self.facts.game, 'saves') in self.facts.busy else ('Saves Not Readable', '')
         elif not known[0]:
-            words = ('No save file of its own found', 'It may use a memory card or the emulator’s own folder.')
+            words = ('No Separate Save File', '')
         else:
-            words = ('Saved in the game ' + self.when(max(s['mtime'] for s in known[0])),
-                     'Last backup ' + (self.when(known[1]) if known[1] else '· none yet'))
-        return [[cell('shot', 'Take a screenshot', icon='shot', why=session.can_capture())],
+            words = ('Last Save ' + self.when(max(s['mtime'] for s in known[0])),
+                     'Last Backup ' + (self.when(known[1]) if known[1] else 'None'))
+        return [[cell('shot', 'Take Screenshot', icon='shot', why=session.can_capture())],
                 [cell('shots', '', kind='shots', h=106, shots=self.facts.get('shots'))],
                 [cell('saved', *words, 'text', h=44)],
-                [cell('backup', 'Back up its saves', 'After you close the game', icon='saves',
-                      why='A save can change while the game runs. Close the game first, then back it up under Save data.')],
-                [cell('saves', 'Save data', 'All saves and backups', 'link', icon='saves')]]
+                [cell('backup', 'Back Up Saves', '', icon='saves',
+                      why='Close the game first.')],
+                [cell('saves', 'Save Data', '', 'link', icon='saves')]]
 
     def when(self, stamp):
         then, now = time.localtime(stamp), time.localtime()
         hour = '%H:%M' if self.ui.shell.theme['clock24'] else '%-I:%M %p'
         if then[:3] == now[:3]:
-            return time.strftime('today at ' + hour, then)
-        return time.strftime('on %-d %B at ' + hour if then[0] == now[0] else 'on %-d %B %Y', then)
+            return time.strftime('Today ' + hour, then)
+        return time.strftime('%b %-d ' + hour if then[0] == now[0] else '%b %-d, %Y', then)
 
     def items(self):
         return place(self.lines())
@@ -537,7 +537,7 @@ class Guide:
         def compare():
             if turn == self.heard and self.showing() and s.audio[what] != wanted:
                 self.ui.feel('error')
-                self.ui.message('The sound system did not take the change.', 5)
+                self.ui.message('Volume not changed.', 5)
 
         def later():
             if turn == self.heard:
@@ -557,7 +557,7 @@ class Guide:
         ui, run = self.ui, self.ui.running
         why = session.can_capture()
         if why or not ui.hud_on:
-            ui.message(why or 'Take it from inside the game.', 5)
+            ui.message(why or 'Screenshots are taken in the game.', 5)
             return
         self.shooting, self.adjust = True, False
         ui.overlay = None
@@ -566,7 +566,7 @@ class Guide:
         def taken(path):
             self.shooting = False
             if ui.running is run and ui.external == 'game':
-                ui.toast('Screenshot saved to Pictures › Screenshots' if path else 'The screenshot could not be saved.')
+                ui.toast('Screenshot saved.' if path else 'Screenshot not saved.')
             self.settle()
 
         def go():
@@ -626,7 +626,7 @@ class Guide:
 
     def do_output(self):
         a, s = self.ui.shell.sys.audio, self.ui.shell.sys
-        self.ui.shell.pick('Sound output', [(x['label'], '', x['name']) for x in a['sinks']], a['default'], s.set_sink)
+        self.ui.shell.pick('Sound Output', [(x['label'], '', x['name']) for x in a['sinks']], a['default'], s.set_sink)
 
     def do_restart(self):
         self.ask('restart')
@@ -643,10 +643,10 @@ class Guide:
         ui, run = self.ui, self.ui.running
         if not run or run['closing']:
             return
-        name = run['game'].get('name', 'the game')
-        label, detail = {'restart': ('Restart game', 'It is asked to close, then starts again. Progress you have not saved is lost.'),
-                         'close': ('Close game', 'It is asked to close. Progress you have not saved is lost.'),
-                         'force': ('Force close', 'It is stopped at once. Progress you have not saved is lost.')}[what]
+        name = run['game'].get('name', 'Game')
+        label, detail = {'restart': ('Restart Game', 'Unsaved progress will be lost.'),
+                         'close': ('Close Game', 'Unsaved progress will be lost.'),
+                         'force': ('Force Close', 'Ends the game immediately. Unsaved progress will be lost.')}[what]
 
         def done(yes):
             if yes and ui.running is run and not run['closing']:
@@ -654,7 +654,7 @@ class Guide:
                     ui.force_close(run)
                 else:
                     ui.ask_to_close(run, what == 'restart')
-        ui.shell.pick({'restart': f'Restart {name}?', 'close': f'Close {name}?', 'force': f'Force {name} to close?'}[what],
+        ui.shell.pick({'restart': f'Restart {name}?', 'close': f'Close {name}?', 'force': f'Force Close {name}?'}[what],
                       [('Cancel', '', False), (label, '', True)], False, done, detail, secs='normal', id='end.' + what)
         ui.shell.picker['current'] = None  # no check mark: nothing is set here
 
@@ -680,9 +680,9 @@ class Guide:
                 ui.force_close(run, restart)
             else:
                 self.resume()
-        ui.shell.pick(f'{name} has not closed', [('Back to the game', 'It may be asking something', 'back'), ('Keep waiting', '', 'wait'),
-                                                 ('Force close' + (' and restart' if restart else ''), '', 'force')], None, done,
-                      'It could not be stopped. Try again.' if forced else 'Forcing it loses progress you have not saved.',
+        ui.shell.pick(f'{name} Is Not Responding', [('Back to Game', '', 'back'), ('Wait', '', 'wait'),
+                                                 ('Force Close' + (' & Restart' if restart else ''), '', 'force')], None, done,
+                      'Force Close failed.' if forced else 'Force Close loses unsaved progress.',
                       secs={'force': 'risky'}, id='end.refused')
         return False
 
@@ -709,7 +709,7 @@ class Guide:
             sh.go('sysset')
         if self.back:
             self.back['depth'] = len(sh.stack)
-            ui.message('Back returns you to the game.', 5)
+            ui.message('Press Back to return to the game.', 5)
         self.settle()
 
     def step_back(self):
@@ -746,13 +746,13 @@ class Guide:
         """(words, whether it is a warning) under the title."""
         run = self.ui.running
         if not run:
-            return 'No active game', False
+            return 'No Game Running', False
         if self.lost:
-            return 'Controller disconnected', True
+            return 'Controller Disconnected', True
         if run['closing']:
             return ('Restarting…' if run.get('restart') else 'Closing…'), True
         played = time.monotonic() - run['started']
-        return 'Running · ' + (duration(played) if played >= 60 else 'less than a minute'), False
+        return 'Running · ' + (duration(played) if played >= 60 else 'Under 1 min'), False
 
     def closed(self):
         return self.lease.state == CLOSED

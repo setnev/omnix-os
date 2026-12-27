@@ -31,7 +31,7 @@ class Cover:
         display = Gdk.Display.get_default()
         for i in range(display.get_n_monitors()):
             box = display.get_monitor(i).get_geometry()
-            window = Gtk.Window(type=Gtk.WindowType.POPUP, title='Omnix is updating')
+            window = Gtk.Window(type=Gtk.WindowType.POPUP, title='Updating Omnix')
             window.set_default_size(box.width, box.height)
             window.move(box.x, box.y)
             area = Gtk.DrawingArea()
@@ -76,7 +76,7 @@ class Cover:
         tall = 64
         brand.draw(c, brand.WORDMARK, 640 - brand.width(brand.WORDMARK, tall) / 2, 250, tall, True)
         self.line(c, self.title, 400, 30, brand.ICE)
-        self.line(c, 'This takes a little longer than usual.' if t > SLOW else 'Omnix comes back by itself.', 440, 18, brand.SLATE)
+        self.line(c, 'Almost finished' if t > SLOW else '', 440, 18, brand.SLATE)
         c.set_line_width(5)
         c.set_line_cap(1)
         c.set_source_rgba(*brand.CYAN, .18)

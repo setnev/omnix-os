@@ -15,7 +15,7 @@ from controller_adapters import RYUJINX, SWITCH_TYPES, play_as
 from controller_layouts import DIRECTIONS, STICK_DIRECTIONS, layout_for
 from controller_slots import automatic_limit, default_assignments, facts, player_limit
 
-RULES = {'ask': 'Ask first', 'stop': 'Do not start it', 'off': 'Start it anyway'}
+RULES = {'ask': 'Ask', 'stop': 'Block', 'off': 'Allow'}
 LEAVE_OUT = 'OMNIX_LEAVE_OUT'  # keys of controllers that a game has to do without
 
 # ----- what a console needs: (what almost every game uses, what some use) -----

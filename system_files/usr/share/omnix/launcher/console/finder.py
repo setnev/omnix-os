@@ -76,8 +76,8 @@ def score(it, whole, words):
 
 # ----- filters and the typed shortcuts for them -----
 KINDS = {'all': 'All', 'game': 'Games', 'console': 'Consoles', 'setting': 'Settings', 'program': 'Programs'}
-SORTS = {'best': 'Best match', 'name': 'Name', 'recent': 'Recently played', 'time': 'Play time', 'newest': 'Newest first',
-         'oldest': 'Oldest first', 'added': 'Recently added'}
+SORTS = {'best': 'Best Match', 'name': 'Name', 'recent': 'Recently Played', 'time': 'Play Time', 'newest': 'Newest First',
+         'oldest': 'Oldest First', 'added': 'Recently Added'}
 GENRES = {'race, driving': 'Racing', 'role playing games': 'Role playing', 'fight': 'Fighting', "beat'em up": "Beat 'em up",
           "shoot'em up": "Shoot 'em up", 'puzzle-game': 'Puzzle', 'sport': 'Sports', 'platformer': 'Platform',
           'role-playing': 'Role playing', 'role playing': 'Role playing'}

@@ -6,14 +6,14 @@ import time
 from pathlib import Path
 
 # Whether a game can start, in the same words on every page.
-OFFLINE, NEEDS, GONE = 'Installed', 'Not Installed', 'Network share not connected'
-SHOW = {'all': 'All games', 'local': OFFLINE, 'share': NEEDS,
-        'favorites': 'Favorites', 'unplayed': 'Not played yet', 'played': 'Played', 'hidden': 'Hidden'}
-SORT = {'name': 'Name', 'recent': 'Recently played', 'most': 'Most played', 'time': 'Play time',
-        'year': 'Release year', 'console': 'Console', 'added': 'Recently added'}
+OFFLINE, NEEDS, GONE = 'Installed', 'Not Installed', 'Offline'
+SHOW = {'all': 'All Games', 'local': OFFLINE, 'share': NEEDS,
+        'favorites': 'Favorites', 'unplayed': 'Not Played', 'played': 'Played', 'hidden': 'Hidden'}
+SORT = {'name': 'Name', 'recent': 'Recently Played', 'most': 'Most Played', 'time': 'Play Time',
+        'year': 'Release Year', 'console': 'Console', 'added': 'Recently Added'}
 ALL = '*'
 SHELF_TITLES = {'Recently played': 'Recently Played', 'Consoles': 'Browse by Console', 'Recently added': 'Recently Added', 'Cached games': OFFLINE}
-STARTER = 'Jump in: '  # in place of Recently Played until something has been played
+STARTER = 'Discover: '  # in place of Recently Played until something has been played
 
 
 def versions(paths):
@@ -35,7 +35,7 @@ def own_game(game):
 def duration(seconds):
     seconds = int(seconds)
     if seconds < 60:
-        return 'Less than a minute' if seconds else 'None yet'
+        return 'Under 1 min' if seconds else 'None'
     hours, minutes = divmod(seconds // 60, 60)
     if not hours:
         return f'{minutes} min'

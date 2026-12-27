@@ -12,7 +12,7 @@ class SoundPages:
         a = s.audio
         vol = a['volume']
         return [row('Output', s.sink_label(), 'action', act=lambda: self.pick(
-                    'Sound output', [(x['label'], '', x['name']) for x in a['sinks']], a['default'], s.set_sink)),
+                    'Sound Output', [(x['label'], '', x['name']) for x in a['sinks']], a['default'], s.set_sink)),
                 row('Volume', f'{vol} %' if vol is not None else '…', 'slider',
                     adjust=lambda d: a['volume'] is not None and s.set_volume(a['volume'] + 5 * d), on=vol, hold=NORMAL,
                     id='sound.volume'),
@@ -52,29 +52,29 @@ class SoundPages:
         if not feel.sounds_on:
             return rows
         rows += [row('Sound Set', name, act=lambda: self.pick(
-                     'Sound set', [(n, sounds.about(n), n) for n in (*sounds.SETS, *sounds.own_sets())], name,
+                     'Sound Set', [(n, sounds.about(n), n) for n in (*sounds.SETS, *sounds.own_sets())], name,
                      lambda v: (put('sound_set', v), feel.prepare(v)), secs=NORMAL, id='sound',
                      sound=lambda value: (value,))),
                  row('Volume', f'{feel.volume} %', 'slider', adjust=volume, on=feel.volume, hold=NORMAL, id='sound.menu volume'),
                  row('Sounds', '', 'header')]
         rows += [event_row(event) for event in sounds.EVENTS]
         rows += [row('Create Custom Set', act=self.make_sounds, do='Create',
-                     detail=f'Copies {name} to Music/Omnix Sounds. Replace the files with your own: WAV, OGG, FLAC or MP3.')]
+                     detail=f'Copies {name} to Music/Omnix Sounds for editing. WAV, OGG, FLAC or MP3.')]
         return rows
 
     def make_sounds(self):
         """A folder with copies, so that the names of the files explain themselves."""
         name = self.sys.prefs.get('sound_set', sounds.STANDARD)
-        new, number = 'My sounds', 2
+        new, number = 'My Sounds', 2
         while (sounds.OWN / new).exists():
-            new, number = f'My sounds {number}', number + 1
+            new, number = f'My Sounds {number}', number + 1
 
         def make():
             files = [f for e in sounds.EVENTS if (f := sounds.file(name, e))]
             (sounds.OWN / new).mkdir(parents=True)
             for f in files:
                 shutil.copyfile(f, sounds.OWN / new / f.name)
-        self.sys.work('own-sounds', make, lambda _: self.ui.message(f'Made “{new}” in Music/Omnix Sounds. It is now one of the sound sets.', 8))
+        self.sys.work('own-sounds', make, lambda _: self.ui.message(f'{new} created in Music/Omnix Sounds.', 8))
 
     def sound_here(self):
         """What to play for the choice under the focus, where sounds are chosen: (set, events)."""

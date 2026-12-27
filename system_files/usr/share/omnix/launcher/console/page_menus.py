@@ -63,7 +63,7 @@ class PageMenus:
         def flip():
             added = ui.favorites.toggle(system, game)
             self.data_changed()
-            ui.message(game['name'] + (' added to favorites.' if added else ' removed from favorites.'), 3)
+            ui.message(game['name'] + (' added to Favorites.' if added else ' removed from Favorites.'), 3)
         return row('Remove from Favorites' if on else 'Add to Favorites', act=self.closing(flip), do='Remove' if on else 'Add',
                    id='page.favorite')
 
@@ -77,7 +77,7 @@ class PageMenus:
         hidden = self.ui.collections.hide(system, game)
         self.data_changed()
         self.lib_keep = None  # the next one takes its place in the list
-        self.ui.message(game['name'] + (' hidden. Library › Show › Hidden lists it.' if hidden else ' is no longer hidden.'), 4)
+        self.ui.message(game['name'] + (' hidden.' if hidden else ' shown again.'), 4)
 
     def collect_line(self, system, game):
         from shell import row
@@ -98,7 +98,7 @@ class PageMenus:
 
     def options_line(self, system, game, parent):
         from shell import row
-        return row('Game options', 'Install, buttons, more', id='page.options',
+        return row('Game Options', '', id='page.options',
                    act=self.closing(lambda: self.ui.open_properties(system, game, parent=parent)))
 
     def ribbons_line(self):
@@ -163,8 +163,8 @@ class PageMenus:
                     if fav.sort != 'manual':  # from the order they are in now
                         fav.arrange(ui.favorite_items())
                     ui.fav_moving = True
-                out.append(row('Move in the list', '' if fav.sort == 'manual' else 'Starts your own order', act=self.closing(move), id='page.move'))
-            out += [row('Sort by', SORTS[fav.sort], act=lambda: ui.choose_favorites('sort'), id='page.sort'),
+                out.append(row('Move', '', act=self.closing(move), id='page.move'))
+            out += [row('Sort By', SORTS[fav.sort], act=lambda: ui.choose_favorites('sort'), id='page.sort'),
                     row('Layout', LAYOUTS[fav.layout], act=lambda: ui.choose_favorites('layout'), id='page.layout')]
             if chosen:
                 out += [self.collect_line(*chosen), self.options_line(*chosen, 'favorites'), self.info_line(*chosen), self.rules_line(*chosen)]
@@ -189,10 +189,10 @@ class PageMenus:
             out = [row('Search', q.text or 'Everything', act=self.closing(self.search), id='page.search'),
                    row('Show', SHOW[q.show], act=lambda: self.filter_choose('show'), id='page.show'),
                    row('Genre', q.genre or 'Any', act=lambda: self.filter_choose('genre'), id='page.genre'),
-                   row('Sort by', SORT[q.sort], act=lambda: self.filter_choose('sort'), id='page.sort')]
+                   row('Sort By', SORT[q.sort], act=lambda: self.filter_choose('sort'), id='page.sort')]
             if q.active():
-                out.append(row('Clear filters', '', act=self.closing(self.clear_filters), do='Clear', id='page.clear'))
-            out.append(row('Scan for new games', 'Scanning…' if self.ui.working else '', act=self.closing(self.ui.look_for_games), do='Scan', id='page.scan'))
+                out.append(row('Clear Filters', '', act=self.closing(self.clear_filters), do='Clear', id='page.clear'))
+            out.append(row('Scan for Games', 'Scanning…' if self.ui.working else '', act=self.closing(self.ui.look_for_games), do='Scan', id='page.scan'))
             if game:
                 out += [row(short(game[1].get('name', '')), '', 'header'), self.collect_line(*game), self.favorite_line(*game),
                         self.hide_line(*game)]
@@ -210,9 +210,9 @@ class PageMenus:
             title, options = 'Show', [(SHOW[k], '', k) for k in SHOW]
         elif name == 'genre':
             title = 'Genre'
-            options = [('Any genre', '', None)] + [(g, '', g) for g in genres(self.catalog, self.ui.groups, q.console)]
+            options = [('Any', '', None)] + [(g, '', g) for g in genres(self.catalog, self.ui.groups, q.console)]
         else:
-            title, options = 'Sort by', [(SORT[k], '', k) for k in SORT]
+            title, options = 'Sort By', [(SORT[k], '', k) for k in SORT]
         self.pick(title, options, getattr(q, name), lambda v: self.set_query(**{name: v}), secs=NORMAL)
 
     # ----- Collections -----
@@ -226,11 +226,11 @@ class PageMenus:
         def rows():
             out = [self.pin_line(name)] if name != 'new' else []
             if own:
-                out = [row('Choose games', f"{len(own['games']):,} in it", act=self.closing(lambda: self.choose_games(name)), id='page.games'), *out,
+                out = [row('Choose Games', f"{len(own['games']):,}", act=self.closing(lambda: self.choose_games(name)), id='page.games'), *out,
                        row('Rename', own['name'], act=self.closing(lambda: self.name_collection(name)), id='page.rename'),
-                       row('Delete this collection', 'Games stay', do='Delete', hold=MAJOR, id='page.delete',
+                       row('Delete Collection', do='Delete', hold=MAJOR, detail='The games stay in the library.', id='page.delete',
                            act=self.closing(lambda: self.delete_collection(name)))]
-            out.append(row('New collection', act=self.closing(self.new_collection), do='Create', id='page.new'))
+            out.append(row('New Collection', act=self.closing(self.new_collection), do='Create', id='page.new'))
             return out + [self.ribbons_line()]
         self.open_mini(self.collection_name(name) if name != 'new' else 'Collections', rows)
 
@@ -247,7 +247,7 @@ class PageMenus:
                 self.theme.set('shelves', {**self.theme['shelves'], PINNED: True})
             self.data_changed()
             self.ui.message(self.collection_name(name) + (' removed from Home.' if on else ' added to Home.'), 3)
-        return row('Remove from Home' if on else 'Add to Home', '' if on else 'In the Collections ribbon', act=self.closing(flip),
+        return row('Remove from Home' if on else 'Add to Home', '' if on else '', act=self.closing(flip),
                    do='Remove' if on else 'Add', id='page.pin')
 
     def new_collection(self, then=None):
@@ -261,14 +261,14 @@ class PageMenus:
                 return then(made)
             self.coll_cursor = next(i for i, c in enumerate(self.collections()) if c[0] == made)
             self.choose_games(made)
-        self.keyboard('Name the collection', '', on_done=done, hint='For example: Friday night', hold=NORMAL)
+        self.keyboard('Collection Name', '', on_done=done, hint='', hold=NORMAL)
 
     def name_collection(self, name):
         def done(text):
             if text := ' '.join(text.split()):
                 self.ui.collections.rename(name, text)
                 self.data_changed()
-        self.keyboard('Rename the collection', self.ui.collections.get(name)['name'], on_done=done, hold=NORMAL)
+        self.keyboard('Collection Name', self.ui.collections.get(name)['name'], on_done=done, hold=NORMAL)
 
     def delete_collection(self, name):
         title = self.collection_name(name)
@@ -280,7 +280,7 @@ class PageMenus:
     def collected(self, system, game):
         """Which collections a game is in, in words."""
         names = [c['name'] for c in self.ui.collections.items if self.ui.collections.has(c['id'], system, game)]
-        return short(', '.join(names), 26) if names else 'In none'
+        return short(', '.join(names), 26) if names else 'None'
 
     def rows_collect(self, system, game):
         from shell import row
@@ -293,7 +293,7 @@ class PageMenus:
         def rows():
             out = [row(c['name'], kind='toggle', on=store.has(c['id'], system, game), act=lambda n=c['id']: flip(n), hold=NORMAL,
                        id='page.collect') for c in store.items]
-            return out + [row('New collection', 'With this game in it', id='page.new', act=lambda: self.new_collection(flip))]
+            return out + [row('New Collection', '', id='page.new', act=lambda: self.new_collection(flip))]
         return rows
 
     def open_collect(self, system, game):
@@ -327,6 +327,6 @@ class PageMenus:
         from shell import BASE_PAGES
         if ui.overlay not in BASE_PAGES:
             ui.overlay = self.page
-        self.pick(MODES[mode][0] + '?', [('Install', 'Recommended', 'install'), ('Play Anyway', '', mode)], 'install', go, RISK,
+        self.pick(MODES[mode][0], [('Install', 'Recommended', 'install'), ('Play Anyway', '', mode)], 'install', go, RISK,
                   secs=NORMAL, id='play without installing')
         self.picker['current'] = ''  # no check mark: nothing is set here

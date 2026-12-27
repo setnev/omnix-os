@@ -1,4 +1,5 @@
 """One DualSense's firmware screen. Keep the selection even when another pad drives the menu."""
+import wording
 import threading
 
 from gi.repository import GLib
@@ -16,12 +17,12 @@ def message(error):
     if isinstance(error, fw.UpdateError):
         return str(error)
     if isinstance(error, PermissionError):
-        return 'USB access denied. Reconnect the controller in the active session.'
+        return 'USB access denied. Reconnect the controller.'
     if isinstance(error, BlockingIOError):
-        return 'Controller busy. Close other controller tools and check again.'
+        return 'Controller busy. Close other controller tools.'
     if isinstance(error, OSError):
-        return 'Controller unavailable. Reconnect by USB and check again.'
-    return 'Could not check the controller. Reconnect by USB and try again.'
+        return 'Controller unavailable. Reconnect by USB.'
+    return 'Check failed. Reconnect by USB.'
 
 
 class FirmwarePage:
@@ -39,7 +40,7 @@ class FirmwarePage:
         self.active = True
 
     def open(self):
-        self.shell.push('Controller firmware', self.rows, leave=self.leave)
+        self.shell.push('Controller Firmware', self.rows, leave=self.leave)
         self.check()
 
     def leave(self):
@@ -58,13 +59,13 @@ class FirmwarePage:
         items = [row(self.name, '', 'header')]
         if self.shell.firmware_busy:
             if self.stage == 'Writing firmware':
-                items.append(row(self.stage, f'{self.fraction:.0%}', 'meter', on=self.fraction))
+                items.append(row(wording.title(self.stage), f'{self.fraction:.0%}', 'meter', on=self.fraction))
             else:
-                items.append(dict(row(self.stage, '', 'info'), note=True))
+                items.append(dict(row(wording.title(self.stage), '', 'info'), note=True))
             items.append(dict(row('Keep the USB cable connected and the console on.', '', 'info'), note=True))
             return items
         if self.stage:
-            return items + [row(self.stage, '', 'info')]
+            return items + [row(wording.title(self.stage), '', 'info')]
         if self.error:
             items.append(dict(row(self.error, '', 'info'), note=True))
         if self.plan:
@@ -77,16 +78,16 @@ class FirmwarePage:
             if reason:
                 items.append(dict(row(reason, '', 'info'), note=True))
             else:
-                items.append(row('Update controller', detail='Keep the USB cable connected throughout the update.',
+                items.append(row('Update Controller', detail='Keep the USB cable connected.',
                                  act=self.confirm))
-            items += [row('Installed version', f'{pad.version:04X}', 'info'),
-                      row('Latest from Sony', f'{self.plan.latest:04X}' if self.plan.latest else 'Unavailable', 'info'),
-                      row('Model and series', f'{ds.MODELS[pad.pid]} · {pad.series:04X}', 'info')]
+            items += [row('Installed Version', f'{pad.version:04X}', 'info'),
+                      row('Latest Version', f'{self.plan.latest:04X}' if self.plan.latest else 'Unavailable', 'info'),
+                      row('Model', f'{ds.MODELS[pad.pid]} · {pad.series:04X}', 'info')]
             link = 'USB' if pad.bus == ds.USB else 'Bluetooth'
             if self.plan.battery is not None:
-                link += f' · {self.plan.battery} % battery'
+                link += f' · {self.plan.battery} % Battery'
             items.append(row('Connection', link, 'info'))
-        items.append(row('Check for updates', act=self.check, do='Check'))
+        items.append(row('Check for Updates', act=self.check, do='Check'))
         return items
 
     def confirm(self):
@@ -94,10 +95,10 @@ class FirmwarePage:
         plan = self.plan
         if not plan or plan.blocked() or self.ui.running or self.ui.external or self.shell.firmware_busy:
             return
-        self.shell.pick('Update controller firmware?',
-                        [('Cancel', '', 'no'), ('Update controller', f'{plan.pad.version:04X} → {plan.latest:04X}', 'yes')],
+        self.shell.pick('Update Controller Firmware?',
+                        [('Cancel', '', 'no'), ('Update Controller', f'{plan.pad.version:04X} → {plan.latest:04X}', 'yes')],
                         None, lambda answer: self.start(plan) if answer == 'yes' else None,
-                        detail=f'{self.name} · Unofficial USB updater. This takes several minutes. '
+                        detail=f'{self.name} · Unofficial updater. Takes several minutes. '
                                'Disconnecting the cable or turning off the console can leave the controller unusable.',
                         secs=NORMAL, hold=('yes',), id='controller firmware')
 

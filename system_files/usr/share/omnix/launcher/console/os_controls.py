@@ -11,20 +11,20 @@ gi.require_version('Gtk','3.0')
 from gi.repository import Gtk,Gdk,GLib
 
 PANELS=[
- ('All OS settings','Every installed KDE settings category',['systemsettings']),
- ('Controllers & Bluetooth','Pair a controller or another device',['systemsettings','kcm_bluetooth']),
- ('Game controllers','Test connected controllers',['systemsettings','kcm_gamecontroller']),
- ('Display','Resolution, layout and refresh rate',['systemsettings','kcm_kscreen']),
- ('Sound','Outputs, inputs and volume',['systemsettings','kcm_pulseaudio']),
- ('Network','Connections, Wi-Fi and VPN',['systemsettings','kcm_networkmanagement']),
- ('Software updates','Bazzite system updater',['bazzite-updater']),
- ('Firewall','Network zones and services',['firewall-config']),
- ('Terminal','OS administration with the on-screen keyboard',['konsole','--separate']),
- ('Disks','Drives, partitions, mounts and SMART data',['gnome-disks'])]
-COVERED=('Controllers & Bluetooth','Display','Sound','Network','Software updates')  # the Control Center has its own pages
+ ('KDE System Settings','',['systemsettings']),
+ ('Controllers & Bluetooth','',['systemsettings','kcm_bluetooth']),
+ ('Game Controllers','',['systemsettings','kcm_gamecontroller']),
+ ('Display','',['systemsettings','kcm_kscreen']),
+ ('Sound','',['systemsettings','kcm_pulseaudio']),
+ ('Network','',['systemsettings','kcm_networkmanagement']),
+ ('Software Updates','',['bazzite-updater']),
+ ('Firewall','',['firewall-config']),
+ ('Terminal','',['konsole','--separate']),
+ ('Disks','',['gnome-disks'])]
+COVERED=('Controllers & Bluetooth','Display','Sound','Network','Software Updates')  # the Control Center has its own pages
 FLATPAKS=[
- ('App permissions','Control Flatpak access to devices, files and the network','com.github.tchx84.Flatseal'),
- ('Installed apps','Manage Flatpak applications and their data','io.github.flattool.Warehouse')]
+ ('App Permissions','For Flatpak apps.','com.github.tchx84.Flatseal'),
+ ('Installed Apps','For Flatpak apps.','io.github.flattool.Warehouse')]
 BASE=[list('1234567890-='),list('qwertyuiop[]'),list("asdfghjkl;'\\"),[*'zxcvbnm,./','↑','↓'],['Shift','Symbols','Ctrl','Alt','Space','Backspace','Tab','Enter','Esc','Done','←','→']]
 SYMBOLS=[list('!@#$%^&*()_+'),list('{}|:"<>?~`'),['F'+str(i) for i in range(1,13)],['Home','End','PgUp','PgDn','Insert','Delete','←','↑','↓','→'],['Letters','Ctrl','Alt','Space','Backspace','Tab','Enter','Esc','Done']]
 SPECIAL={'Space':'SPACE','Backspace':'BACKSPACE','Tab':'TAB','Enter':'ENTER','Esc':'ESC','Home':'HOME','End':'END',
@@ -116,7 +116,7 @@ class OSControls:
             self.target_window=None
             self.target_class=wm_class.casefold() if program else (panel[2][-1].rsplit('.',1)[-1] if panel[2][0]=='flatpak' else panel[2][0]).casefold()
             self.proc=subprocess.Popen(panel[2],env=env,start_new_session=True)
-        except OSError as ex: self.ui.message('Could not open settings: '+str(ex));return
+        except OSError as ex: self.ui.message('Tool not opened: '+str(ex));return
         self.ui.auto_key=None;self.ui.overlay=None;self.ui.external='settings';self.ui.window.hide()
     def watch(self):
         if self.panel: return

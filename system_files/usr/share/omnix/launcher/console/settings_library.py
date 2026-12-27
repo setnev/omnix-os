@@ -11,7 +11,7 @@ class LibraryPages:
     def transfers_label(self):
         ui = self.ui
         running = sum(not j.done for j in ui.transfers.jobs.values()) + bool(ui.card_downloads.job and not ui.card_downloads.job.done)
-        return f'{running} running' if running else 'Nothing running'
+        return f'{running} Running' if running else 'None'
 
     def rows_library(self):
         ui = self.ui
@@ -50,7 +50,7 @@ class LibraryPages:
             self.sys.save_prefs()
 
         rows.append(row('Steam Source', 'On' if on else 'Off', 'toggle', act=switch_steam, on=on,
-                        detail='Looks on Steam when LaunchBox has no match. Game titles are sent to Steam.'))
+                        detail='Used when LaunchBox has no match. Sends game titles to Steam.'))
         if busy:
             return rows + [row('Downloading', job.status, 'meter', on=job.at / max(1, job.total)),
                            row('Cancel Download', 'Canceling…' if job.stop.is_set() else '',
@@ -79,7 +79,7 @@ class LibraryPages:
             rows.append(row(name, job.label(), 'meter', on=amount / total if total else 0))
             if job.action not in ('clear', 'remove'):
                 rows.append(row('Cancel ' + name, act=job.stop.set, do='Cancel'))
-        return rows or [row('No downloads', '', 'info')]
+        return rows or [row('None', '', 'info')]
 
     def open_cached(self):
         self.ui.storage.reload()
@@ -90,7 +90,7 @@ class LibraryPages:
         games = ui.disk_rows()
         ui.disk_marked &= {g['key'] for g in games}
         if not games:
-            return [row('No installed games', '', 'info')]
+            return [row('None', '', 'info')]
         sorts = list(DISK_SORTS)
 
         def step(d):
@@ -99,7 +99,7 @@ class LibraryPages:
         rows = [row('Sort By', DISK_SORTS[ui.disk_sort], 'cycle', adjust=step, hold=0)]
         marked = [g for g in games if g['key'] in ui.disk_marked]
         if marked:
-            rows.append(row(f'Uninstall {len(marked)} selected', human_size(sum(g['bytes'] for g in marked)), do='Uninstall',
+            rows.append(row(f'Uninstall {len(marked)} Selected', human_size(sum(g['bytes'] for g in marked)), do='Uninstall',
                             act=lambda: ui.remove_from_disk([g['key'] for g in marked]), hold=CHANGE))
         rows.append(row(f'{len(games)} game' + ('' if len(games) == 1 else 's'), human_size(used), 'header'))
         for g in games:
@@ -141,8 +141,8 @@ class LibraryPages:
         if self.saves is None:
             label = 'Reading…'
         else:
-            label = f"{len(self.saves)} save{'' if len(self.saves) == 1 else 's'} · {human_size(sum(x['size'] for x in self.saves))}"
+            label = f"{len(self.saves)} Save{'' if len(self.saves) == 1 else 's'} · {human_size(sum(x['size'] for x in self.saves))}"
         rows.append(row('Save Data', label, act=lambda: self.go('saves')))
         count, size = save_data.total_backups()
-        rows.append(row('Back Up All Saves', f'{count} backups · {human_size(size)}' if count else '', act=self.back_up_all, do='Back Up', id='saves.backup'))
+        rows.append(row('Back Up All Saves', f'{count} Backups · {human_size(size)}' if count else '', act=self.back_up_all, do='Back Up', id='saves.backup'))
         return rows

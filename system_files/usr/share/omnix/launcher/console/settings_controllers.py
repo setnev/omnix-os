@@ -28,17 +28,18 @@ class ControllerPages:
         for pad in c.connected:
             model = short_name(names.get(pad.key, {}).get('model', pad.name))
             parts = [model if model != pad.name else '', pad_status(c.link(pad.path)),
-                     'In use' if pad.path == ui.active_pad else '']
+                     'In Use' if pad.path == ui.active_pad else '']
             rows.append(row(pad.name, ' · '.join(p for p in parts if p), act=lambda k=pad.key: self.open_pad(k)))
         for key, record in names.items():
             if key not in present:
-                rows.append(row(record['name'], 'Not connected', act=lambda k=key: self.open_pad(k)))
+                rows.append(row(record['name'], 'Not Connected', act=lambda k=key: self.open_pad(k)))
         if not rows:
-            rows.append(row('No controllers connected', '', 'info'))
+            rows.append(row('No Controllers', '', 'info'))
         return rows + [
             row('Add Controller', act=self.open_pair),
             row('Missing Buttons', fits.RULES[fits.rule(self.sys.prefs)], 'cycle', adjust=self.step_pad_rule,
-                detail='What happens when a game needs buttons that a player’s controller does not have.')]
+                detail='For games that use buttons the controller does not have.',
+                facts=[('Ask', 'Choose before the game starts'), ('Block', 'The game does not start'), ('Allow', 'Always start the game')])]
 
     def rows_controls(self):
         return [row('Button Mapping', act=lambda: self.open_sub('mappings')), row('Input Timing', act=lambda: self.open_sub('timing')),
@@ -48,13 +49,13 @@ class ControllerPages:
         """Every console with a button layout, for this profile."""
         ui = self.ui
         changed = lambda k: len((ui.console_preferences.get(k) or {}).get('bindings') or ())
-        return [row(ui.console_name(k), f'{n} changed' if (n := changed(k)) else 'Default', act=lambda k=k: self.open_mapping(k), id='mapping.open')
-                for k in self.controller_systems() if k in ui.definitions] or [row('No consoles with games', '', 'info')]
+        return [row(ui.console_name(k), f'{n} Changed' if (n := changed(k)) else 'Default', act=lambda k=k: self.open_mapping(k), id='mapping.open')
+                for k in self.controller_systems() if k in ui.definitions] or [row('None', '', 'info')]
 
     def rows_ingame(self):
         g = self.ui.guide
         return [row('Guide', 'On' if g.on else 'Off', 'toggle', act=g.switch, on=g.on, id='ingame.guide',
-                    detail='The Apps button opens a panel over the running game instead of leaving to Apps.'),
+                    detail='The Apps button opens a panel over the running game.'),
                 *self.perf_rows(), *self.time_rows('slow', 'close', 'nopad')]
 
     def step_pad_rule(self, d):
@@ -99,34 +100,34 @@ class ControllerPages:
 
         def rows():
             b = s.bluetooth
-            out = [row('USB cable or wireless receiver', f'{len(c.connected)} connected', act=c.refresh, do='Check',
-                       detail='Plug it in and turn the controller on'), row('Bluetooth', '', 'header')] if controllers else []
+            out = [row('USB or Wireless Receiver', f'{len(c.connected)} Connected', act=c.refresh, do='Check',
+                       detail='Connect the cable or receiver, then turn the controller on.'), row('Bluetooth', '', 'header')] if controllers else []
             if not b['present']:
-                return out + [row('Looking for Bluetooth…' if b['present'] is None else 'No Bluetooth adapter found', '', 'info')]
+                return out + [row('Checking Bluetooth…' if b['present'] is None else 'No Bluetooth Adapter', '', 'info')]
             if not b['powered']:
                 return out + [row('Bluetooth', 'Off', 'toggle', s.toggle_bluetooth, on=False, id='bluetooth.on')]
             if controllers:
-                out.append(row('PS5 controller', act=self.open_pair_ps5))
-                out.append(row('Switch controller', 'Joy-Con or Pro Controller', act=self.open_pair_switch))
+                out.append(row('PS5 Controller', act=self.open_pair_ps5))
+                out.append(row('Switch Controller', act=self.open_pair_switch))
             near = [d for mac in blue.found if (d := blue.get(mac)) and not d['paired']]
             others = [d for d in near if d['kind'] != 'Controller'] if controllers else []
             if controllers and not more:
                 near = [d for d in near if d['kind'] == 'Controller']
             left = max(0, round(blue.until - time.monotonic()))
-            out.append({**row('Searching…' if blue.searching else 'Search again', f'{left} s' if blue.searching else '',
+            out.append({**row('Searching…' if blue.searching else 'Search', f'{left} s' if blue.searching else '',
                               act=blue.stop_search if blue.searching else blue.search, do='Stop' if blue.searching else 'Search',
-                              detail='Put the device in pairing mode', id='bluetooth.search'), 'step': blue.searching and 'work',
+                              detail='The device has to be in pairing mode.', id='bluetooth.search'), 'step': blue.searching and 'work',
                         'mac': 'search'})
-            out.append(row('Found', '' if near else 'Nothing yet' if blue.searching else 'Nothing', 'header'))
+            out.append(row('Found', '' if near else '' if blue.searching else 'None', 'header'))
             for d in near:
                 out.append({**row(d['name'], ' · '.join(x for x in (d['kind'], signal(d['rssi'])) if x), do='Pair', hold=CHANGE,
                                   act=lambda d=d: self.pair_device(d), id='bluetooth.pair'), 'mac': d['mac']})
             if others:
-                out.append({**row('Show other devices', f'{len(others)} found', 'toggle', on=bool(more), hold=NORMAL, id='bluetooth.more',
+                out.append({**row('Other Devices', f'{len(others)}', 'toggle', on=bool(more), hold=NORMAL, id='bluetooth.more',
                                   act=lambda: self.keep_focus(lambda: more.clear() if more else more.append(1))), 'mac': 'more'})
             return out
         blue.load()
-        self.push('Add Controller' if controllers else 'Add a device', rows, leave=blue.stop_search)
+        self.push('Add Controller' if controllers else 'Add Device', rows, leave=blue.stop_search)
         self.stack[-1]['blue'] = True
         if s.bluetooth['powered']:
             blue.search()
@@ -134,23 +135,23 @@ class ControllerPages:
     def open_pair_ps5(self):
         """A DualSense in pairing mode, found and connected in one go."""
         if not self.ui.controllers.bluetooth_available():
-            self.ui.message('No Bluetooth adapter found. Connect the controller by USB.', 4)
+            self.ui.message('No Bluetooth adapter. Connect by USB.', 4)
             return
         blue = self.sys.blue
 
         def begin(again=False):
             blue.cancel()
-            blue.begin(name='PS5 controller', match=PS5)
+            blue.begin(name='PS5 Controller', match=PS5)
 
         def rows():
             if blue.job:
                 return self.pairing_rows(begin, self.pop)
-            return [row('Turn the controller off', 'It is off when its light bar is dark', 'info'),
-                    row('Hold Create and PS together', 'Until the light bar flashes quickly', 'info'),
+            return [row('Turn Off the Controller', 'Light Bar Off', 'info'),
+                    row('Hold Create + PS', 'Light Bar Flashing', 'info'),
                     row('', '', 'header'),
-                    row('Find the controller', act=begin, do='Search', hold=CHANGE, id='bluetooth.pair')]
+                    row('Find Controller', act=begin, do='Search', hold=CHANGE, id='bluetooth.pair')]
         blue.cancel()
-        self.push('Pair a PS5 controller', rows, leave=blue.cancel, paint='pair', height=170)
+        self.push('Pair PS5 Controller', rows, leave=blue.cancel, paint='pair', height=170)
         self.stack[-1]['blue'] = True
         self.set_row = next(i for i, r in enumerate(rows()) if r['do'])
 
@@ -158,14 +159,14 @@ class ControllerPages:
         """A Joy-Con or Pro Controller in pairing mode, found and connected in one go. After a Joy-Con, the page offers its
         partner at once: two Joy-Cons become one controller by themselves."""
         if not self.ui.controllers.bluetooth_available():
-            self.ui.message('No Bluetooth adapter found. Connect a Pro Controller by USB.', 4)
+            self.ui.message('No Bluetooth adapter. Connect by USB.', 4)
             return
         blue, c = self.sys.blue, self.ui.controllers
         page = {}
 
         def begin(again=False):
             blue.cancel()
-            blue.begin(name='Switch controller', match=bluetooth.SWITCH)
+            blue.begin(name='Switch Controller', match=bluetooth.SWITCH)
 
         def lonely():
             """A Joy-Con that is here without its other half."""
@@ -178,16 +179,16 @@ class ControllerPages:
                 alone = lonely() if blue.job['step'] == 'done' else None
                 if alone:
                     other = {'left': 'Joy-Con (R)', 'right': 'Joy-Con (L)'}[alone]
-                    out[-2:-1] = [row(f'Now the {other}, if you have it', 'The two become one controller', 'info'),
-                                  row(f'Find the {other}', act=begin, do='Search', hold=CHANGE, id='bluetooth.pair'),
-                                  row('Use it alone', 'Held sideways, like a small controller', act=self.pop, do='Done')]
+                    out[-2:-1] = [row(f'Second Joy-Con', 'Optional', 'info'),
+                                  row(f'Find {other}', act=begin, do='Search', hold=CHANGE, id='bluetooth.pair'),
+                                  row('Use Single Joy-Con', act=self.pop, do='Done')]
                 return out
-            return [row('Press the small sync button', 'On the rail of a Joy-Con, on top of a Pro Controller', 'info'),
-                    row('Its green lights run back and forth', 'It is in pairing mode now, for about 30 s', 'info'),
+            return [row('Press the Sync Button', 'Rail or Top Edge', 'info'),
+                    row('Wait for the Lights', 'Green, Moving', 'info'),
                     row('', '', 'header'),
-                    row('Find the controller', act=begin, do='Search', hold=CHANGE, id='bluetooth.pair')]
+                    row('Find Controller', act=begin, do='Search', hold=CHANGE, id='bluetooth.pair')]
         blue.cancel()
-        self.push('Pair a Switch controller', rows, leave=blue.cancel, paint='pair-switch', height=170)
+        self.push('Pair Switch Controller', rows, leave=blue.cancel, paint='pair-switch', height=170)
         self.stack[-1]['blue'] = True
         self.set_row = next(i for i, r in enumerate(rows()) if r['do'])
         if partner:
@@ -220,12 +221,12 @@ class ControllerPages:
             rows.append(row('Joy-Cons', '', 'header'))
             if kind == 'pair':
                 rows += [row('Separate Joy-Cons', act=lambda: c.split_pair(path), do='Separate', hold=CHANGE,
-                              detail='For two players, each holding one sideways. Holding SL and SR on one of them does the same.')
+                              detail='One controller for each of two players. Shortcut: hold SL + SR.')
                          if path else row('Mode', 'Paired', 'info')]
             elif path:
                 for other in c.partners(path):
                     rows.append(row(f'Combine with {other.name}', act=lambda o=other.path: c.join_with(path, o), do='Combine', hold=CHANGE,
-                                    detail='Both become one controller. Holding L on one and R on the other does the same.'))
+                                    detail='One controller for one player. Shortcut: hold L + R.'))
                 if not c.partners(path):
                     rows.append(row('Pair Second Joy-Con', act=lambda: self.open_pair_switch(True)))
         rows.append(row('Lights', '', 'header'))
@@ -234,12 +235,12 @@ class ControllerPages:
         if kind in ('right', 'pair', 'pro'):
             rows.append(choose('Home Button Light', 'home', ('On', 'Off')))
         if path and not nintendo.lights_writable(nintendo.halves(path)[-1]):
-            lights['detail'] = 'The lights need a permission that comes with an Omnix system update.'
+            lights['detail'] = 'Requires the Omnix system image.'
         rows += [row('Sticks, Motion & Vibration', '', 'header'), row('Sensitivity', self.sensitivity_words(key), act=lambda: self.open_sensitivity(key)),
                  choose('Motion in Games', 'motion', ('On', 'Off'))]
         if path and kind != 'retro':
             at = nintendo.calibrated(path)
-            rows.append(row('Calibrate Motion', time.strftime('%b %-d', time.localtime(at)) if at else 'Not yet',
+            rows.append(row('Calibrate Motion', time.strftime('%b %-d', time.localtime(at)) if at else 'Not Calibrated',
                             act=lambda: self.open_calibration(path)))
         options = c.options(key)
         rows.append(choose('Vibration Strength', 'vibration', bitdo.STRENGTHS, lambda n, v: c.set_option(key, n, v),
@@ -249,9 +250,9 @@ class ControllerPages:
         if path and any(dualsense.address(h) for h in nintendo.halves(path)):
             level, charging = nintendo.battery(path)
             rows += [row('Bluetooth', '', 'header'),
-                     row('Battery', 'Not reported' if level is None else f'{level} %' + (' · Charging' if charging else ''), 'info'),
+                     row('Battery', 'Unknown' if level is None else f'{level} %' + ( ' · Charging' if charging else ''), 'info'),
                      choose('Auto Power Off', 'idle', bitdo.IDLE, lambda n, v: c.set_option(key, n, v), options['idle']),
-                     row('Power Off Controller', 'Both Joy-Cons' if kind == 'pair' else '', act=lambda: c.turn_off(path),
+                     row('Power Off Controller', act=lambda: c.turn_off(path),
                          do='Power Off', hold=CHANGE)]
         rows += [row('Controller', '', 'header'), row('Button Reference', act=self.open_guide)]
         return rows
@@ -290,15 +291,15 @@ class ControllerPages:
                     part['motion'].read()
             now['wrong'] = False
             if not all(rests) or any(time.monotonic() - part['motion'].seen > 2 for part in now['parts']):
-                now.update(words='Nothing comes from its motion sensor', wrong=True, progress=0. if not now['saved'] else 1.)
+                now.update(words='No signal from the motion sensor', wrong=True, progress=0. if not now['saved'] else 1.)
             elif now['saved']:
                 now.update(words=now['end'], progress=1.)
             elif any(rest.state == 'odd' for rest in rests):
-                now.update(step=0, progress=0., words='That cannot be right. Is the table level? Choose Start again', wrong=True)
+                now.update(step=0, progress=0., words='Uneven surface. Start over.', wrong=True)
             elif all(rest.state == 'done' for rest in rests):
                 stop()
                 kept = [nintendo.keep_calibration(part['motion'].address, own=part['rest'].result) for part in now['parts']]
-                now.update(step=2, progress=1., saved=True, end='Done. Games use it from now on' if all(kept) else 'It could not be saved')
+                now.update(step=2, progress=1., saved=True, end='Calibrated' if all(kept) else 'Not Saved')
                 now['words'] = now['end']
                 for part in now['parts']:
                     part['motion'].checked = 0  # at once
@@ -309,31 +310,31 @@ class ControllerPages:
                 least = min(rest.progress for rest in rests)
                 measuring = all(rest.state in ('measure', 'done') for rest in rests)
                 now.update(step=1 if measuring else 0, progress=least if measuring else 0.,
-                           words='Measuring…' if measuring else 'Waiting until it lies flat and still')
+                           words='Measuring…' if measuring else 'Waiting for a flat, still position')
             ui.area.queue_draw()
             return True
 
         def status(part):
             rest = part['rest']
             if not rest:
-                return 'No motion'
+                return 'No Sensor'
             if rest.state == 'done':
-                return f'Its turning was off by {rest.off:.1f}° a second'
-            return {'place': 'Waiting', 'measure': f'{round(rest.progress * 100)} %', 'odd': 'Not right'}[rest.state]
+                return f'Corrected {rest.off:.1f}°/s'
+            return {'place': 'Waiting', 'measure': f'{round(rest.progress * 100)} %', 'odd': 'Uneven'}[rest.state]
 
         def remove():
             for part in now['parts']:
                 nintendo.keep_calibration(nintendo.address(part['half']), own=None)
                 if part['motion']:
                     part['motion'].checked = 0
-            ui.message('Calibration removed. The controller’s own values count again.', 4)
+            ui.message('Calibration removed.', 4)
             begin()
 
         def rows():
             out = [row(part['name'], status(part), 'info') for part in now['parts']]
-            out.append(row('Start again', act=begin, do='Start'))
+            out.append(row('Start Over', act=begin, do='Start'))
             if nintendo.calibrated(path):
-                out.append(row('Remove this calibration', 'Goes back to what the controller has stored', act=remove, do='Remove', hold=CHANGE))
+                out.append(row('Remove Calibration', act=remove, do='Remove', hold=CHANGE))
             return out
         now = {'path': path}
         begin()
@@ -362,7 +363,7 @@ class ControllerPages:
                 out.append(row('Identify', act=lambda: self.ui.feel.identify(live.path), do='Vibrate'))
                 out.append(firmware_row(self, key))
             out += [row('Controller', '', 'header'), row('Model', record.get('model', ''), 'info'),
-                   row('Connection', c.link(live.path)['link'] if live else 'Not connected', 'info')]
+                   row('Connection', c.link(live.path)['link'] if live else 'Not Connected', 'info')]
             if not live:
                 out.append(row('Forget Controller', hold=CHANGE, id='controllers.forget',
                                act=lambda: (c.forget(key), self.pop()), do='Forget'))
@@ -380,7 +381,7 @@ class ControllerPages:
                     self.ui.controller_name = c.names()[key]['name']
                 self.ui.message(f'Named “{c.names()[key]["name"]}”.', 3)
         current = c.names().get(key, {}).get('name', '')
-        return row('Name', current, act=lambda: self.keyboard('Name this controller', current, on_done=done,
+        return row('Name', current, act=lambda: self.keyboard('Controller Name', current, on_done=done,
                                                                hint='Up to 40 characters'))
 
     def color_row(self, key):
@@ -429,7 +430,7 @@ class ControllerPages:
         if key is None:
             key = next((p.key for p in ui.controllers.connected if p.path == ui.active_pad), None)
         title = ui.controllers.names().get(key, {}).get('name') if key else None
-        self.push(title or 'Your controller', rows, live='scope', paint='hub', height=300)
+        self.push(title or 'Your Controller', rows, live='scope', paint='hub', height=300)
 
     def pad_stays_still(self, path):
         import bitdo
@@ -458,11 +459,11 @@ class ControllerPages:
         if not key:
             return []
         rows = [choose('Shell Color', 'shell', SHELLS), row('Sensitivity', self.sensitivity_words(key), act=lambda: self.open_sensitivity(key)),
-                row('Back buttons', '', 'header')]
+                row('Back Buttons', '', 'header')]
         rows += [choose(side, side, PADDLE_ACTIONS) for side in ('L4', 'R4')]
         rows += [choose(side + ' in Games', 'game_' + side, bitdo.GAME) for side in ('L4', 'R4')]
         still = bitdo.stays_still(record)
-        rows += [row('Vibration', '', 'header'), row('Vibration Strength', 'Not available', 'info', detail='This controller vibrates only through its own wireless receiver, not over Bluetooth.') if still
+        rows += [row('Vibration', '', 'header'), row('Vibration Strength', 'Not Available', 'info', detail='Vibration requires the controller’s own wireless receiver.') if still
                  else choose('Vibration Strength', 'vibration', bitdo.STRENGTHS)]
         if path and not still:
             rows.append(row('Test Vibration', act=lambda: ui.feel.identify(path), do='Vibrate'))
@@ -470,7 +471,7 @@ class ControllerPages:
             rows += [row('Bluetooth', '', 'header')]
             if path:
                 level = c.link(path)['battery']
-                rows.append(row('Battery', 'Not reported' if level is None else f'{level} %', 'info'))
+                rows.append(row('Battery', 'Unknown' if level is None else f'{level} %', 'info'))
             rows.append(choose('Auto Power Off', 'idle', bitdo.IDLE))
             if path:
                 rows.append(row('Power Off Controller', act=lambda: c.turn_off(path), do='Power Off', hold=CHANGE))
@@ -502,17 +503,17 @@ class ControllerPages:
                     ui.feel('move')
                 return row(label, options[i], 'cycle', adjust=step, detail=detail)
             out = []
-            for side, title in (('left', 'Left stick'), ('right', 'Right stick')):
-                out += [row(title, '', 'header'), choose(f'{title[:-6]} curve', side + '_curve', S.ABOUT[now[side + '_curve']]),
-                        choose(f'Adjust the {side} curve', side + '_adjust', 'Lower gives less on the way, higher gives more'),
-                        choose(f'{title} dead zone', side + '_dead', 'How far it moves before a game notices'),
-                        choose(f'{title} full at', side + '_full', 'From here on a game gets all of it')]
-            out += [row('Triggers', '', 'header'), choose('L2 starts at', 'l2_start', 'A lighter press than this counts as none'),
-                    choose('L2 full at', 'l2_end', 'Pressed this far counts as all the way'),
-                    choose('R2 starts at', 'r2_start'), choose('R2 full at', 'r2_end')]
+            for side, title in (('left', 'Left Stick'), ('right', 'Right Stick')):
+                out += [row(title, '', 'header'), choose(f'{title[:-6]} Curve', side + '_curve', S.ABOUT[now[side + '_curve']]),
+                        choose(f'{title[:-6]} Curve Adjustment', side + '_adjust', 'Lower is softer, higher is stronger.'),
+                        choose(f'{title} Dead Zone', side + '_dead', 'Movement below this is ignored.'),
+                        choose(f'{title} Range', side + '_full', 'Full output is reached here.')]
+            out += [row('Triggers', '', 'header'), choose('L2 Start', 'l2_start', 'A lighter press is ignored.'),
+                    choose('L2 End', 'l2_end', 'Full output is reached here.'),
+                    choose('R2 Start', 'r2_start'), choose('R2 End', 'r2_end')]
             path = next((p.path for p in c.connected if p.key == key), None)
             if c.is_ps5(path) or c.is_switch(path):
-                out += [row('Motion', '', 'header'), choose('Motion sensitivity', 'motion', 'How far a turn of the controller turns in a game')]
+                out += [row('Motion', '', 'header'), choose('Motion Sensitivity', 'motion', 'How strongly games respond to motion.')]
             out += [row('Reset to Default', act=lambda: c.set_sensitivity(key), do='Reset', hold=CHANGE)]
             return out
         self.push('Sensitivity', rows, live='test', paint='sensitivity', height=300)
@@ -542,7 +543,7 @@ class ControllerPages:
         edge = dualsense.model(path) == 'DualSense Edge'
         mute = choose('Mute Button', 'mute', PS5_ACTIONS['mute'])
         if now['mute'] == 'Microphone':
-            mute['detail'] = 'Press to mute the microphone. Hold to mute all sound.'
+            mute['detail'] = 'Press: microphone. Hold: all sound.'
         import bitdo
         level = c.options(key)['vibration']
         names = list(bitdo.STRENGTHS)
@@ -554,14 +555,13 @@ class ControllerPages:
         rows = [row('Full-Screen View', act=ui.open_padview), firmware_row(self, key),
                 choose('Shell Color', 'shell', padps.SHELLS)]
         if not pad:
-            rows.append(row('Lights, Triggers, Touchpad', 'Not available', 'info'))
+            rows.append(row('Lights, Triggers, Touchpad', 'Not Available', 'info'))
         else:
             lit = choose('Light Bar', 'light', dualsense.LIGHTS)
             rgb = dualsense.colour({**now, 'brightness': 'High'}, c.names().get(key, {}).get('color', 'Blue'), pad.state)
             lit['tag'], lit['ps5'] = tuple(v / 255 for v in rgb), True
             # the stored words stay: the bridge reads them in a game
             shake = choose('Triggers in Games', 'shake', ('As chosen', 'Shake with the game'))
-            shake['value'] = {'As chosen': 'As Set', 'Shake with the game': 'Follow Vibration'}[shake['value']]
             rows += [row('Lights', '', 'header'), lit, choose('Light Brightness', 'brightness', dualsense.BRIGHTNESS),
                      choose('Player Lights', 'players', dualsense.PLAYER_LIGHTS),
                      row('Adaptive Triggers', '', 'header'),
@@ -581,7 +581,7 @@ class ControllerPages:
                          'cycle', adjust=cycle('paddle_' + side, PADDLE_ACTIONS, default))
                      for side, default in PADDLE_DEFAULTS.items()]
         if pad:
-            rows.append(row('Motion and sound', '', 'header'))
+            rows.append(row('Motion & Sound', '', 'header'))
         if pad:
             rows.append(choose('Motion in Games', 'motion', ('On', 'Off')))
         if pad and not pad.wireless:  # Linux has no sound over Bluetooth for this controller
@@ -612,21 +612,21 @@ class ControllerPages:
         twin = lambda name: ''.join(' / ' + side for side in self.twins(name))
         parts = [('', [('Select', p['accept']), ('Back', p['back']), ('Options', p['view'] + twin('Options')),
                        ('Quick Menu', p['more'] + twin('Quick Menu')), ('Apps', p['guide'] + twin('Apps')), ('Home', 'Hold ' + p['guide']),
-                       ('Another game or console', p['shoulder']), ('A page up or down', p['page']), ('Leave the game', 'Hold ' + both)]),
-                 ('While typing', [('Delete', p['alt']), ('Space', p['consoles']), ('Done', p['more']), ('Move the cursor', p['page']),
-                                   ('Choose a word', p['shoulder'])]),
-                 ('Hold ' + p['guide'] + ' and press', [('Quick Menu', south), ('Mute', east), ('Volume', '▲ / ▼'),
-                                                        ('Screenshot', p['alt']), ('Performance overlay', p['consoles'])]),
-                 ('In desktop programs', [('Pointer', 'Left stick (press to drag)'), ('Scroll', 'Right stick'),
-                                          ('Click / right click', p['accept'] + ' / left trigger'),
-                                          ('Leave', p['guide'] + ', or hold ' + both)])]
+                       ('Previous / Next', p['shoulder']), ('Page Up / Down', p['page']), ('Exit Game', 'Hold ' + both)]),
+                 ('Keyboard', [('Delete', p['alt']), ('Space', p['consoles']), ('Done', p['more']), ('Move Cursor', p['page']),
+                                   ('Suggestions', p['shoulder'])]),
+                 ('Hold ' + p['guide'], [('Quick Menu', south), ('Mute', east), ('Volume', '▲ / ▼'),
+                                                        ('Screenshot', p['alt']), ('Performance Overlay', p['consoles'])]),
+                 ('Desktop', [('Pointer', 'Left Stick · Press to Drag'), ('Scroll', 'Right Stick'),
+                                          ('Click / Right Click', p['accept'] + ' / Left Trigger'),
+                                          ('Leave', p['guide'] + ' or Hold ' + both)])]
         if alone:  # one stick, no page buttons
-            parts = [(title, [(a, b) for a, b in pairs if a not in ('A page up or down', 'Move the cursor', 'Scroll')])
+            parts = [(title, [(a, b) for a, b in pairs if a not in ('Page Up / Down', 'Move Cursor', 'Scroll')])
                      for title, pairs in parts]
-            parts[-1] = (parts[-1][0], [('Pointer', 'Stick (press to drag)'), ('Click', p['accept']), *parts[-1][1][-1:]])
+            parts[-1] = (parts[-1][0], [('Pointer', 'Stick · Press to Drag'), ('Click', p['accept']), *parts[-1][1][-1:]])
         elif not ui.controllers.is_ps5(ui.active_pad):
-            parts.append(('Back buttons', [('Set up L4 / R4', 'Back button + both sticks + − (L4) or + (R4), then Mapping')]))
-        rows = [row('Detected', f'{ui.controller_name} · {ui.profile} layout', 'info')]
+            parts.append(('Back Buttons', [('L4 / R4 Setup', 'Back Button + Both Sticks + − (L4) / + (R4)')]))
+        rows = [row('Detected', f'{ui.controller_name} · {ui.profile} Layout', 'info')]
         for title, pairs in parts:
             rows += [row(title.translate({171: None, 187: None}), '', 'header')] + [row(a, b, 'info') for a, b in pairs]
         self.push('Button Reference', lambda: rows)

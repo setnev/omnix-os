@@ -80,14 +80,36 @@ def overview(s, focus_here):
             P.hit(s, bx, by, bw, bh, 'overitem', key)
 
 
-def tip(s, words, y):
-    """What a setting does, next to its row. Y opens and any button closes it."""
-    h = 32 + 22 * min(5, math.ceil(P.measure(s, words, 15) / 600))
-    top = y + 60 if y + 60 + h < 668 else y - h - 4
-    s.box(470, top, 700, h, 12, (*P.RAISED[:3], 1))
-    s.box(470, top, 700, h, 12, P.ACCENT, 1.5)
-    P.glyph(s, 'info', 488, top + 17, 20, P.ACCENT)
-    s.text(words, 520, top + 15, 632, 15, col=P.WHITE, lines=5)
+def tip(s, words, x, w, row):
+    """The Advanced Tooltip next to its row (top, height): name and state, a sentence or two, then facts. Y opens, any button closes it."""
+    title, state, text, facts = words
+    room = w - 44
+    big = s.tscale
+    lines = P.lines_of(s, text, 15, room - 6, 7) if text else 0
+    names = min(room * .42, max([P.measure(s, name, 14) for name, _ in facts], default=0) + 24)
+    tall = [21 * big * P.lines_of(s, str(value), 14, room - names - 6, 3) + 5 for _, value in facts]
+    h = 50 * big + (lines * 21 * big + 8 if lines else 0) + (sum(tall) + 10 if facts else 0)
+    top = row[0] + row[1]
+    if top + h > 672:
+        top = row[0] - h - 4 if row[0] - h - 4 >= 24 else max(24, 672 - h)
+    s.box(x - 5, top - 3, w + 10, h + 12, 17, (0, 0, 0, .34))  # a shadow, so that it stands above the page
+    s.box(x, top, w, h, 13, (*P.RAISED[:3], 1))
+    s.box(x, top, w, h, 13, P.ACCENT, 1.5)
+    side = min(room * .5, P.measure(s, state, 15, True)) if state else 0
+    s.text(title, x + 22, top + 14, room - side - 14, 17, True, lines=1)
+    if state:
+        P.rtext(s, state, x + w - 22, top + 16, 15, True, P.ACCENT, maxw=room * .5)
+    y = top + 44 * big
+    if lines:
+        s.text(text, x + 22, y, room, 15, False, (*P.WHITE[:3], .82), lines=7)
+        y += lines * 21 * big + 8
+    if facts:
+        s.box(x + 22, y, room, 1, 0, (*P.MUTED[:3], .35))
+        y += 9
+    for (name, value), high in zip(facts, tall):
+        s.text(name, x + 22, y, names, 14, False, P.MUTED, lines=1)
+        s.text(str(value), x + 22 + names, y, room - names, 14, True, lines=3)
+        y += high
 
 
 def hero(s, button, on):
@@ -126,9 +148,9 @@ def facts(s, places, at):
     ui, sh = s.ui, s.ui.shell
     info = ui.controllers.link(ui.active_pad) if ui.active_pad else None
     charge = info['battery'] if info else None
-    pad = f'{charge} %' if charge is not None else info['link'] if info else 'Not connected'
-    values = {'storage': ('Free storage', sh.overview_state('storage').removesuffix(' free')),
-              'controllers': ('Controller battery' if charge is not None else 'Controller', pad),
+    pad = f'{charge} %' if charge is not None else info['link'] if info else 'Not Connected'
+    values = {'storage': ('Free Storage', sh.overview_state('storage').removesuffix(' free')),
+              'controllers': ('Controller Battery' if charge is not None else 'Controller', pad),
               'display': ('Display', sh.screen_words())}
     for key, (label, value) in values.items():
         x, y, w, h = places['card.' + key]
@@ -160,14 +182,14 @@ def readings(s, x, y, w, h):
     each = (w - 2 * 12) / 3
     top = sh.profiles.ceiling
     for i, (icon, label, value, key, low, high) in enumerate((
-            ('chip', 'Graphics temperature', perf.get('gpu_temp'), 'temp', 30, 95),
-            ('performance', 'Graphics speed', perf.get('gpu_clock'), 'mhz', 0, top),
-            ('layers', 'Memory in use', (perf.get('ram') or '').split(' / ')[0] and perf['ram'].split(' / ')[0] + ' GiB', 'ram', 0, None))):
+            ('chip', 'GPU Temperature', perf.get('gpu_temp'), 'temp', 30, 95),
+            ('performance', 'GPU Speed', perf.get('gpu_clock'), 'mhz', 0, top),
+            ('layers', 'Memory Used', (perf.get('ram') or '').split(' / ')[0] and perf['ram'].split(' / ')[0] + ' GiB', 'ram', 0, None))):
         px = x + i * (each + 12)
         panel(s, px, y, each, h)
         P.glyph(s, icon, px + 16, y + 15, 28, P.ACCENT)
         s.text(label, px + 60, y + 9, each - 70, 13, False, P.MUTED)
-        s.text(value or 'Not available', px + 60, y + 27, each - 70, 22 if value else 16, True, P.WHITE if value else P.MUTED)
+        s.text(value or 'Not Available', px + 60, y + 27, each - 70, 22 if value else 16, True, P.WHITE if value else P.MUTED)
         seen = [p[key] for p in past if p.get(key) is not None]
         if not value or not seen:
             continue
@@ -240,18 +262,18 @@ def storage(s, x, y, w, h):
         return
     size = P.human_size
     s.text(size(st['free']) + ' free', x + 68, y + 9, 360, 24, True)
-    s.text('of ' + size(st['total']) + ' on this console', x + 68, y + 41, 360, 13, False, P.MUTED)
+    s.text('of ' + size(st['total']) + ' on This Console', x + 68, y + 41, 360, 13, False, P.MUTED)
     with ui.storage.mutex:
         games = sum(rec.get('bytes', 0) for _, rec in ui.storage.entries.values())
     saves = sum(v['size'] for v in sh.saves or [])
     games = min(games, st['used'])
     saves = min(saves, st['used'] - games)
-    parts = [('Installed games', games, P.ACCENT), ('Save data', saves, P.GOLD),
-             ('System and everything else', st['used'] - games - saves, (*P.MUTED[:3], .75)), ('Free', st['free'], (*P.MUTED[:3], .2))]
+    parts = [('Installed Games', games, P.ACCENT), ('Save Data', saves, P.GOLD),
+             ('System & Other', st['used'] - games - saves, (*P.MUTED[:3], .75)), ('Free', st['free'], (*P.MUTED[:3], .2))]
     drives = sh.drives_label()
-    bad = 'not connected' in drives
+    bad = 'Not Connected' in drives
     if sh.drive_list:
-        words = 'Network drives: ' + ('connected' if not bad else drives)
+        words = 'Network Drives: ' + ('connected' if not bad else drives)
         P.rtext(s, words, x + w - 18, y + 16, 14, True, P.WARN if bad else P.MUTED, maxw=360)
         if bad:
             P.glyph(s, 'warning', x + w - 44 - min(360, P.measure(s, words, 14, True)), y + 15, 18, P.WARN)
@@ -292,7 +314,7 @@ def display(s, x, y, w, h):
         s.c.new_path()
     left = tx + tw + 28
     if not out:
-        s.text('Reading the display…' if 'display' in sh.sys.busy else 'No display information', left, y + 46, 400, 20, True, P.MUTED)
+        s.text('Reading…' if 'display' in sh.sys.busy else 'Not Available', left, y + 46, 400, 20, True, P.MUTED)
         return
     now = out['current']
     s.text(sh.screen_words(), left, y + 14, 330, 28, True)
@@ -300,11 +322,11 @@ def display(s, x, y, w, h):
     if out['modes']:
         best = max(out['modes'], key=lambda m: (m['w'] * m['h'], m['hz']))
         here = (best['w'], best['h'], best['hz']) == (now['w'], now['h'], now['hz'])
-        s.text('The best this screen offers' if here else f"Can go up to {best['w']} × {best['h']} · {best['hz']} Hz", left, y + 82, 340, 14,
+        s.text('Maximum' if here else f"Maximum {best['w']} × {best['h']} · {best['hz']} Hz", left, y + 82, 340, 14,
                False, P.ACCENT if here else P.MUTED)
     level = sh.sys.idle.level
-    for i, (label, value) in enumerate((('Interface scale', f"{round(out['scale'] * 100)} %"),
-                                        ('Brightness', f'{level} %' if level is not None else 'Not adjustable'))):
+    for i, (label, value) in enumerate((('Interface Scale', f"{round(out['scale'] * 100)} %"),
+                                        ('Brightness', f'{level} %' if level is not None else 'Fixed'))):
         px = x + w - 300 + i * 148
         s.box(px - 16, y + 24, 1, h - 48, 0, (*P.DIM[:3], .35))
         s.text(label, px, y + 32, 128, 13, False, P.MUTED)
@@ -321,8 +343,8 @@ def controllers(s, x, y, w, h):
     if not pads:
         panel(s, x, y, w, h)
         P.glyph(s, 'controllers', x + 24, y + h / 2 - 24, 48, P.DIM)
-        s.text('No controller connected', x + 96, y + 34, 500, 20, True)
-        s.text('Press a button on yours to wake it, or choose Connect a controller below.', x + 96, y + 66, w - 120, 14, False, P.MUTED)
+        s.text('No Controller', x + 96, y + 34, 500, 20, True)
+        s.text('Press a button on a paired controller, or choose Add Controller.', x + 96, y + 66, w - 120, 14, False, P.MUTED)
         return
     each = (w - 12 * (len(pads) - 1)) / len(pads)
     roomy = each > 380
@@ -351,10 +373,10 @@ def controllers(s, x, y, w, h):
         s.box(left, y + 22, 10, 10, 5, (*c.color(pad.path), 1))
         s.text(pad.name, left + 18, y + 14, room - 18, 18 if roomy else 16, True)
         info = c.link(pad.path)
-        s.text(info['link'] + (' · In use' if used else ''), left, y + 44, room, 14, False, P.MUTED)
+        s.text(info['link'] + (' · In Use' if used else ''), left, y + 44, room, 14, False, P.MUTED)
         charge = info['battery']
         if charge is None:
-            s.text('Battery not reported', left, y + 78, room, 14, False, P.MUTED)
+            s.text('Battery Unknown', left, y + 78, room, 14, False, P.MUTED)
             continue
         low = charge <= 15 and not info.get('charging')
         s.box(left, y + 80, 48, 22, 5, P.WARN if low else P.MUTED, 1.8)
@@ -376,7 +398,7 @@ def network(s, x, y, w, h):
     middle = lambda i: x + 12 + each * (i + .5)
     for i, (icon, label, words, how) in enumerate(stops):
         cx, col = middle(i), colors[how]
-        if i and label != 'Game share':  # the share is a way of its own
+        if i and label != 'Network Drive':  # the share is a way of its own
             good = how == 'ok'
             s.box(middle(i - 1) + 34, y + 37, each - 68, 2.5, 1, (*col[:3], .8 if good else .4))
             if how == 'bad':
@@ -450,7 +472,7 @@ def sound(s, x, y, w, h):
     px = x + wide + 12
     panel(s, px, y, w - wide - 12, h)
     P.glyph(s, 'notes', px + 18, y + 16, 28, P.ACCENT if feel.sounds_on else P.DIM)
-    s.text('Menu sounds', px + 60, y + 10, 200, 13, False, P.MUTED)
+    s.text('Menu Sounds', px + 60, y + 10, 200, 13, False, P.MUTED)
     s.text((feel.chosen('move') or 'Custom') if feel.sounds_on else 'Off', px + 60, y + 29, w - wide - 90, 20, True)
     if feel.sounds_on:
         s.text(f'Volume {feel.volume} %', px + 18, y + 72, 240, 14, False, P.MUTED)
@@ -531,14 +553,14 @@ def people(s, x, y, w, h):
             P.glyph(s, 'security', cx + size / 2 - 13, top + size - 14, 14, P.WHITE)
         wide = min(each - 8, P.measure(s, p['name'], 14, True))
         s.text(p['name'], cx - wide / 2, y + 82, each - 6, 14, True, P.WHITE if here else P.MUTED)
-        words = 'Signed in' if here else 'Administrator' if p['admin'] else 'Standard'
+        words = 'Signed In' if here else 'Administrator' if p['admin'] else 'Standard'
         wide = min(each - 8, P.measure(s, words, 12))
         s.text(words, cx - wide / 2, y + 104, each - 6, 12, False, P.ACCENT if here else P.DIM)
     used = left + each * len(everyone)
     if x + w - used > 240:
         s.box(used + 14, y + 22, 1, h - 44, 0, (*P.DIM[:3], .35))
-        s.text('Saved per profile', used + 36, y + 30, x + w - used - 50, 13, False, P.MUTED)
-        s.text('User Settings, favorites, history', used + 36, y + 50, x + w - used - 50, 16, True, lines=2)
+        s.text('Saved per Profile', used + 36, y + 30, x + w - used - 50, 13, False, P.MUTED)
+        s.text('User Settings · Favorites · History', used + 36, y + 50, x + w - used - 50, 16, True, lines=2)
 
 
 # ----- Consoles -----
@@ -564,7 +586,7 @@ def consoles(s, x, y, w, h):
         P.ctext(s, f'{count:,}', cx + each / 2, y + 88, 14, True)
         P.ctext(s, 'game' if count == 1 else 'games', cx + each / 2, y + 107, 11.5, False, P.MUTED)
     if not shown:
-        s.text('No games yet. Add them to a folder, then choose Refresh the library under Games.', x + 176, y + 50, room - 20, 15, False, P.MUTED, lines=2)
+        s.text('No Games', x + 176, y + 50, room - 20, 15, False, P.MUTED, lines=2)
 
 
 def library(s, x, y, w, h):
@@ -627,11 +649,14 @@ def update_top(s, u, x, y, w):
     pill(s, state, x + w - room + 12, y + 2, col, 13)
     s.text(u['title'], x, y, w - room - 10, 19, True, lines=1)
     when = time.strftime('%b %-d, %Y', time.localtime(u['at'])) if u['at'] else day(u['date'])
-    s.text(' · '.join(filter(None, (when, u['kind'], 'Preview' if u['preview'] else '', 'No restart' if u['live'] else 'Restart'))), x, y + 26, w - 20, 13, False, P.MUTED)
+    s.text(when + ' · Preview' * bool(u['preview']), x, y + 26, w - 20, 13, False, P.MUTED)
     at = x
-    for name in u['modules'] if len(u['modules']) < 7 else ('All Components',):
-        if at + P.measure(s, name, 12, True) + 20 < x + w:
-            at = pill(s, name, at, y + 48, P.MUTED)
+    names = [f"{name} 1.{u['id']}" for name in u['modules']] if len(u['modules']) < 7 else [f"Omnix 1.{u['id']}"]
+    for i, name in enumerate(names):  # as many as there is room for, and how many more
+        if at + P.measure(s, name, 12, True) + 26 > x + w - (44 if i + 1 < len(names) else 0):
+            s.text(f'+{len(names) - i}', at + 2, y + 50, 60, 13, True, P.MUTED)
+            break
+        at = pill(s, name, at, y + 48, P.MUTED)
 
 
 def update_card(s, r, x, y, w, h, on, target):
@@ -643,15 +668,14 @@ def update_card(s, r, x, y, w, h, on, target):
     update_number(s, u, x + 18, y + 20, 74)
     update_top(s, u, x + 110, y + 15, w - 130)
     at = y + 92
-    names = {'patch': 'Patch', 'upgrade': 'Upgrade', 'feature': 'Feature'}
-    lines = [(k, line) for k in ('feature', 'upgrade', 'patch') for line in u['words'].get(k, ())]
-    for k, line in lines[:2]:
-        s.box(x + 112, at + 6, 8, 8, 4, KIND_COLORS[k])
-        s.text(names[k], x + 128, at, 70, 13, True, KIND_COLORS[k])
-        s.text(line, x + 198, at, w - 222 - (40 if len(lines) > 2 else 0), 13.5, False, P.WHITE, lines=1)
-        at += 22
-    if len(lines) > 2:
-        P.rtext(s, f'+{len(lines) - 2}', x + w - 22, y + 114, 13, True, P.MUTED)
+    left = x + 111
+    for k, name in (('feature', 'Feature'), ('upgrade', 'Upgrade'), ('patch', 'Patch')):
+        n = len(u['words'].get(k, ()))
+        if n:
+            words = f"{n} {name}{'es' if n > 1 and k == 'patch' else 's' if n > 1 else ''}"
+            s.box(left, at + 5, 9, 9, 4.5, KIND_COLORS[k])
+            s.text(words, left + 16, at, 200, 13.5, True, KIND_COLORS[k])
+            left += P.measure(s, words, 13.5, True) + 40
     P.hit(s, x, y, w, h - 4, *target)
 
 
@@ -670,8 +694,8 @@ def bluetooth(s, x, y, w, h):
     if not b['present'] or not b['powered']:
         panel(s, x, y, w, h)
         P.glyph(s, 'bluetooth', x + 24, y + h / 2 - 24, 48, P.DIM)
-        words = ('Looking for Bluetooth…', '') if b['present'] is None else ('No Bluetooth adapter', 'Plug one into a USB port') if not b['present'] \
-            else ('Bluetooth is off', 'Wireless controllers and headsets cannot connect')
+        words = ('Checking Bluetooth…', '') if b['present'] is None else ('No Bluetooth Adapter', 'USB adapter required') if not b['present'] \
+            else ('Bluetooth Off', '')
         s.text(words[0], x + 96, y + 34, 500, 20, True)
         s.text(words[1], x + 96, y + 66, w - 120, 14, False, P.MUTED)
         return
@@ -679,9 +703,9 @@ def bluetooth(s, x, y, w, h):
     if not some:
         panel(s, x, y, w, h)
         P.glyph(s, 'bluetooth', x + 24, y + h / 2 - 24, 48, P.ACCENT)
-        s.text('Nothing is connected', x + 96, y + 34, 500, 20, True)
+        s.text('No Devices Connected', x + 96, y + 34, 500, 20, True)
         n = sum(d['saved'] for d in b['devices'])
-        s.text(f"{n} saved device{'' if n == 1 else 's'}. Switch one on and it connects by itself." if n else 'Choose Add a device to pair the first one.',
+        s.text(f"{n} Paired" if n else '',
                x + 96, y + 66, w - 120, 14, False, P.MUTED)
         return
     each = (w - 12 * (len(some) - 1)) / len(some)
@@ -712,12 +736,12 @@ def security(s, x, y, w, h):
     wide = 250
     panel(s, x, y, wide, h)
     P.glyph(s, 'security', x + 16, y + 16, 30, P.WARN if open_ else P.ACCENT)
-    s.text('Administrator lock', x + 60, y + 10, wide - 70, 13, False, P.MUTED)
+    s.text('Administrator Lock', x + 60, y + 10, wide - 70, 13, False, P.MUTED)
     s.text('Off' if open_ else 'On', x + 60, y + 28, wide - 70, 22, True, P.WARN if open_ else P.WHITE)
-    s.text('Anyone can approve changes' if open_ else 'Changes need a PIN or sequence', x + 18, y + 72, wide - 32, 13.5, False, P.MUTED, lines=2)
+    s.text('Off' if open_ else 'On', x + 18, y + 72, wide - 32, 13.5, False, P.MUTED, lines=2)
     px, room = x + wide + 12, w - wide - 12
     panel(s, px, y, room, h)
-    s.text('How long a button is held', px + 18, y + 10, 300, 13, False, P.MUTED)
+    s.text('Hold Times', px + 18, y + 10, 300, 13, False, P.MUTED)
     levels = sorted(g.levels.items(), key=lambda kv: -kv[1]['secs'])[:5]
     longest = max([v['secs'] for _, v in levels] + [.01])
     tall = (h - 38) / len(levels)
@@ -728,7 +752,7 @@ def security(s, x, y, w, h):
         bar = room - 270
         s.box(px + 156, ly + tall / 2 - 4, bar, 8, 4, (*P.MUTED[:3], .15))
         s.box(px + 156, ly + tall / 2 - 4, max(8, bar * level['secs'] / longest), 8, 4, col)
-        P.rtext(s, f"{level['secs']:g} s" if level['secs'] else 'No delay', px + room - 18, ly + tall / 2 - 10, 13.5, False, P.MUTED)
+        P.rtext(s, f"{level['secs']:g} s" if level['secs'] else 'Press', px + room - 18, ly + tall / 2 - 10, 13.5, False, P.MUTED)
 
 
 def me(s, x, y, w, h):

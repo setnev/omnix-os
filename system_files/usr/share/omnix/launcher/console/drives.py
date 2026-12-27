@@ -23,22 +23,22 @@ ENV = {**os.environ, 'LC_ALL': 'C.UTF-8'}
 NETWORK = ('cifs', 'smb3', 'nfs', 'nfs4')
 KINDS = {'smb': 'Windows or Samba', 'nfs': 'NFS'}
 
-STATES = {'ok': 'Connected', 'off': 'Off', 'empty': 'Connected, but it is empty', 'missing': 'The server is there, its drive is not',
-          'stale': 'The connection has to be made again',
-          'server': 'The server does not answer', 'denied': 'Wrong user name or password', 'share': 'The shared folder was not found',
-          'unknown': 'Not checked yet'}
-ERRORS = {'server': 'The server does not answer. Is it on, and is its address right?',
-          'denied': 'The user name or password is wrong, or this user may not open the folder.',
-          'share': 'The server has no shared folder with that name, or it is not shared with this console.',
-          'protocol': 'The server only speaks a version of file sharing that is too old to be safe.',
-          'unreadable': 'It connects, but the folder cannot be read. Is the drive in the server working?',
-          'busy': 'Something is still using this drive. Close the game and try again.',
-          'invalid': 'One of the entries has a character that cannot be used: {text}.',
-          'password': 'The server or user changed, so enter the password again.',
-          'full': 'There are already 12 drives.', 'unknown': 'That drive is not there any more.',
-          'helper': 'The part of Omnix that connects drives is not installed yet.',
-          'refused': 'This console did not allow it. Sign in at the console itself and try again.',
-          'system': 'The console could not set it up. {text}', 'other': 'It could not connect. {text}'}
+STATES = {'ok': 'Connected', 'off': 'Off', 'empty': 'Connected · Empty', 'missing': 'Drive Missing on Server',
+          'stale': 'Reconnect Required',
+          'server': 'Server Offline', 'denied': 'Sign-In Failed', 'share': 'Folder Not Found',
+          'unknown': 'Not Checked'}
+ERRORS = {'server': 'Server not responding. Check its power and address.',
+          'denied': 'Sign-in failed. Check the user name, password and folder permissions.',
+          'share': 'Shared folder not found.',
+          'protocol': 'The server’s file sharing version is not supported.',
+          'unreadable': 'Folder not readable. Check the drive in the server.',
+          'busy': 'Drive in use. Close the game first.',
+          'invalid': 'Character not allowed: {text}',
+          'password': 'Password required.',
+          'full': 'Limit reached: 12 drives.', 'unknown': 'Drive no longer available.',
+          'helper': 'Requires the Omnix system image.',
+          'refused': 'Not allowed. Try again on the console itself.',
+          'system': 'Setup failed. {text}', 'other': 'Connection failed. {text}'}
 
 # Folder names that other programs use for a console, besides its own name and its short name here
 ALIASES = {'genesis': 'megadrive segagenesis segamegadrive md', 'gc': 'gamecube ngc nintendogamecube', 'n3ds': '3ds nintendo3ds',

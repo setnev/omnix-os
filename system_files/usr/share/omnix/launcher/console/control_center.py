@@ -153,25 +153,25 @@ class ControlCenter:
         if key == 'me':
             return self.people.me['name']
         if key == 'homescreen':
-            return f"{sum(map(bool, self.theme['shelves'].values()))} rows"
+            return f"{sum(map(bool, self.theme['shelves'].values()))} Rows"
         if key == 'feel':
-            return ('Sounds on' if ui.feel.sounds_on else 'Sounds off') + ' · ' + (s.prefs.get('haptics') or 'Medium')
+            return f"Sounds {'On' if ui.feel.sounds_on else 'Off'} · Vibration {s.prefs.get('haptics') or 'Medium'}"
         if key == 'controls':
-            return ui.profile + ' layout'
+            return ui.profile + ' Layout'
         if key == 'ingame':
-            return 'Guide on' if ui.guide.on else 'Guide off'
+            return 'Guide On' if ui.guide.on else 'Guide Off'
         if key == 'people':
-            return many(len(self.people.list), 'profile')
+            return many(len(self.people.list), 'Profile')
         if key == 'controllers':
             n = len(ui.controllers.connected)
-            return f'{n} connected' if n else 'None connected'
+            return f'{n} Connected' if n else 'None Connected'
         if key == 'consoles':
-            return f"{sum(bool(g.get('games')) for g in ui.groups.values())} with games"
+            return many(sum(bool(g.get('games')) for g in ui.groups.values()), 'Console')
         if key == 'library':
-            return many(sum(len(g.get('games', [])) for g in ui.groups.values()), 'game')
+            return many(sum(len(g.get('games', [])) for g in ui.groups.values()), 'Game')
         if key == 'storage':
             from storage import human_size
-            return human_size(s.storage['free']) + ' free' if s.storage else 'Reading…'
+            return human_size(s.storage['free']) + ' Free' if s.storage else 'Reading…'
         if key == 'display':
             return self.screen_words()
         if key == 'sound':
@@ -182,29 +182,29 @@ class ControlCenter:
         if key == 'network':
             n = s.network
             if any(w['state'].startswith('connected') for w in n['wired']):
-                return 'Wired, connected'
+                return 'Wired'
             if (n.get('wifi') or {}).get('connection'):
-                return 'Wi-Fi, connected'
-            return 'Reading…' if 'network' in s.busy else 'Not connected'
+                return 'Wi-Fi'
+            return 'Reading…' if 'network' in s.busy else 'Not Connected'
         if key == 'bluetooth':
             b = s.bluetooth
             if not b['present']:
-                return 'Reading…' if b['present'] is None else 'No adapter'
+                return 'Reading…' if b['present'] is None else 'No Adapter'
             n = sum(bool(d['connected']) for d in b['devices'])
-            return 'Off' if not b['powered'] else f'{n} connected' if n else 'On'
+            return 'Off' if not b['powered'] else f'{n} Connected' if n else 'On'
         if key == 'performance':
             import profiles
-            return profiles.NAMES[self.profiles.current] + ' profile'
+            return profiles.NAMES[self.profiles.current] + ' Profile'
         if key == 'security':
-            return 'Administrator lock on' if all(self.people.lock(p['id']).is_set for p in self.people.admins()) else 'No administrator lock'
+            return 'Administrator Lock On' if all(self.people.lock(p['id']).is_set for p in self.people.admins()) else 'Administrator Lock Off'
         if key == 'power':
-            return 'Sleep after ' + span(t) if (t := s.idle.times.get('sleep')) else 'No sleep timer'
-        return 'Update ready' if s.update['staged'] else f"Omnix {self.news['version']}" if self.news else 'Reading…'
+            return 'Sleep After ' + span(t) if (t := s.idle.times.get('sleep')) else 'Sleep Timer Off'
+        return 'Update Ready' if s.update['staged'] else f"Omnix {self.news['version']}" if self.news else 'Reading…'
 
     def screen_words(self):
         out = self.sys.output()
         if not out:
-            return 'Reading…' if 'display' in self.sys.busy else 'Not available'
+            return 'Reading…' if 'display' in self.sys.busy else 'Not Available'
         now = out['current']
         size = {3840: '4K', 2560: '1440p', 1920: '1080p', 1280: '720p'}.get(now['w'], f"{now['w']} × {now['h']}")
         return f"{size} · {now['hz']} Hz"
@@ -213,12 +213,12 @@ class ControlCenter:
         """(icon, words, is it fine) for the large panel."""
         ui = self.ui
         if ui.running:
-            return 'resume', 'A game is open', True
+            return 'resume', 'Game Running', True
         if ui.drive_notice:
-            return 'warning', 'Some games are offline', False
+            return 'warning', 'Network Drive Offline', False
         if (self.sys.update.get('units') or {}).get('lost'):
-            return 'warning', 'The graphics driver needs attention', False
-        return 'check', 'Ready to play', True
+            return 'warning', 'Graphics Driver Update Required', False
+        return 'check', 'Ready to Play', True
 
     def network_path(self):
         """[(icon, label, words, 'ok', 'bad', 'wait' or 'none')] from this console to the internet, and the share with games."""
@@ -228,29 +228,29 @@ class ControlCenter:
         wifi = n.get('wifi') or {}
         link = wire or (wifi if wifi.get('connection') else None)
         if reading:
-            first = 'consoles', 'This console', 'Reading…', 'wait'
+            first = 'consoles', 'This Console', 'Reading…', 'wait'
         elif wire:
-            first = 'consoles', 'This console', ' · '.join(x for x in ('Wired', wire.get('speed')) if x), 'ok'
+            first = 'consoles', 'This Console', ' · '.join(x for x in ('Wired', wire.get('speed')) if x), 'ok'
         elif link:
-            first = 'wifi', 'This console', 'Wi-Fi', 'ok'
+            first = 'wifi', 'This Console', 'Wi-Fi', 'ok'
         else:
-            first = 'consoles', 'This console', 'Not connected', 'bad'
+            first = 'consoles', 'This Console', 'Not Connected', 'bad'
         router = (link or {}).get('live_gateway')
-        second = 'router', 'Router', router or ('Reading…' if reading else 'Not found'), 'ok' if router else 'wait' if reading else 'bad'
-        known = {'full': ('Connected', 'ok'), 'limited': ('Not reachable', 'bad'), 'portal': ('Needs a sign-in', 'bad'),
-                 'none': ('Not connected', 'bad')}
-        third = 'globe', 'Internet', *known.get(n.get('internet'), ('Reading…' if reading else 'Not checked', 'wait'))
+        second = 'router', 'Router', router or ('Reading…' if reading else 'Not Found'), 'ok' if router else 'wait' if reading else 'bad'
+        known = {'full': ('Connected', 'ok'), 'limited': ('Not Reachable', 'bad'), 'portal': ('Sign-In Required', 'bad'),
+                 'none': ('Not Connected', 'bad')}
+        third = 'globe', 'Internet', *known.get(n.get('internet'), ('Reading…' if reading else 'Not Checked', 'wait'))
         on = [d for d in self.drive_list if d['on']]
         states = [self.drive_state.get(d['where'], {}).get('state') for d in on]
         if not on:
-            last = 'Switched off' if self.drive_list else 'None set up', 'none'
+            last = 'Off' if self.drive_list else 'None', 'none'
         elif any(v not in ('ok', None) for v in states):
-            last = 'Connected, but empty' if set(states) <= {'ok', 'empty'} else 'Not connected', 'bad'
+            last = 'Empty' if set(states) <= {'ok', 'empty'} else 'Not Connected', 'bad'
         elif None in states:
             last = 'Checking…', 'wait'
         else:
             last = 'Connected', 'ok'
-        return [first, second, third, ('storage', 'Game share', *last)]
+        return [first, second, third, ('storage', 'Network Drive', *last)]
 
     def watch_network(self):
         """While the Network page is open: look again every few seconds, so that a pulled cable shows."""
@@ -270,13 +270,13 @@ class ControlCenter:
             days, hours = minutes // 1440, minutes % 1440 // 60
             on = f'{days} d {hours} h' if days else f'{hours} h {minutes % 60} min' if hours else f'{minutes} min'
         except (OSError, ValueError):
-            on = 'Not available'
+            on = 'Not Available'
         game = ui.running and ui.running['game']['name']
         busy = self.transfers_label()
-        copying = busy != 'Nothing running'
-        return [('controllers', 'Game', game or 'None open', 'Save before powering off' if game else '', not game),
-                ('activity', 'Downloads', busy, 'Finish before powering off' if copying else '', not copying),
-                ('time', 'Uptime', on, 'Update pending restart' if u['staged'] else '', True)]
+        copying = busy != 'None'
+        return [('controllers', 'Game', game or 'None', 'Unsaved Progress Possible' if game else '', not game),
+                ('activity', 'Downloads', busy, 'In Progress' if copying else '', not copying),
+                ('time', 'Uptime', on, 'Update Pending Restart' if u['staged'] else '', True)]
 
     def given_name(self, d):
         """A Bluetooth device by the name that it has under Controllers, so that two of the same model can be told apart."""
@@ -311,27 +311,27 @@ class ControlCenter:
         total, covers = n['games'], n['covers']
         share = min(99, round(100 * covers / total)) if total and covers < total else 100 if total else 0
         lost = self.ui.drive_notice
-        return [('library', 'Library', f'{total:,} games' if total != 1 else '1 game',
-                 'Scanning…' if self.ui.working else f"{len(n['consoles'])} consoles", True),
-                ('local-disk', 'Installed', f"{n['here']:,}", 'Network drive disconnected' if lost else '', not lost),
-                ('game-cards', 'Cover Art', f'{share} %', f'{total - covers:,} missing' if covers < total else '', True)]
+        return [('library', 'Library', f'{total:,} Games' if total != 1 else '1 Game',
+                 'Scanning…' if self.ui.working else f"{len(n['consoles'])} Consoles", True),
+                ('local-disk', 'Installed', f"{n['here']:,}", 'Network Drive Offline' if lost else '', not lost),
+                ('game-cards', 'Cover Art', f'{share} %', f'{total - covers:,} Missing' if covers < total else '', True)]
 
     def system_facts(self):
         u = self.sys.update
         if self.news and self.news['waiting']:
-            news = 'Available', self.update_words()[0], True
+            news = self.update_words()[0], '', True
         elif self.news and self.news['looked'] and not (u['staged'] or u['running'] or u['check']):
-            news = 'Up to date', '', True
+            news = 'Up to Date', '', True
         elif u['staged']:
-            news = 'Ready', f"{u['staged']} · Pending restart", True
+            news = 'Restart to Finish', u['staged'], True
         elif u['running']:
-            news = 'Installing…', 'Keep the console on', True
+            news = 'Installing…', 'In Progress', True
         elif u['check'].startswith('Update available'):
             news = 'Available', u['check'].partition(': ')[2] or '', True
         elif u['check'] == 'The system is up to date':
-            news = 'Up to date', '', True
+            news = 'Up to Date', '', True
         elif u['check'].startswith('Could not'):
-            news = 'Could not check', '', False
+            news = 'Check Failed', '', False
         else:
-            news = 'Not checked yet' if u['check'] != 'Checking…' else 'Checking…', '', True
+            news = 'Not Checked' if u['check'] != 'Checking…' else 'Checking…', '', True
         return [('refresh', 'Updates', *news), self.power_facts()[2]]

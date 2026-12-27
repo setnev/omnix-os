@@ -1,4 +1,5 @@
 """Control Center: Consoles: players, button mapping, emulator and folder. Pages of Shell; pages.py has their places."""
+import wording
 import threading
 from pathlib import Path
 
@@ -34,9 +35,9 @@ class ConsolePages:
     def console_status(self, system):
         c = self.ui.controllers
         slots = c.assignments.get(system, {})
-        players = 'Native controls' if slots.get('_native') else (
-            f'{len(slots)} player' + ('' if len(slots) == 1 else 's') + ' set' if slots else 'Automatic players')
-        mapped = 'custom buttons' if self.ui.console_preferences.get(system, {}).get('bindings') else ''
+        players = 'Native Controls' if slots.get('_native') else (
+            f'{len(slots)} player' + ('' if len(slots) == 1 else 's') + ' set' if slots else 'Automatic')
+        mapped = 'Custom Buttons' if self.ui.console_preferences.get(system, {}).get('bindings') else ''
         return players + (' · ' + mapped if mapped else '') if c.backend(system) else (mapped.capitalize() or 'Default')
 
     def rows_consoles(self):
@@ -77,7 +78,7 @@ class ConsolePages:
             for label, detail, value in c.choices('controller-ports'):
                 if value.startswith('player-'):
                     less = seats.get(int(value[7:]), (None, ()))[1]
-                    rows.append(row(label, detail + ' · Missing buttons' * bool(less), detail='This controller has no ' + fits.words(less).replace(' and ', ' or ') + '.'
+                    rows.append(row(label, detail + ' · Missing Buttons' * bool(less), detail='Missing: ' + fits.words(less).replace(' and ', ' or ') + '.'
                                     if less else '', act=lambda v=value: self.pick_player(system, int(v[7:]))))
                 elif value == 'controller-order':
                     rows.append(row('Set Player Order', act=self.open_order))
@@ -85,7 +86,7 @@ class ConsolePages:
                     rows.append(row('Automatic Order', act=lambda: c.choose('controller-auto'), do='Use',
                                     hold=CHANGE))
         if system in ui.definitions and cs.system == system:
-            rows += [row('Button Mapping', f"{len(cs.bindings)} changed" if cs.bindings else 'Default',
+            rows += [row('Button Mapping', f"{len(cs.bindings)} Changed" if cs.bindings else 'Default',
                          act=lambda: self.open_mapping(system)),
                      row('Emulator', ui.definitions[system].emulator, act=lambda: self.open_emulator(system))]
         return rows
@@ -97,7 +98,7 @@ class ConsolePages:
         options = [(label, detail, value) for label, detail, value in c.choices('controller-devices')
                    if value.startswith('pad-') or value == 'controller-unassigned']
         if len(options) == 1:
-            self.ui.message('No controllers found. Connect one and try again.', 4)
+            self.ui.message('No controllers connected.', 4)
         self.pick(f'Player {port} · {self.ui.console_name(system)}', options, None, c.choose, id='player')
 
     def open_order(self):
@@ -110,9 +111,9 @@ class ConsolePages:
             for port in range(1, c.limit + 1):
                 pad = c.order[port - 1] if port <= len(c.order) else None
                 out.append(row(f'Player {port}', pad.name if pad else (
-                    f'Press {self.shoulders()} together now' if port == len(c.order) + 1 else 'Waiting'), 'info'))
+                    f'Press {self.shoulders()}' if port == len(c.order) + 1 else 'Waiting'), 'info'))
             out += [row('', '', 'header'),
-                    row('Save Order', f'{len(c.order)} of {c.limit} joined', act=self.save_order, do='Save', hold=CHANGE),
+                    row('Save Order', f'{len(c.order)} of {c.limit}', act=self.save_order, do='Save', hold=CHANGE),
                     row('Start Over', act=c.order.clear, do='Clear')]
             return out
         self.push('Set Player Order', rows, live='order')
@@ -120,7 +121,7 @@ class ConsolePages:
     def save_order(self):
         c = self.ui.controllers
         if not c.order:
-            self.ui.message(f'Press {self.shoulders()} together on the first controller.', 4)
+            self.ui.message(f'Press {self.shoulders()} on the first controller.', 4)
             return
         c.choose('controller-order-save')
         self.pop()
@@ -142,7 +143,7 @@ class ConsolePages:
                     value = cs.source_label(key)
                     if cs.bindings.get(key, key) in held or any(cs.bindings.get(p) == key for p in held & {'l4', 'r4'}):
                         value = '● ' + value
-                r = row(label, value, act=lambda key=key: cs.arm(key), do='Change', hold=CHANGE)
+                r = row(wording.title(label), wording.title(value), act=lambda key=key: cs.arm(key), do='Change', hold=CHANGE)
                 r['target'] = key
                 r['on'] = cs.capture == key
                 out.append(r)
@@ -172,15 +173,15 @@ class ConsolePages:
             try:
                 values = save_mapping(system, bindings, key)
             except OSError as error:
-                ui.message(f'Could not save this layout. {error}')
+                ui.message(f'Button mapping not saved. {error}')
                 return
             ui.console_preferences[system] = values
             if cs.system == system:
                 cs.values = values
             if bindings is None:
-                ui.message('This game follows the console again.', 4)
+                ui.message('Console layout restored.', 4)
             elif cs.enable_launcher_bindings(system):
-                ui.message(f'Buttons saved for {game["name"]}.', 4)
+                ui.message(f'Button mapping saved.', 4)
 
         def change(target, source):
             save(assign_binding(effective_bindings(ui.console_preferences.get(system, {}), key), target, source))
@@ -191,8 +192,8 @@ class ConsolePages:
             out = []
             for control, label in labels.items():
                 source = now.get(control, control)
-                r = row(label, 'Press a button…' if cs.capture == control else
-                        host_label(source, ui.profile) if source else 'Unassigned',
+                r = row(wording.title(label), 'Press a button…' if cs.capture == control else
+                        wording.title(host_label(source, ui.profile)) if source else 'Unassigned',
                         act=lambda control=control: cs.arm(control, change), do='Change', hold=CHANGE)
                 r['target'] = control
                 r['clear'] = lambda control=control: change(control, None)
@@ -201,7 +202,7 @@ class ConsolePages:
             own = title_bindings(values, key) is not None
             return out + [row('', '', 'header'),
                           row('Use Console Layout', act=lambda: save(None), do='Reset', hold=CHANGE) if own else
-                          row('Layout', 'Same as console', 'info')]
+                          row('Layout', 'Console', 'info')]
         self.push('Button Mapping · ' + game['name'], rows, live='mapping', leave=cs.stop_input)
         self.stack[-1]['game'] = True
 
@@ -228,7 +229,7 @@ class ConsolePages:
                                    key=str.casefold)
                 error = ''
             except OSError as e:
-                found, error = [], f'Could not read this folder. {e.strerror or e}'
+                found, error = [], f'Folder not readable. {e.strerror or e}'
             GLib.idle_add(done, found, error)
 
         def done(found, error):
@@ -244,7 +245,7 @@ class ConsolePages:
         f = self.folder
         cs = self.ui.console_settings
         here = f['path']
-        rows = [row(str(here), 'Reading…' if f['loading'] else f"{len(f['children'])} folders", 'header'),
+        rows = [row(str(here), 'Reading…' if f['loading'] else f"{len(f['children'])} Folders", 'header'),
                 row('Use This Folder', act=lambda: (cs.change_folder(str(here)), self.pop()), do='Use', hold=MAJOR),
                 row('Parent Folder', str(here.parent), act=lambda: self.read_folder(str(here.parent))),
                 row('Home Folder', act=lambda: self.read_folder(str(Path.home()))),
@@ -268,7 +269,7 @@ class ConsolePages:
         c, cs = ui.controllers, ui.console_settings
         rows = []
         if c.backend(system) and not c.assignments.get(system, {}).get('_native'):
-            rows.append(row('Native Emulator Controls', do='Use', hold=MAJOR, detail='Players and buttons are then set in the emulator, not in Omnix.',
+            rows.append(row('Native Emulator Controls', do='Use', hold=MAJOR, detail='Players and buttons are set in the emulator.',
                             act=lambda: (setattr(c, 'system', system), c.choose('controller-native'))))
         if system in ui.definitions and cs.system == system:
             routes = cs.routes()
@@ -284,8 +285,8 @@ class ConsolePages:
                 rows.append(row(title, dict(choices).get(value, choices[0][1]), 'cycle' if len(choices) > 1 else 'info', adjust=step, hold=MAJOR))
             rows += [row('ROM Folder', '', 'header'),
                      row('Location', cs.location, act=lambda: self.open_folder(cs.location)),
-                     row('Enter Path', act=lambda: self.keyboard('ROM folder', cs.location, hold=MAJOR, words=Folders(self.redraw_later),
+                     row('Enter Path', act=lambda: self.keyboard('ROM Folder', cs.location, hold=MAJOR, words=Folders(self.redraw_later),
                                                                          on_done=cs.change_folder)),
                      row('Default Folder', str(cs.definition.folder), act=lambda: cs.change_folder(None),
                          do='Use', hold=MAJOR)]
-        return rows or [row('No emulator settings', '', 'info')]
+        return rows or [row('None', '', 'info')]

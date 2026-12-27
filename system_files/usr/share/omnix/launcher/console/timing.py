@@ -33,14 +33,14 @@ PARTS = (
         'slow': ('Loading Timeout', (5, 10, 15, 20, 30, 60), 15),
         'close': ('Closing Timeout', (3, 6, 10, 15, 20, 30), 6),
         'nopad': ('Controller Lost Timeout', (3, 6, 10, 15, 30), 6)}))
-HELP = {'view': 'How long the exit buttons are held to leave the full-screen controller view.', 'game': 'How long the exit buttons are held to leave a game.',
-        'home': 'How long the Apps button is held to go to Home.', 'joycons': 'How long the buttons are held to join or separate two Joy-Cons.',
-        'mute': 'How long the mute button on a PS5 controller is held to mute all sound.',
-        'display': 'A new resolution is undone after this time unless you keep it.', 'network': 'New network settings are undone after this time unless you keep them.',
-        'cable': 'How long after the cable is unplugged Wi-Fi turns on again.', 'rejoin': 'How often a game looks for an 8BitDo controller that was turned on again.',
-        'cover': 'How long the update screen stays if Omnix does not come back by itself.', 'unused': 'How long the console must be idle before an update that restarts Omnix installs automatically.', 'stuck': 'A vibration that does not change is stopped after this time.',
-        'overlay': 'How long a controller stays on the button overlay after its last press.', 'slow': 'How long a game may take to open before Omnix offers to stop it.',
-        'close': 'How long a game may take to close before Omnix offers to force it.', 'nopad': 'How long after the last controller disconnects the game is interrupted.'}
+HELP = {'view': 'Hold time to leave the full-screen controller view.', 'game': 'Hold time to leave a game.',
+        'home': 'Hold time of the Apps button.', 'joycons': 'Hold time to combine or separate Joy-Cons.',
+        'mute': 'Hold time to mute all sound.',
+        'display': 'Unconfirmed display settings revert.', 'network': 'Unconfirmed network settings revert.',
+        'cable': 'Delay before Wi-Fi returns without the cable.', 'rejoin': 'During a game.',
+        'cover': 'Longest time the update screen is shown.', 'unused': 'Idle time before an automatic restart.', 'stuck': 'Stops a vibration that does not change.',
+        'overlay': 'After the last button press.', 'slow': 'Time before a slow start can be canceled.',
+        'close': 'Time before Force Close is offered.', 'nopad': 'Time before the game is interrupted.'}
 ALL = {key: entry for _, part in PARTS for key, entry in part.items()}
 USUAL = {key: usual for key, (_, _, usual) in ALL.items()}
 WORDS = {'unused': {60: '1 minute', 120: '2 minutes', 300: '5 minutes', 600: '10 minutes', 1200: '20 minutes', 1800: '30 minutes'},

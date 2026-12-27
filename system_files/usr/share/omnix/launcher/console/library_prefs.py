@@ -8,17 +8,17 @@ from storage import title_id
 
 # How a game that is not installed starts.
 MODES = {
-    'install': ('Install', 'Copies it to this console. Then it plays from here.'),
-    'stream': ('Play While Installing', 'Starts now from the network share and installs meanwhile.'),
-    'share': ('Play Without Installing', 'Runs from the network share. Nothing is copied.'),
+    'install': ('Install', 'Copies the game to this console.'),
+    'stream': ('Play While Installing', 'Plays from the network drive while the game installs.'),
+    'share': ('Play Without Installing', 'Plays from the network drive. Nothing is copied.'),
 }
 MODE_ORDER = ('install', 'stream', 'share')
 RISK = ('It is recommended to install this game to the system. '
         'Running this game may cause instability and crashes for some games.')
 
-LAYOUTS = {'strip': 'Cover strip', 'grid': 'Grid', 'list': 'List', 'grouped': 'Grouped by console'}
-SORTS = {'name': 'Name', 'console': 'Console', 'recent': 'Recently played', 'most': 'Most played',
-         'added': 'Date added', 'manual': 'Manual order'}
+LAYOUTS = {'strip': 'Cover Strip', 'grid': 'Grid', 'list': 'List', 'grouped': 'By Console'}
+SORTS = {'name': 'Name', 'console': 'Console', 'recent': 'Recently Played', 'most': 'Most Played',
+         'added': 'Date Added', 'manual': 'Manual'}
 
 
 def _load(name, default):
@@ -210,12 +210,12 @@ class Favorites:
 
 def ago(ts):
     if not ts:
-        return 'Never played'
+        return 'Never Played'
     days = int((time.time() - ts) // 86400)
     if days <= 0:
-        return 'Played today'
+        return 'Today'
     if days == 1:
-        return 'Played yesterday'
+        return 'Yesterday'
     if days < 30:
-        return f'Played {days} days ago'
-    return 'Played ' + time.strftime('%b %-d, %Y', time.localtime(ts))
+        return f'{days} Days Ago'
+    return time.strftime('%b %-d, %Y', time.localtime(ts))

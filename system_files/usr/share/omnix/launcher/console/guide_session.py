@@ -35,10 +35,10 @@ def readings(perf, at):
     Omnix cannot measure a game's frame rate itself; the overlay in the game shows it."""
     get = lambda key: Reading((perf or {}).get(key) or None, at)
     memory = (perf or {}).get('ram')
-    return [('Frame rate', Reading(None, at)), ('Frame time', Reading(None, at)), ('Power', get('power')),
-            ('Graphics load', get('gpu')), ('Graphics speed', get('gpu_clock')), ('Graphics heat', get('gpu_temp')),
-            ('Memory in use', Reading(memory.split(' / ')[0] + ' GiB' if memory else None, at)),
-            ('Processor speed', get('cpu_clock')), ('Processor heat', get('cpu_temp'))]
+    return [('Frame Rate', Reading(None, at)), ('Frame Time', Reading(None, at)), ('Power', get('power')),
+            ('GPU Load', get('gpu')), ('GPU Speed', get('gpu_clock')), ('GPU Temperature', get('gpu_temp')),
+            ('Memory Used', Reading(memory.split(' / ')[0] + ' GiB' if memory else None, at)),
+            ('CPU Speed', get('cpu_clock')), ('CPU Temperature', get('cpu_temp'))]
 
 
 class Facts:
@@ -87,11 +87,11 @@ class Facts:
 def can_capture(which=shutil.which, folder=PICTURES):
     """'' when a picture can be taken, else why not."""
     if not which('spectacle') or not which('systemd-run'):
-        return 'This system has no screenshot program that Omnix can use.'
+        return 'Screenshots are not available.'
     place = folder
     while not place.exists() and place != place.parent:
         place = place.parent
-    return '' if os.access(place, os.W_OK) else 'The folder for pictures cannot be written to.'
+    return '' if os.access(place, os.W_OK) else 'Screenshot folder not writable.'
 
 
 def newest(folder=PICTURES, count=3):

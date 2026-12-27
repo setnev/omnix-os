@@ -241,3 +241,11 @@ categories, sub-pages and icons. Each category's rows are in a `settings_*.py` f
 file of its category; explanations go into `detail=`, which shows as ⓘ and opens with Y, never as a second line.
 A button keeps its Security Level by its id, which is made from the page and the label: **renaming a label needs a line in
 `renames.py`**. `test/ids.py` compares all ids with the recorded ones and fails when one got lost; `test/names.py` finds names that exist nowhere.
+
+## Wording
+
+A row shows a name and a state, nothing else: Title Case, one word per thing, no reason, nothing cut off. What needs explaining is an
+Advanced Tooltip (Y, the ⓘ behind the name): `pages.row(detail='One sentence.', facts=[(name, value)])`. Messages are one sentence.
+Stored values keep their old words, since the bridge and other programs read them; `wording.SHOWN` has what is displayed instead. A renamed
+button needs a line in `renames.py`, so that its Security Level moves along. `test/pages.sh` draws every page, opens every tooltip and
+question, and checks all of this.

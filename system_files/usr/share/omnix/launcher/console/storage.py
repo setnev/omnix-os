@@ -197,7 +197,7 @@ def native_media(spec,mounts):
         if not roots:
             assets=[Path(arg) for arg in args[1:] if os.path.isabs(arg) and mounts.external(Path(arg))]
             roots=[p if p.is_dir() else p.parent for p in assets]
-        if not roots: raise ValueError('This application manages its own installation.')
+        if not roots: raise ValueError('Managed by its own installer.')
         folder=Path(os.path.commonpath(roots))
         entry=exe if exe.is_absolute() and exe.is_relative_to(folder) else folder
         return entry,folder,{'argv':args,'cwd':str(wd or folder),'desktop':spec['desktop'],'name':Path(spec['desktop']).stem}
@@ -267,7 +267,7 @@ class LibraryStorage:
                     current=(kind,rec)
                     with self.mutex: self.entries[key]=current
                     break
-                if kind=='Cache': raise ValueError('The installed copy is incomplete. Uninstall the game and try again.')
+                if kind=='Cache': raise ValueError('Installation incomplete. Uninstall the game and try again.')
                 raise ValueError('Game files are missing from the permanent installation in '+str(root))
             if current:
                 if not rec.get('native') and requires_extraction(system,path):
@@ -289,7 +289,7 @@ class LibraryStorage:
                     with self.mutex: self.entries[key]=('Installed',current[1])
                 return self.local(key)
             spec=game.get('spec',{});mounts=Mounts()
-            if 'steam' in spec: raise ValueError('Use Steam Storage to move this managed installation.')
+            if 'steam' in spec: raise ValueError('Managed by Steam.')
             entry=Path(game['path']);bundle=None;native=None
             remote=external_origin(game,mounts)
             download=self.download(key)
@@ -312,7 +312,7 @@ class LibraryStorage:
                 return prepare(system,entry,cancel=cancel,progress=progress)
             kind='Installed' if install else 'Cache'
             out=self.root/kind;out.mkdir(parents=True,exist_ok=True)
-            if plan and shutil.disk_usage(out).free < plan.total+64*MIB: raise ValueError(f'This title needs {human_size(plan.total)} of free space on this console.')
+            if plan and shutil.disk_usage(out).free < plan.total+64*MIB: raise ValueError(f'Not enough storage. {human_size(plan.total)} required.')
             # The temporary and final directories share a filesystem. Interrupted
             # transfers never publish a partial title, and retries reclaim their stage.
             stage=out/('.partial-'+key)

@@ -11,16 +11,16 @@ class DisplayPages:
         s = self.sys
         out = s.output()
         if not out:
-            return [row('Reading the display…' if 'display' in s.busy else 'No display information', '', 'info')]
+            return [row('Reading…' if 'display' in s.busy else 'Not Available', '', 'info')]
         cur = out['current']
         modes = [(f"{m['w']} × {m['h']}", f"{m['hz']} Hz", m['id']) for m in out['modes']]
         return [row('Resolution', f"{cur['w']} × {cur['h']} · {cur['hz']} Hz",
                     act=lambda: self.pick('Resolution', modes, cur['id'], s.set_mode, secs=MAJOR,
-                                          detail=f'You can keep or undo the change for {timing.words("display")}')),
+                                          detail=f'Reverts unless confirmed within {timing.words("display")}.')),
                 row('Interface Scale', f"{round(out['scale'] * 100)} %",
                     act=lambda: self.pick('Interface Scale', [(f'{round(x * 100)} %', '', x) for x in SCALES],
                                           out['scale'], s.set_scale, secs=MAJOR)),
-                row('Adaptive Sync', {0: 'Never', 1: 'Always', 2: 'Automatic'}.get(out.get('vrr'), 'Not supported'),
+                row('Adaptive Sync', {0: 'Never', 1: 'Always', 2: 'Automatic'}.get(out.get('vrr'), 'Not Supported'),
                     'info')] + self.brightness_rows()
 
     def brightness_rows(self):
@@ -39,5 +39,5 @@ class DisplayPages:
                 label, [(after(t), '', t or 0) for t in idle.options(what)], now or 0, lambda v: s.set_idle(what, v or None)))
         awake = bool(s.prefs.get('awake_in_games'))
         rows = [line('dim', 'Dim'), line('off', 'Screen Off'),
-                line('sleep', 'Sleep', 'Waits for downloads to finish.')] if idle.times else [row('Idle Timers', 'Reading…' if 'display' in s.busy else 'Not available', 'info')]
+                line('sleep', 'Sleep', 'Downloads finish first.')] if idle.times else [row('Idle Timers', 'Reading…' if 'display' in s.busy else 'Not Available', 'info')]
         return rows + [row('Prevent Sleep in Games', 'On' if awake else 'Off', 'toggle', s.toggle_awake, on=awake)]

@@ -138,7 +138,7 @@ def row(s, c, x, y, w, h, on):
         if wide:
             P.key_glyphs(s, key, right - wide, y + (h - 24) / 2, 24)
     if w < G.IW - 1 and value:  # half a row: the value goes underneath
-        words = value + (' · next start' if note else '')
+        words = value + (' · Next Start' if note else '')
         size, small = fit(s, c['label'], 14, right - left, True), fit(s, words, 13, right - left)
         s.text(c['label'], left, level(s, y + h / 2 - 9, size), right - left, size, True, ink)
         s.text(words, left, level(s, y + h / 2 + 11, small), right - left, small, False, soft)
@@ -200,7 +200,7 @@ def words(s, c, x, y, w, h, on):
         room = w - 20 - P.measure(s, line, 13.5, True)
         size = fit(s, 'Now: ' + now, 13.5, room)
         P.rtext(s, 'Now: ' + now, x + w - 4, level(s, y + 11, size), size, False, P.MUTED, room)
-        note = later or 'Omnix keeps to the speeds this board was tested at.'
+        note = later or 'Speeds are limited to those tested on this board.'
         s.text(note, x + 4, level(s, y + 30, 12.5), w - 8, fit(s, note, 12.5, w - 8, bool(later)), bool(later), P.WARN if later else P.DIM)
         return
     s.text(c['label'], x + 4, level(s, y + 12, 15), w - 8, 15, True)
@@ -224,8 +224,7 @@ def metrics(s, c, x, y, w, h, on):
         s.text(label, cx + 10, level(s, cy + 13, small), cw - 14, small, False, P.MUTED)
         s.text(value, cx + 10, level(s, cy + 32, size), cw - 14, size, True, {'none': P.DIM, 'old': P.WARN}.get(quality, P.WHITE))
     age = now - at
-    line = 'Measuring…' if not at else 'Nothing could be measured' if not facts.get('perf') else f'Last measured {age:.0f} s ago' if old else 'Measured just now'
-    line += '  ·  The overlay in the game shows the frame rate'
+    line = 'Measuring…' if not at else 'No Readings' if not facts.get('perf') else f'Measured {age:.0f} s ago' if old else 'Measured Now'
     size = fit(s, line, 11.5, w - 8, False, 9)
     s.text(line, x + 4, level(s, y + 3 * (ch + gap) + 5, size), w - 8, size, False, P.WARN if old else P.DIM)
 
@@ -245,13 +244,13 @@ def pad(s, c, x, y, w, h, on):
     right = x + w - 14
     charge = link.get('battery')
     if charge is not None:
-        text = f'{charge} %' + (' · charging' if link.get('charging') else '')
+        text = f'{charge} %' + (' · Charging' if link.get('charging') else '')
         P.rtext(s, text, right, level(s, y + h / 2, 14), 14, True, P.WARN if charge <= 15 else P.WHITE)
         right -= P.measure(s, text, 14, True) + 14
     s.text(name, x + 62, level(s, y + 19, 16), right - x - 62, 16, True)
     player = next((port for port, key in (ui.guide.facts.get('players') or {}).items() if key == found.key), None)
-    parts = [link.get('link') or found.transport, f'Player {player}' if player else '', 'In use' if used else '',
-             'Battery unknown' if charge is None and link and link.get('link') != 'USB cable' else '']
+    parts = [link.get('link') or found.transport, f'Player {player}' if player else '', 'In Use' if used else '',
+             'Battery Unknown' if charge is None and link and link.get('link') != 'USB' else '']
     s.text(' · '.join(p for p in parts if p), x + 62, level(s, y + 41, 13), right - x - 62, 13, False, P.MUTED)
 
 
@@ -260,7 +259,7 @@ def shots(s, c, x, y, w, h, on):
     if not some:
         s.box(x, y, w, h, 14, shade(FAINT))
         P.glyph(s, 'shot', x + w / 2 - 14, y + 20, 28, P.DIM)
-        P.ctext(s, 'Looking for pictures…' if some is None else 'No screenshots yet', x + w / 2, y + 60, 14, False, P.MUTED)
+        P.ctext(s, 'Reading…' if some is None else 'No Screenshots', x + w / 2, y + 60, 14, False, P.MUTED)
         return
     for i, (path, when) in enumerate(some):
         cx = x + i * (cw + 8)

@@ -44,17 +44,17 @@ class Transfers:
                 elif action=='remove':
                     progress('Uninstalling',0,0);self.storage.remove(key);path=None
                 else:
-                    progress('Checking game files',0,0)
+                    progress('Checking Files',0,0)
                     path=self.storage.acquire(system,game,action=='install',progress,job.stop)
                 GLib.idle_add(self.finish,key,job,path,'')
-            except Exception as ex: GLib.idle_add(self.finish,key,job,None,str(ex) or 'Transfer failed')
+            except Exception as ex: GLib.idle_add(self.finish,key,job,None,str(ex) or 'Transfer Failed')
         pool=self.local if action=='play' and game.get('external') is False else self.workers
         pool.submit(work)
         return job
 
     def finish(self,key,job,path,error):
         job.error=error;job.done=True
-        job.progress=({'install':'Installed','cache':'Installed','clear':'Uninstalled','remove':'Uninstalled'}.get(job.action,'Ready to play'),0,0)
+        job.progress=({'install':'Installed','cache':'Installed','clear':'Uninstalled','remove':'Uninstalled'}.get(job.action,'Ready to Play'),0,0)
         self.on_complete(key,job,path)
 
     def active(self,key):

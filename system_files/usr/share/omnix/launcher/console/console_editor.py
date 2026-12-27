@@ -43,8 +43,8 @@ class ConsoleEditor:
         else:
             rows = [row('Console Tiles', '', 'header'),
                     row('Download Console Tiles', act=self.update_consoles, do='Download',
-                        detail='Pictures and details come from Wikipedia. Your own stay.'),
-                    row('Restore Original Tiles', act=self.original_tiles, do='Restore', detail='Applies to every console. Details stay.')]
+                        detail='From Wikipedia. Custom pictures and text are kept.'),
+                    row('Restore Original Tiles', act=self.original_tiles, do='Restore', detail='For every console. Details are kept.')]
         return rows
 
     def update_consoles(self):
@@ -56,7 +56,7 @@ class ConsoleEditor:
         for key in list(self.ui.consoles.records):
             self.ui.consoles.reset_picture(key)
         self.data_changed()
-        self.ui.message('Every console shows its original tile.', 4)
+        self.ui.message('Original tiles restored.', 4)
 
     def rows_console_edit(self, key):
         from shell import row
@@ -81,17 +81,17 @@ class ConsoleEditor:
             if not shot['source'].startswith('theme:'):
                 rows.append(row('Remove White Background', kind='toggle', on=shot.get('cut', True), hold=0,
                                 act=lambda: self.redraw_tile(key, cut=not shot.get('cut', True)),
-                                detail='For photos taken in front of white.'))
+                                detail='For photos on a white background.'))
             rows.append(row('Restore Original Tile', act=lambda: (store.reset_picture(key), self.data_changed()), do='Restore'))
         rows += [row('Details', '', 'header'),
                  row('Download Details', act=lambda: self.get_details(key), do='Download',
-                     detail='Maker, year and description from Wikipedia. Your own texts stay.'),
+                     detail='Maker, year and description from Wikipedia. Custom text is kept.'),
                  row('Wikipedia Page', store.article(key, ui.usual_name(key)), act=lambda: self.find_article(key))]
         for field, label in FIELDS:
             value = ui.console_name(key) if field == 'name' else store.value(key, field)
-            rows.append(row(label, value or 'Not set', act=lambda f=field, l=label, v=value: self.edit_console(key, f, l, v)))
+            rows.append(row(label, value or 'Not Set', act=lambda f=field, l=label, v=value: self.edit_console(key, f, l, v)))
         if store.get(key).get('edits') or store.get(key).get('info'):
-            rows.append(row('Clear Details', detail='Also removes your own texts.', act=lambda: (store.reset_info(key), self.data_changed()),
+            rows.append(row('Clear Details', detail='Removes custom text as well.', act=lambda: (store.reset_info(key), self.data_changed()),
                             do='Clear', hold=1))
         return rows
 
@@ -99,14 +99,14 @@ class ConsoleEditor:
         def done(text):
             text = ' '.join(text.split())
             if field == 'year' and text and not (text.isdigit() and len(text) == 4):
-                self.ui.message('Enter a year with four digits.', 4)
+                self.ui.message('Four digits required.', 4)
                 return
             if field == 'name' and text == self.ui.usual_name(key):
                 text = ''
             self.ui.consoles.edit(key, field, text)
             self.data_changed()
         self.keyboard(f'{label} · {self.ui.console_name(key)}', value, on_done=done, hold=0, digits=field == 'year',
-                      words='names' if field == 'name' else None, hint='Leave it empty for the usual text.')
+                      words='names' if field == 'name' else None, hint='Empty: default text')
 
     def get_details(self, key):
         if not self.ui.console_downloads.details(key, self.ui.usual_name(key)):
@@ -116,7 +116,7 @@ class ConsoleEditor:
         def done(text):
             if text.strip() and not self.ui.console_downloads.search_articles(key, text.strip()):
                 self.ui.message('A download is already running.')
-        self.keyboard('Find the Wikipedia page', self.ui.usual_name(key), on_done=done, hold=0)
+        self.keyboard('Find Wikipedia Page', self.ui.usual_name(key), on_done=done, hold=0)
 
     def redraw_tile(self, key, **changes):
         """Show the new setting at once; draw when the stepping pauses, on a thread."""
@@ -133,7 +133,7 @@ class ConsoleEditor:
                 self.ui.consoles.render(key, **draft[1])
             except Exception as error:
                 print('Console tile:', repr(error), flush=True)
-                GLib.idle_add(self.ui.message, 'This picture could not be drawn. Choose another one.')
+                GLib.idle_add(self.ui.message, 'Picture not supported.')
             GLib.idle_add(finish)
 
         def finish():
@@ -159,11 +159,11 @@ class ConsoleEditor:
     def look_for_pictures(self, key, text):
         store = self.ui.consoles
         own = [{'file': '', 'label': name, 'path': str(store.theme/path), 'theme': path}
-               for name, path in (('Original tile', f'icons/{key}.webp'), ('Original logo', f'logos/{key}.png'))
+               for name, path in (('Original Tile', f'icons/{key}.webp'), ('Original Logo', f'logos/{key}.png'))
                if (store.theme/path).is_file()] if not text else []
         self.found_pictures = {'key': key, 'text': text, 'own': own, 'items': own}
         if not self.ui.console_downloads.search_pictures(key, self.ui.usual_name(key), text, PICTURES):
-            self.ui.message('Another download is still running. Try again when it has finished.')
+            self.ui.message('A download is already running.')
 
     def tiles_found(self, key, items):
         found = self.found_pictures
@@ -176,7 +176,7 @@ class ConsoleEditor:
         job = self.ui.console_downloads.job
 
         def ask():
-            self.keyboard('Look for pictures', found['text'] or self.ui.usual_name(key), hold=0,
+            self.keyboard('Search Pictures', found['text'] or self.ui.usual_name(key), hold=0,
                           on_done=lambda text: text.strip() and self.look_for_pictures(key, text.strip()))
         rows = [row('Search', found['text'], act=ask),
                 row('Wikimedia Commons', job.status if job else '', 'header')]
@@ -200,7 +200,7 @@ class ConsoleEditor:
             return
         if downloads.busy() and downloads.job.kind == 'pictures':  # the rest of the list is not needed any more
             downloads.job.stop.set()
-            self.ui.message('Getting the picture…', 0)
+            self.ui.message('Downloading picture…', 0)
 
             def again():
                 if downloads.busy():
@@ -221,4 +221,4 @@ class ConsoleEditor:
             def use(title):
                 self.ui.consoles.set_article(job.key, title)
                 self.get_details(job.key)
-            self.pick('Which page is it?', [(title, about[:44], title) for title, about in result], None, use, secs=0)
+            self.pick('Wikipedia Page', [(title, about[:44], title) for title, about in result], None, use, secs=0)

@@ -25,7 +25,7 @@ from gi.repository import GLib
 
 ENV = {**os.environ, 'LC_ALL': 'C'}
 MANGO = Path.home()/'.config/MangoHud/MangoHud.conf'
-OVERLAY = ['Off', 'Frame rate', 'Basic', 'Detailed', 'Full']
+OVERLAY = ['Off', 'Frame Rate', 'Basic', 'Detailed', 'Full']
 FPS_LIMITS = [0, 30, 40, 45, 60, 90, 120]
 SCALES = [1.0, 1.25, 1.5, 1.75, 2.0]
 
@@ -130,7 +130,7 @@ class SystemSettings:
             self.busy.add(name)
         if taken:
             if doing:
-                self.say('The last change is still being made. Try again in a moment.')
+                self.say('The last change is still in progress.')
             return False
         if doing:
             self.say(doing, 0)
@@ -247,7 +247,7 @@ class SystemSettings:
 
     def sink_label(self):
         return next((s['label'] for s in self.audio['sinks'] if s['name'] == self.audio['default']),
-                    'No sound output' if not self.audio['sinks'] else '…')
+                    'No Sound Output' if not self.audio['sinks'] else '…')
 
     def test_sound(self):
         sound = '/usr/share/sounds/freedesktop/stereo/audio-volume-change.oga'
@@ -259,7 +259,7 @@ class SystemSettings:
         def job():
             code, out = run(['kscreen-doctor', '-j'])
             if code:
-                raise RuntimeError('Display settings are unavailable')
+                raise RuntimeError('Not available')
             data = json.loads(out[out.index('{'):])
             outputs = []
             for o in data.get('outputs', []):
@@ -367,7 +367,7 @@ class SystemSettings:
 
     def keep_display(self):
         if self.revert:
-            self.say('Network settings saved.' if self.revert[2] == 'network' else 'Display setting saved.', 3)
+            self.say('Network settings saved.' if self.revert[2] == 'network' else 'Display settings saved.', 3)
         self.revert = None
 
     def undo_display(self):
@@ -376,7 +376,7 @@ class SystemSettings:
         undo, kind = self.revert[1], self.revert[2]
         self.revert = None
         undo()
-        self.say('Restored the previous resolution.' if kind == 'display' else 'Restored the previous network settings.')
+        self.say('Previous resolution restored.' if kind == 'display' else 'Previous network settings restored.')
         self.ui.shell.close_confirm_display()
 
     def set_scale(self, scale):
@@ -447,8 +447,7 @@ class SystemSettings:
         if on is not None:
             self.switch_wifi(on)
         elif self.network['wifi_on']:
-            self.say('Wi-Fi goes off ' + ('when the game has ended' if getattr(self.ui, 'running', None) else 'in a moment')
-                     + ', because the cable is connected.')
+            self.say('Wi-Fi turns off ' + ('after the game.' if getattr(self.ui, 'running', None) else 'shortly.'))
 
     def switch_wifi(self, on):
         self.network['wifi_on'] = on
@@ -465,9 +464,9 @@ class SystemSettings:
             return
         slow = not on and cable.drives_on_wifi()
         self.switch_wifi(on)
-        self.say('The cable is not connected. Wi-Fi is on again.' if on else
-                 'The cable is connected, so Wi-Fi is off now. Controllers get a better signal.'
-                 + (' Network drives can take 3 minutes to come back.' if slow else ''), 8 if slow else 5)
+        self.say('Cable disconnected. Wi-Fi on.' if on else
+                 'Cable connected. Wi-Fi off.'
+                 + (' Network drives reconnect within 3 minutes.' if slow else ''), 8 if slow else 5)
 
     def connect_wifi(self, ssid, password=None):
         def job():
@@ -480,7 +479,7 @@ class SystemSettings:
         def done(result):
             code, text = result
             why = (text.splitlines() or ['no answer'])[-1][:120]
-            self.say(f'Connected to {ssid}.' if code == 0 else f'Could not connect to {ssid}: ' + why)
+            self.say(f'Connected to {ssid}.' if code == 0 else f'{ssid}: connection failed. ' + why)
             self.load_network()
         self.work('wifi-connect', job, done, f'Connecting to {ssid}…')
 
@@ -533,7 +532,7 @@ class SystemSettings:
             tmp.write_text(self.mango_config())
             tmp.replace(MANGO)
         except OSError as error:
-            self.say('Could not save the overlay settings: ' + str(error))
+            self.say('Overlay settings not saved: ' + str(error))
 
     def game_wrapper(self):
         """(prefix argv, env) to start a game with the overlay/frame limiter, or ([], {}) when both are off."""
@@ -548,7 +547,7 @@ class SystemSettings:
 
     def fps_label(self):
         fps = self.prefs.get('fps', 0)
-        return f'{fps} FPS' if fps else 'No limit'
+        return f'{fps} FPS' if fps else 'No Limit'
 
     def sample_perf(self):
         """Live readings for the Quick Menu (cheap sysfs reads)."""
@@ -654,10 +653,10 @@ class SystemSettings:
         def done(result):
             code, out = result
             if code:
-                self.say('Could not start the update: ' + out[-120:])
+                self.say('Update failed to start: ' + out[-120:])
             else:
                 self.update['running'] = True
-                self.say('Updating the system, apps and drivers in the background. Restart when it finishes.', 8)
+                self.say('Updating in the background. Restart when finished.', 8)
                 GLib.timeout_add_seconds(5, lambda: self.load_updates() and False)
         self.work('update-run', job, done)
 
@@ -669,7 +668,7 @@ class SystemSettings:
         """Bazzite's own helper (made for Steam's Settings) changes the name without a password."""
         name = re.sub(r'-{2,}', '-', re.sub(r'[^A-Za-z0-9]+', '-', text)).strip('-')[:63].strip('-')
         if not name:
-            self.say('A name needs at least one letter or number.')
+            self.say('At least one letter or number is required.')
             return
         if name == self.hostname():
             return
@@ -677,8 +676,8 @@ class SystemSettings:
 
         def done(result):
             code, out = result
-            self.say(f'This console is now called {name}.' if code == 0 else
-                     'Could not change the name: ' + (out.splitlines()[-1] if out else 'no answer'))
+            self.say(f'System name: {name}' if code == 0 else
+                     'System name not changed: ' + (out.splitlines()[-1] if out else 'no answer'))
         self.work('name', lambda: run(['pkexec', '--disable-internal-agent', helper, name]), done)
 
     def load_info(self):
@@ -696,15 +695,15 @@ class SystemSettings:
                 rows.append(('Graphics', gpu.group(1).strip() + (f' · {driver.group(1).strip()}' if driver else '')))
             try:
                 mem = int(read('/proc/meminfo').split()[1]) * 1024
-                rows.append(('Memory', f'{mem / 2**30:.1f} GiB shared with graphics'))
+                rows.append(('Memory', f'{mem / 2**30:.1f} GiB · Shared with GPU'))
             except (IndexError, ValueError):
                 pass
             st = os.statvfs(str(Path.home()))
-            rows.append(('Storage', f'{st.f_bavail * st.f_frsize / 2**30:.0f} GiB free of {st.f_blocks * st.f_frsize / 2**30:.0f} GiB'))
+            rows.append(('Storage', f'{st.f_bavail * st.f_frsize / 2**30:.0f} GiB Free of {st.f_blocks * st.f_frsize / 2**30:.0f} GiB'))
             up = float(read('/proc/uptime', '0').split()[0])
-            rows.append(('Running for', f'{int(up // 3600)} h {int(up % 3600 // 60)} min'))
+            rows.append(('Uptime', f'{int(up // 3600)} h {int(up % 3600 // 60)} min'))
             _, tz = run(['timedatectl', 'show', '-p', 'Timezone', '--value'])
-            rows.append(('Time zone', tz or 'Unknown'))
+            rows.append(('Time Zone', tz or 'Unknown'))
             return rows
         def done(rows):
             self.info = rows
@@ -734,18 +733,18 @@ class SystemSettings:
 
         def done(result):
             code, out = result
-            self.say(ok if code == 0 else 'Could not change the time: ' + (out.splitlines() or ['error'])[-1])
+            self.say(ok if code == 0 else 'Time not changed: ' + (out.splitlines() or ['error'])[-1])
             self.load_time()
         self.work('time-set', job, done)
 
     def set_timezone(self, zone):
         self.time['zone'] = zone
-        self.timedate(['set-timezone', zone], 'Time zone: ' + zone.replace('_', ' '))
+        self.timedate(['set-timezone', zone], 'Time Zone: ' + zone.replace('_', ' '))
 
     def set_ntp(self, on):
         self.time['ntp'] = on
         self.timedate(['set-ntp', 'true' if on else 'false'],
-                      'The time is set automatically.' if on else 'Automatic time is off. You can set the time yourself.')
+                      'Automatic time on.' if on else 'Automatic time off.')
 
     def sync_time(self):
         def job():
@@ -753,12 +752,12 @@ class SystemSettings:
             return run(['timedatectl', 'set-ntp', 'true'])
 
         def done(result):
-            self.say('Syncing with internet time…' if result[0] == 0 else 'Could not sync: ' + result[1])
+            self.say('Syncing time…' if result[0] == 0 else 'Time sync failed: ' + result[1])
             GLib.timeout_add_seconds(3, lambda: self.load_time() and False)
         self.work('time-set', job, done)
 
     def set_time(self, stamp):
-        self.timedate(['set-time', stamp], 'The time is set.')
+        self.timedate(['set-time', stamp], 'Time set.')
 
     # ----- storage -----
     def load_storage(self):
@@ -804,8 +803,8 @@ class SystemSettings:
                 try:
                     apply(*before)
                 except RuntimeError as worse:
-                    raise RuntimeError(f'{error}. The previous settings could not be restored either: {worse}') from error
-                raise RuntimeError(f'{error}. The previous settings are back.') from error
+                    raise RuntimeError(f'{error}. The previous settings could not be restored: {worse}') from error
+                raise RuntimeError(f'{error}. Previous settings restored.') from error
             return before
 
         def done(before):

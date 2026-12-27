@@ -89,7 +89,7 @@ class Ratings:
 
     def label(self, key):
         rating = self.of(key)
-        return NAMES[rating] if rating else 'Not rated'
+        return NAMES[rating] if rating else 'Not Rated'
 
     # ----- reading the catalog -----
     def update(self, groups, records, download=False, only=None):
@@ -114,13 +114,13 @@ class Ratings:
                 stamp = people.read(cards.ROOT / 'catalog.json').get('etag')
                 with closing(cards.connect(catalog.path, read_only=True)) as db:
                     if not has_ratings(db):
-                        raise ValueError(error or 'The ratings have not been downloaded yet.')
+                        raise ValueError(error or 'Ratings not downloaded.')
                     fresh = stamp != self.stamp
                     todo = [t for t in targets if fresh or t[0] not in self.found or t[0] in only]
                     result = {} if fresh else dict(self.found)
                     for i, (key, system, game) in enumerate(todo):
                         if i % 200 == 0:
-                            self.say(f'Reading the ratings · {i * 100 // len(todo)}%')
+                            self.say(f'Reading ratings · {i * 100 // len(todo)}%')
                         result[key] = look_up(db, system, game, ids.get(key))
                 if todo or fresh:
                     people.write(FILE, {'catalog': stamp, 'games': result})
@@ -150,4 +150,4 @@ if __name__ == '__main__':  # fetch the catalog and the ratings once, without th
     store.dispatch = lambda f: done.set()
     store.update(json.loads(INDEX.read_text()), cards.CardStore().records, download='--download' in sys.argv)
     done.wait()
-    print(store.status or f"{sum('r' in v for v in store.found.values())} of {len(store.found)} games have an ESRB rating")
+    print(store.status or f"{sum('r' in v for v in store.found.values())} of {len(store.found)} games rated")

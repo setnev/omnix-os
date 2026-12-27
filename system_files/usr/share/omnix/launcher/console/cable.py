@@ -10,7 +10,7 @@ import struct
 import time
 from pathlib import Path
 
-RULES = {'on': 'On', 'auto': 'Only without the cable', 'off': 'Off'}
+RULES = {'on': 'On', 'auto': 'Automatic', 'off': 'Off'}
 SETTLE = 5  # seconds a cable must have worked before Wi-Fi goes: longer than a router takes to restart its port
 ROOT = Path('/')
 

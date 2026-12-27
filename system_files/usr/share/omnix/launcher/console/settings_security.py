@@ -9,13 +9,13 @@ class SecurityPages:
     # ----- security: levels, buttons and the PIN -----
     def rows_security(self):
         me = self.people.me
-        kind = {'pin': 'PIN', 'sequence': 'Button sequence', None: 'None'}
+        kind = {'pin': 'PIN', 'sequence': 'Button Sequence', None: 'None'}
         locks = [row(('Administrator Lock' if len(self.people.admins()) == 1 else 'Administrator Lock · ' + p['name']),
                      kind[self.people.lock(p['id']).kind], act=lambda p=p: self.choose_lock(p), id='people.admin.lock')
                  for p in ([me] if me['admin'] else []) + [p for p in self.people.admins() if p is not me]]
         changed = len(self.guard.buttons)
         return locks + [row('Security Levels', str(len(self.guard.levels)), act=lambda: self.open_sub('levels')),
-                        row('Button Permissions', f'{changed} changed' if changed else 'Default', act=lambda: self.open_sub('buttons'))]
+                        row('Button Permissions', f'{changed} Changed' if changed else 'Default', act=lambda: self.open_sub('buttons'))]
 
     def rows_levels(self):
         g = self.guard
@@ -26,24 +26,24 @@ class SecurityPages:
             g.save()
         rows = []
         for key, level in g.levels.items():
-            r = row(level['name'], guard.span(level['secs']) if level['secs'] else 'No hold', detail=level['about'], act=lambda key=key: self.open_level(key))
+            r = row(level['name'], guard.span(level['secs']) if level['secs'] else 'Off', detail=level['about'], act=lambda key=key: self.open_level(key))
             r['dot'] = g.color(key)
             rows.append(r)
         return rows + [row('Add Security Level', do='Add', hold=CHANGE, act=lambda: self.keyboard(
-                           'Name of the new Security Level', '', on_done=self.add_level)),
-                       row('Color Halos', guard.HALOS[g.halos], 'cycle', adjust=step, detail='The colored ring that shows the level of a button.')]
+                           'Security Level Name', '', on_done=self.add_level)),
+                       row('Color Halos', guard.HALOS[g.halos], 'cycle', adjust=step, detail='The colored ring around a button.')]
 
     def rows_buttons(self):
         g = self.guard
         rows = []
         if g.buttons:
             rows = [row('Changed Buttons', str(len(g.buttons)), act=lambda: self.open_group(None)),
-                    row('Reset All Buttons', do='Reset', hold=CHANGE, act=lambda: self.change_guard(lambda n: n.buttons.clear(), 'All buttons reset.')),
+                    row('Reset All Buttons', do='Reset', hold=CHANGE, act=lambda: self.change_guard(lambda n: n.buttons.clear(), 'Buttons reset.')),
                     row('All Buttons', '', 'header')]
         for group, buttons in self.all_buttons().items():
             changed = sum(b[0] in g.buttons for b in buttons)
-            rows.append(row(group, f'{len(buttons)}' + (f' · {changed} changed' if changed else ''), act=lambda group=group: self.open_group(group),
-                            detail='Options on any button in the menus opens its permissions directly.' if group == 'Apps and power' else ''))
+            rows.append(row(group, f'{len(buttons)}' + (f' · {changed} Changed' if changed else ''), act=lambda group=group: self.open_group(group),
+                            detail='Shortcut: Options on any button.' if group == 'Apps & Power' else ''))
         return rows
 
     def all_buttons(self):
@@ -85,7 +85,7 @@ class SecurityPages:
                         act=lambda b=b: self.open_button(b))
                 r['dot'] = g.color(level)
                 out.append(r)
-            return out or [row('No changed buttons', '', 'info')]
+            return out or [row('None', '', 'info')]
         self.push(group or 'Changed Buttons', rows)
 
     def open_options(self, b):
@@ -94,18 +94,18 @@ class SecurityPages:
         items = self.menu_items() if page == 'center' else []
         more, name = [], 'button options'
         if items and items[min(self.ui.cursor, len(items) - 1)][1] == 'app':
-            more, name = [('Move this icon', '', 'move', self.start_moving)], 'icon'
+            more, name = [('Move Icon', '', 'move', self.start_moving)], 'icon'
         elif r and self.live() == 'mapping' and r.get('target'):
-            more, name = [('Clear this button', '', 'clear', r.get('clear') or (
+            more, name = [('Clear Button', '', 'clear', r.get('clear') or (
                 lambda: self.ui.console_settings.change_binding(r['target'], None)))], 'mapping'
         elif r and r.get('toggle'):
-            more, name = [('Unselect' if r['mark'] else 'Select', 'To remove several at once', 'mark', r['toggle'])], 'select'
+            more, name = [('Unselect' if r['mark'] else 'Select', '', 'mark', r['toggle'])], 'select'
         if not more:
             return self.open_button(b)
         if self.mini:
             return self.pick(b[1], [o[:3] for o in more], None, lambda v: more[0][3](), secs={'clear': CHANGE}, id=name)
         go = {value: act for _, _, value, act in more} | {'button': lambda: self.open_button(b)}
-        self.pick(b[1], [o[:3] for o in more] + [('Button controls', 'Its Security Level and hold time', 'button')], None, lambda v: go[v](),
+        self.pick(b[1], [o[:3] for o in more] + [('Button Permissions', '', 'button')], None, lambda v: go[v](),
                   secs={'move': CHANGE, 'clear': CHANGE}, id=name)
 
     def twins(self, name):
@@ -145,17 +145,17 @@ class SecurityPages:
             own, level = g.buttons.get(b[0]) or {}, g.level(b)
             own_secs = own.get('secs')
             usual = g.seconds((b[0], b[1], b[2])) if own_secs is None else None
-            choices = [('Follow the level', '', 'level')] + [(guard.span(x), '', x) for x in guard.steps(level)]
+            choices = [('Same as Level', '', 'level')] + [(guard.span(x), '', x) for x in guard.steps(level)]
             r = row('Security Level', g.levels[level]['name'], act=lambda: self.pick(
                 'Security Level', [(v['name'], guard.span(v['secs']), k) for k, v in g.levels.items()], level, set_level,
                 detail=b[1], id='guard.level'), id='guard.open level')
             r['dot'] = g.color(level)
-            return [r, row('Hold Time', guard.span(own_secs) if usual is None else f'{guard.span(usual)} · Follows the level',
-                           act=lambda: self.pick('Hold time', choices, 'level' if own_secs is None else own_secs,
+            return [r, row('Hold Time', guard.span(own_secs) if usual is None else f'{guard.span(usual)}',
+                           act=lambda: self.pick('Hold Time', choices, 'level' if own_secs is None else own_secs,
                                                                   set_secs, detail=b[1], id='guard.time'), id='guard.open time'),
                     row('Reset to Default', g.levels[b[2]]['name'], do='Reset', hold=CHANGE, id='guard.restore',
-                        act=lambda: self.change_guard(lambda n: n.set_button(b), b[1] + ' is back to its default.'))
-                    if own else row('Default', g.levels[b[2]]['name'] + ' · In use', 'info')]
+                        act=lambda: self.change_guard(lambda n: n.set_button(b), b[1] + ' reset.'))
+                    if own else row('Default', g.levels[b[2]]['name'] + '', 'info')]
         self.push(b[1], rows)
         self.stack[-1]['return'] = back
 
@@ -171,12 +171,12 @@ class SecurityPages:
                 self.stack[-1]['title'] = g.levels[key]['name']
 
         def reset():
-            self.change_guard(lambda n: n.reset_level(key), 'Back to the default.')
+            self.change_guard(lambda n: n.reset_level(key), 'Reset.')
             self.stack[-1]['title'] = g.levels[key]['name']
 
         def delete():
             self.pop()
-            self.change_guard(lambda n: n.delete_level(key), 'Level deleted. Its buttons are back to their defaults.')
+            self.change_guard(lambda n: n.delete_level(key), 'Security Level deleted.')
 
         def rows():
             level = g.levels.get(key)
@@ -184,20 +184,20 @@ class SecurityPages:
                 return []
             groups = self.all_buttons()
             every = [b for x in groups.values() for b in x]
-            out = [row('Name', level['name'], act=lambda: self.keyboard('Name of the Security Level', level['name'], on_done=rename)),
+            out = [row('Name', level['name'], act=lambda: self.keyboard('Security Level Name', level['name'], on_done=rename)),
                    row('Description', level['about'] or 'None', act=lambda: self.keyboard(
-                       'Description of the Security Level', level['about'], hint='Leave empty for none',
+                       'Description', level['about'], hint='',
                        on_done=lambda t: edit('about', ' '.join(t.split())[:guard.ABOUT])))]
             colour = row('Halo Color', level['color'], act=lambda: self.pick(
                 'Halo Color', [(c, '', c) for c in guard.COLORS], level['color'], lambda c: edit('color', c)))
             colour['dot'] = g.color(key)
-            same = 'Same as the halo'
-            chaser = row('Chaser Color', level['chaser'] or same, detail='The line that runs around a button while it is held.',
+            same = 'Same as Halo'
+            chaser = row('Chaser Color', level['chaser'] or same, detail='The line around a button while it is held.',
                          act=lambda: self.pick('Chaser Color', [(same, '', None)] + [(c, '', c) for c in guard.COLORS],
                                                level['chaser'], lambda c: edit('chaser', c)))
             chaser['dot'] = g.chaser(key)
-            out += [row('Hold Time', guard.span(level['secs']), detail='Less than 2 seconds needs an administrator.' if key == 'critical' else '', act=lambda: self.pick(
-                        'Hold time', [(guard.span(x), '', x) for x in guard.steps(key)], level['secs'],
+            out += [row('Hold Time', guard.span(level['secs']), detail='Below 2 seconds requires an administrator.' if key == 'critical' else '', act=lambda: self.pick(
+                        'Hold Time', [(guard.span(x), '', x) for x in guard.steps(key)], level['secs'],
                         lambda x: edit('secs', x), detail=level['name'], id='level time')), colour, chaser,
                     row('Assigned Buttons', str(sum(g.level(b) == key for b in every)),
                         act=lambda: self.open_assign(key))]
@@ -205,7 +205,7 @@ class SecurityPages:
                 out.append(row('Reset to Default', do='Reset', hold=CHANGE, act=reset)
                            if level != guard.BUILT_IN[key] else row('Settings', 'Default', 'info'))
             else:
-                out.append(row('Delete Security Level', do='Delete', hold=CHANGE, detail='Its buttons return to their defaults.',
+                out.append(row('Delete Security Level', do='Delete', hold=CHANGE, detail='Its buttons are reset.',
                                act=delete))
             return out
         self.push(g.levels[key]['name'], rows)
@@ -217,7 +217,7 @@ class SecurityPages:
         def toggle(b):
             own = g.buttons.get(b[0]) or {}
             if g.level(b) == key and b[2] == key:
-                return self.ui.message('This is its own level. Open the button to choose another one.', 4)
+                return self.ui.message('This button has its own level.', 4)
             level = None if g.level(b) == key else key
             self.change_guard(lambda n: n.set_button(b, level, own.get('secs') if level else None), '')
 
@@ -226,8 +226,7 @@ class SecurityPages:
             for group, buttons in self.all_buttons().items():
                 out.append(row(group, '', 'header'))
                 for b in buttons:
-                    r = row(b[1], '', 'toggle', act=lambda b=b: toggle(b), on=g.level(b) == key,
-                            detail='Now ' + g.levels[g.level(b)]['name'])
+                    r = row(b[1], '' if g.level(b) == key else g.levels[g.level(b)]['name'], 'toggle', act=lambda b=b: toggle(b), on=g.level(b) == key)
                     r['dot'] = g.color(g.level(b))
                     out.append(r)
             return out
@@ -246,6 +245,6 @@ class SecurityPages:
             if done:
                 self.ui.message(done, 3)
         if self.guard.preview(change)[1]:
-            self.prove_admin('Change the Security Level', apply)
+            self.prove_admin('Change Security Level', apply)
         else:
             apply()

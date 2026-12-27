@@ -55,7 +55,7 @@ need one that is still a preview.
 - *Automatic Installation*: **Always** installs everything once nobody has used the console for a while (*Automatic Update Delay*), **Notify Only** says what
   waits, **Never** says nothing.
 - **No restart needed** (`"live": true`): installed by itself when nobody is in the middle of something. The new launcher loads behind the old one and
-  takes over on the same page; a message says what was updated. Can be switched off with *No-Restart Updates*. If the new version does not start, the old one
+  takes over on the same page; a message says what was updated. Can be switched off with *Live Updates*. If the new version does not start, the old one
   goes on and the update is held back until somebody installs it from the catalog, or a newer one needs it.
 - **Restart needed**: the person installs it. The page "Updating" (`console/cover.py`) covers the screen until the new launcher has drawn its first page.
 - **Rolling back** takes out one update together with everything built on it, and puts its files together from what remains. Update 1, system images and

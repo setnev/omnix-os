@@ -13,12 +13,12 @@ CURVES = {
     'Dynamic': ((0, 0), (.3, .12), (.7, .88), (1, 1)),            # slow at both ends, quick in the middle
 }
 ABOUT = {
-    'Default': 'What the stick does, the game gets',
-    'Quick': 'A small tilt already moves fast',
-    'Precise': 'Small tilts stay small, for careful aiming',
-    'Steady': 'Held back even far out, for smooth movement',
-    'Digital': 'A little tilt is nearly full, like a D-pad',
-    'Dynamic': 'Slow at both ends, quick in the middle',
+    'Default': 'Linear response.',
+    'Quick': 'Fast response to small movements.',
+    'Precise': 'Fine control for aiming.',
+    'Steady': 'Reduced speed across the full range.',
+    'Digital': 'Near full output from a small tilt.',
+    'Dynamic': 'Fine control at both ends, fast in between.',
 }
 ADJUST = ('−5', '−4', '−3', '−2', '−1', '0', '+1', '+2', '+3', '+4', '+5')
 DEAD = tuple(f'{v} %' for v in range(0, 35, 5))            # the stick has to pass this before anything happens

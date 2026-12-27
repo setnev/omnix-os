@@ -72,7 +72,7 @@ class FirmwareTests(unittest.TestCase):
             for offset in (0x62, 0x74, 0x78, -1):
                 corrupt = bytearray(image)
                 corrupt[offset] ^= 1
-                with self.assertRaisesRegex(fw.UpdateError, 'checksum' if offset == -1 else 'series'):
+                with self.assertRaisesRegex(fw.UpdateError, 'Checksum' if offset == -1 else 'does not match'):
                     fw.validate(corrupt, PAD.pid, 11, PLAN.latest)
             for data in (image[:-1], image + b'!'):
                 with self.assertRaises(fw.UpdateError):

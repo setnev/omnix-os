@@ -25,9 +25,9 @@ class PerformancePages:
                     hold=0 if picked == p.current else CHANGE, id='profile.' + picked)
         modes = list(profiles.MATCH)
         if p.error:
-            now = 'Could not be set'
+            now = 'Failed'
         elif p.actual:
-            now = f'{p.actual[0]}–{p.actual[1]} MHz · Processor {profiles.CPU.get(p.actual[2], p.actual[2]).lower()}'
+            now = f'{p.actual[0]}–{p.actual[1]} MHz · CPU {profiles.CPU.get(p.actual[2], p.actual[2])}'
         else:
             now = 'Reading…'
 
@@ -39,11 +39,13 @@ class PerformancePages:
             rules = list(memory.RULES)
             self.sys.prefs['memory_rule'] = rules[(rules.index(memory.rule(self.sys.prefs)) + d) % len(rules)]
             self.sys.save_prefs()
-        return [strip, row('Graphics Now', now, 'info'), *self.units_row(),
+        return [strip, row('GPU', now, 'info'), *self.units_row(),
                 row('Profile Mismatch', profiles.MATCH[p.match], 'cycle', adjust=step,
-                    detail='What happens when a game needs another performance profile than the active one.'),
+                    detail='For games that need a different performance profile.',
+                    facts=[('Ask', 'Choose before the game starts'), ('Switch Automatically', 'Change the profile, then start'), ('Ignore', 'Keep the active profile')]),
                 row('Low Memory', memory.RULES[memory.rule(self.sys.prefs)], 'cycle', adjust=rule,
-                    detail='What happens when a game needs more memory than is free. Omnix learns the need while you play.'),
+                    detail='For games that need more memory than is free.',
+                    facts=[('Block', 'The game does not start'), ('Ask', 'Choose before the game starts'), ('Allow', 'Always start the game')]),
                 row('Edit Profiles', act=lambda: self.open_sub('profiles'))]
 
     def rows_profiles(self):
@@ -68,7 +70,7 @@ class PerformancePages:
                     cycle('GPU Minimum', 'min', [x for x in speeds if x <= v['max']], mhz),
                     cycle('GPU Response', 'ramp', list(profiles.RAMP), lambda x: profiles.RAMP[x][0]),
                     *([{**cycle('Compute Units', 'units', list(units.CHOICES), lambda x: f'{x} of 40'),
-                        'detail': 'Fewer units are much slower and only slightly cooler. Applies to the next game.'}] if p.has_units() else []),
+                        'detail': 'Applies to the next game. Fewer units reduce performance.'}] if p.has_units() else []),
                     cycle('CPU Mode', 'cpu', list(profiles.CPU), profiles.CPU.get),
                     row('Profile', 'Active', 'info') if p.current == name else
                     row('Use This Profile', act=lambda: p.select(name), do='Use', hold=CHANGE, id='profile.' + name)] + (

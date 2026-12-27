@@ -204,7 +204,7 @@ class ControllerMenu:
                 self.warned.discard(pad.path)
             elif level is not None and level <= 15 and pad.path not in self.warned and not self.ui.external:
                 self.warned.add(pad.path)
-                self.ui.message(f'{pad.name}: battery at {level} %', 6)
+                self.ui.message(f'{pad.name}: battery {level} %', 6)
             idle = bitdo.IDLE.get(self.options(pad.key)['idle'], 0)
             if idle and not self.ui.running and now - self.used_at.setdefault(pad.path, now) > idle * 60:
                 self.used_at[pad.path] = now
@@ -291,9 +291,9 @@ class ControllerMenu:
             self.save_names(names)
             self.refresh()
             if was_pair:
-                self.ui.message('The Joy-Cons are two controllers now. Hold L and R together to join them again.', 5)
+                self.ui.message('Joy-Cons separated.', 5)
             else:
-                self.ui.message('This Joy-Con stays a controller of its own.', 4)
+                self.ui.message('Joy-Con set as a single controller.', 4)
         elif what == 'join':
             left, right = (self.key_for(p) for p in paths)
             if not left or not right:
@@ -301,7 +301,7 @@ class ControllerMenu:
             nintendo.join(names, left, right)
             self.save_names(names)
             self.refresh()
-            self.ui.message('The two Joy-Cons are one controller now.', 4)
+            self.ui.message('Joy-Cons combined.', 4)
         self.ui.feel('select')
         self.ui.area.queue_draw()
         return False
@@ -336,7 +336,7 @@ class ControllerMenu:
                 warned.discard(pad.path)
             elif level <= 25 and pad.path not in warned and not self.ui.external:
                 warned.add(pad.path)
-                self.ui.message(f'{pad.name}: battery low', 6)
+                self.ui.message(f'{pad.name}: battery low.', 6)
         for path in set(self.lit) - present:
             del self.lit[path]
 
@@ -347,7 +347,7 @@ class ControllerMenu:
         elif state['battery'] <= 15 and not getattr(pad, 'warned', False) and not self.ui.external:
             pad.warned = True
             name = self.names().get(key, {}).get('name', 'The controller')
-            self.ui.message(f"{name}: battery at {state['battery']} %", 6)
+            self.ui.message(f"{name}: battery {state['battery']} %", 6)
 
     def turn_off(self, path):
         """A controller switches itself off when Bluetooth lets go of it; both Joy-Cons of a pair."""
@@ -407,7 +407,7 @@ class ControllerMenu:
             return [
                 (pad.name, pad.transport + (f' · Player {owners[pad.key]}' if pad.key in owners else ''), 'pad-'+pad.key)
                 for pad in self.connected
-            ] + [('Unassigned', 'Clear this player slot', 'controller-unassigned')]
+            ] + [('Unassigned', '', 'controller-unassigned')]
 
         present = {pad.key for pad in self.connected}
         choices = []
@@ -417,17 +417,17 @@ class ControllerMenu:
             elif record := automatic.get(str(port)):
                 detail = record['name'] + ' · Automatic'
             elif native:
-                detail = 'Emulator controls'
+                detail = 'Emulator Controls'
             elif not slots and port > auto_limit:
-                detail = 'Select a controller to use the multitap'
+                detail = 'Not Assigned'
             else:
-                detail = 'Unassigned' if slots else 'Assign automatically when connected'
+                detail = 'Unassigned' if slots else 'Automatic'
             choices.append((f'Player {port}', detail, 'player-'+str(port)))
-        choices.append(('Assign in order', 'Press both shoulder buttons on each controller', 'controller-order'))
+        choices.append(('Set Player Order', '', 'controller-order'))
         if slots or native:
-            choices.append(('Use automatic order', 'Clear saved assignments for this console', 'controller-auto'))
+            choices.append(('Automatic Order', '', 'controller-auto'))
         if not native:
-            choices.append(('Use emulator controls', 'Use the emulator’s own bindings for this console', 'controller-native'))
+            choices.append(('Native Emulator Controls', '', 'controller-native'))
         return choices
 
     def bluetooth_available(self):
@@ -450,11 +450,11 @@ class ControllerMenu:
             write_assignments(self.assignments)
         except OSError as error:
             self.assignments = load_assignments()
-            self.ui.message('Could not save assignments. '+str(error))
+            self.ui.message('Players not saved. '+str(error))
             return
         self.ui.message('Players saved.', 3)
         if self.ui.running:
-            self.ui.message('Assignments apply the next time a game opens.')
+            self.ui.message('Applies to the next game.')
 
     def choose(self, choice):
         if choice.startswith('player-'):
@@ -483,7 +483,7 @@ class ControllerMenu:
             key = choice.removeprefix('pad-')
             pad = next((p for p in self.connected if p.key == key), None)
             if pad is None:
-                self.ui.message('That controller disconnected. Reconnect it and select it again.')
+                self.ui.message('Controller disconnected.')
                 return
             assign(self.assignments, self.system, self.port, pad)
             self.save()

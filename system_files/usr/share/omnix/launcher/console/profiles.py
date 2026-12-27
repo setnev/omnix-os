@@ -10,18 +10,18 @@ GOVERNOR = 'com.cyanskillfish.Governor'
 OBJECT = '/com/cyanskillfish/Governor'
 IDS = ('retro', 'modern', 'nextgen', 'custom')
 NAMES = {'retro': 'Retro', 'modern': 'Modern', 'nextgen': 'Next-Gen', 'custom': 'Custom'}
-ABOUT = {'retro': 'Saves power, for older consoles', 'modern': 'More power, for demanding emulators',
-         'nextgen': 'Everything this chip can give', 'custom': 'Your own settings'}
+ABOUT = {'retro': 'Low Power', 'modern': 'Balanced',
+         'nextgen': 'Maximum Performance', 'custom': 'User Defined'}
 # max/min: graphics MHz (the minimum counts only while a game runs); 0 = the most the governor allows
 DEFAULTS = {'retro': {'max': 1175, 'min': 1000, 'cpu': 'power-saver', 'ramp': 'relaxed', 'units': 40},
             'modern': {'max': 1500, 'min': 1000, 'cpu': 'balanced', 'ramp': 'normal', 'units': 40},
             'nextgen': {'max': 0, 'min': 1500, 'cpu': 'performance', 'ramp': 'quick', 'units': 40},
             'custom': {'max': 0, 'min': 1000, 'cpu': 'balanced', 'ramp': 'normal', 'units': 40}}
-CPU = {'power-saver': 'Power saving', 'balanced': 'Balanced', 'performance': 'Full speed'}
+CPU = {'power-saver': 'Power Saving', 'balanced': 'Balanced', 'performance': 'Performance'}
 # how busy (from, to) the graphics are kept: less busy means the clock rises sooner
 RAMP = {'relaxed': ('Relaxed', .70, .85), 'normal': ('Normal', .50, .65), 'quick': ('Quick', .35, .50)}
 SPEEDS = (1000, 1175, 1350, 1500, 1600, 1700)
-MATCH = {'ask': 'Ask me', 'auto': 'Change by itself', 'off': 'Do not check'}
+MATCH = {'ask': 'Ask', 'auto': 'Switch Automatically', 'off': 'Ignore'}
 NEEDS = {**dict.fromkeys(('ps3', 'ps4', 'ps5', 'xbox360', 'switch', 'steam', 'windows', 'pc'), 'nextgen'),
          **dict.fromkeys(('ps2', 'gc', 'wii', 'wiiu', 'xbox', 'dreamcast', 'saturn', 'saturnjp', 'n3ds', 'psp',
                           'psvita', 'naomi', 'naomi2', 'naomigd', 'atomiswave', 'model2', 'model3', 'triforce',
@@ -66,7 +66,7 @@ class Profiles:
 
     def summary(self, name):
         v = self.values(name)
-        some = f" · {v['units']} units" if self.has_units() else ''
+        some = f" · {v['units']} Units" if self.has_units() else ''
         return f"{v['max']} MHz{some} · {CPU[v['cpu']]}"
 
     def effects(self, name):
@@ -81,8 +81,8 @@ class Profiles:
         else:
             b += ' MHz'
         if self.has_units():
-            a, b = (a + f" · {now['units']} units", b + f" · {new['units']} units") if a != b or now['units'] != new['units'] else (
-                b + f" · {new['units']} units",) * 2
+            a, b = (a + f" · {now['units']} Units", b + f" · {new['units']} Units") if a != b or now['units'] != new['units'] else (
+                b + f" · {new['units']} Units",) * 2
         return [('Graphics', a, b), ('Processor', CPU[now['cpu']], CPU[new['cpu']])]
 
     def has_units(self):
@@ -171,7 +171,7 @@ class Profiles:
         def done(result):
             self.applied, self.actual, error = result
             if error and error != self.error:
-                self.sys.say('Could not set the performance profile: ' + error)
+                self.sys.say('Performance profile not applied: ' + error)
             self.error = error
         self.sys.work('profile', job, done)
 

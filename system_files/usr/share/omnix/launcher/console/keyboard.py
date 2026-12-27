@@ -249,16 +249,16 @@ class TextEntry:
 
 
 # ----- where suggestions come from -----
-NAMES = """Living room;Bedroom;Kitchen;Basement;Office;Game room;Guest room;Upstairs;Downstairs;Garage;Den
-Player one;Player two;Player three;Player four;First player;Second player;Guest controller;Spare controller
-Mint controller;Black controller;White controller;Red controller;Blue controller;Green controller;Purple controller
-Pink controller;Yellow controller;Orange controller;Gray controller;Silver controller;Gold controller;My controller
-Main controller;Wireless controller;Wired controller;Left controller;Right controller;Arcade stick;Racing wheel
-Dark theme;Light theme;Night theme;Summer theme;Winter theme;Autumn theme;Spring theme;Halloween theme;Holiday theme
-Dark blue;Dark green;Dark red;Dark purple;Light blue;Light green;Light gray;Bright;Soft;Warm;Cool;High contrast
-Game console;Home console;Gaming console;Family console;Media center;Desktop computer;Console;Machine;Computer
-Kids;Adults;Parents;Family;Friends;Everyone;Careful;Very careful;Instant;Quick;Short hold;Long hold;Needs the PIN
-For the kids;For guests;For everyone;Favorite;Default;Custom;Test;Backup;New;Old""".replace('\n', ';').split(';')
+NAMES = """Living Room;Bedroom;Kitchen;Basement;Office;Game Room;Guest Room;Upstairs;Downstairs;Garage;Den
+Player One;Player Two;Player Three;Player Four;First Player;Second Player;Guest Controller;Spare Controller
+Mint Controller;Black Controller;White Controller;Red Controller;Blue Controller;Green Controller;Purple Controller
+Pink Controller;Yellow Controller;Orange Controller;Gray Controller;Silver Controller;Gold Controller;My Controller
+Main Controller;Wireless Controller;Wired Controller;Left Controller;Right Controller;Arcade Stick;Racing Wheel
+Dark Theme;Light Theme;Night Theme;Summer Theme;Winter Theme;Autumn Theme;Spring Theme;Halloween Theme;Holiday Theme
+Dark Blue;Dark Green;Dark Red;Dark Purple;Light Blue;Light Green;Light Gray;Bright;Soft;Warm;Cool;High Contrast
+Game Console;Home Console;Gaming Console;Family Console;Media Center;Desktop Computer;Console;Machine;Computer
+Kids;Adults;Parents;Family;Friends;Everyone;Careful;Very Careful;Instant;Quick;Short Hold;Long Hold;Needs the PIN
+For the Kids;For Guests;For Everyone;Favorite;Default;Custom;Test;Backup;New;Old""".replace('\n', ';').split(';')
 WORD = re.compile(r"\w(?:[\w'’.&-]*\w)?")
 
 

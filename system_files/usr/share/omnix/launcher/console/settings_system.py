@@ -23,9 +23,9 @@ class SystemPages:
         rows = [row('Time Zone', t.get('zone', '…'), act=self.pick_region),
                 row('Set Automatically', 'On' if t.get('ntp') else 'Off', 'toggle',
                     act=lambda: s.set_ntp(not t.get('ntp')), on=t.get('ntp')),
-                row('Clock Format', '24-hour' if th['clock24'] else '12-hour', 'cycle', adjust=lambda d: th.set('clock24', not th['clock24']))]
+                row('Clock Format', '24-Hour' if th['clock24'] else '12-Hour', 'cycle', adjust=lambda d: th.set('clock24', not th['clock24']))]
         if t.get('ntp'):
-            rows.append(row('Date & Time', 'Synced' if t.get('synced') else 'Waiting for the network',
+            rows.append(row('Date & Time', 'Synced' if t.get('synced') else 'Syncing…',
                             'info'))
             rows.append(row('Sync Now', act=s.sync_time, do='Sync'))
         else:
@@ -36,8 +36,8 @@ class SystemPages:
         """An update usually brings a newer Linux, and the 40-unit driver fits exactly one."""
         if not units.wanted():
             return self.sys.install_updates()
-        self.pick('Update the system?', [('Cancel', '', None), ('Update anyway', '', 'go')], '', lambda v: v and self.sys.install_updates(),
-                  detail='With a newer Linux, ' + self.UNITS_LOST, secs='normal', id='update units')
+        self.pick('Update System?', [('Cancel', '', None), ('Update Anyway', '', 'go')], '', lambda v: v and self.sys.install_updates(),
+                  detail=self.UNITS_LOST, secs='normal', id='update units')
 
     def units_row(self):
         """For the BC-250 with all 40 units switched on: whether they really run."""
@@ -46,11 +46,11 @@ class SystemPages:
             return []
         use = self.profiles.values(self.profiles.current)['units']
         game = self.ui.running and self.ui.running.get('units')
-        now = f"This game uses {game} of 40" + (f', the next one {use}' if use != game else '') if game else f'Games use {use} of 40'
-        rows = [row('Graphics units', now if u['on'] else f"24 of 40 · No driver for Linux {units.short(u['kernel'])}", 'info')]
+        now = f"{game} of 40" + (f' · Next Game {use}' if use != game else '') if game else f'{use} of 40'
+        rows = [row('Compute Units', now if u['on'] else '24 of 40', 'info', detail='' if u['on'] else f"The driver has to be rebuilt for Linux {units.short(u['kernel'])}.")]
         if u['next']:
-            rows.append(row('After a restart', f"Linux {units.short(u['next'])} · " + ('24 of 40 graphics units' if u['lost'] else
-                                                                                           '40 of 40 graphics units'), 'info'))
+            rows.append(row('Next Start', f"Linux {units.short(u['next'])} · " + ('24 of 40 Compute Units' if u['lost'] else
+                                                                                           '40 of 40 Compute Units'), 'info'))
         return rows
 
     def rows_power(self):
@@ -61,13 +61,13 @@ class SystemPages:
         return [big('moon', (.48, .46, .95, 1), row('Sleep', act=lambda: self.power('suspend'), do='Sleep', hold=MAJOR, id='power.sleep')),
                 big('refresh', (.98, .62, .16, 1), row('Restart', act=lambda: self.power('reboot'), do='Restart', hold=MAJOR, id='power.restart')),
                 big('power', (.95, .31, .30, 1), row('Shut Down', act=lambda: self.power('poweroff'), do='Shut Down', hold=MAJOR, id='power.shutdown')),
-                row('Hold Time', guard.span(times.pop()) if len(times) == 1 else 'Different for each',
-                    act=lambda: self.open_group('Apps and power'), detail='How long Sleep, Restart and Shut Down are held.'),
+                row('Hold Time', guard.span(times.pop()) if len(times) == 1 else 'Varies',
+                    act=lambda: self.open_group('Apps & Power'), detail='For Sleep, Restart and Shut Down.'),
                 row('Idle Timers', self.overview_state('power'), act=lambda: self.open_sub('idle'))]
 
     def rows_system(self):
         name = self.sys.hostname()
-        rows = [row('System Name', name, act=lambda: self.keyboard('System name', name, on_done=self.sys.set_hostname,
+        rows = [row('System Name', name, act=lambda: self.keyboard('System Name', name, on_done=self.sys.set_hostname,
                                                                    hint='Letters, numbers and hyphens'))]
         return rows + [row('Updates', self.update_words()[0] if self.news else '', act=lambda: self.open_sub('updates')),
                        row('Date & Time', self.clock('%a %b %-d  %H:%M'), act=lambda: self.open_sub('time')),
@@ -78,5 +78,5 @@ class SystemPages:
         def rows():
             return [row('Model', f'OMNIX {brand.MODEL}', 'info'), row('System Name', self.sys.hostname(), 'info')] + [
                 row(a, b, 'info') for a, b in self.sys.info] + [
-                row('Built on', 'Bazzite and Fedora Linux, by Universal Blue and the Fedora Project', 'info')]
+                row('Platform', 'Bazzite · Fedora Linux', 'info')]
         self.push('About Omnix', rows, paint='about', height=190)

@@ -42,13 +42,13 @@ def fetch(name, limit):
         conn.request('GET', '/fwupdater/' + name)
         response = conn.getresponse()
         if response.status != 200:
-            raise UpdateError(f'Sony returned HTTP {response.status}. Try again later.')
+            raise UpdateError(f'Sony server error {response.status}.')
         data = response.read(limit + 1)
         if len(data) > limit:
-            raise UpdateError('Unexpected download size from Sony.')
+            raise UpdateError('Unexpected download size.')
         return data
     except (OSError, http.client.HTTPException) as error:
-        raise UpdateError('Cannot reach Sony. Check the internet connection and try again.') from error
+        raise UpdateError('No connection to Sony.') from error
     finally:
         conn.close()
 
@@ -60,24 +60,24 @@ def catalogue():
             return value
     except ValueError:
         pass
-    raise UpdateError('Sony returned an unreadable firmware list.')
+    raise UpdateError('Firmware list not readable.')
 
 
 def latest(catalog, series):
     value = catalog.get(f'FwUpdate{series:04X}LatestVersion')
     if not isinstance(value, str) or not re.fullmatch(r'0x[0-9a-fA-F]{4}', value) or not int(value, 16):
-        raise UpdateError('Sony has no matching release for this controller.')
+        raise UpdateError('No firmware for this controller.')
     return int(value, 16)
 
 
 def validate(image, pid, series, version):
     if series not in RELEASES or RELEASES[series][:2] != (pid, version):
-        raise UpdateError('This release needs support in a newer Omnix build.')
+        raise UpdateError('Requires a newer Omnix version.')
     # Sony stores the PID at 0x62, software series at 0x74 and update version at 0x78.
     if len(image) != SIZE or struct.unpack_from('<H16xIH', image, 0x62) != (pid, series, version):
-        raise UpdateError('Firmware size, model, series or version does not match.')
+        raise UpdateError('Firmware does not match this controller.')
     if hashlib.sha256(image).hexdigest() != RELEASES[series][2]:
-        raise UpdateError('Firmware checksum failed. Nothing was written.')
+        raise UpdateError('Checksum failed. Nothing was written.')
 
 
 def download(pid, series, version):
@@ -111,15 +111,15 @@ class Check:
         if self.latest is None:
             return self.problem or 'Check for updates again.'
         if self.pad.version >= self.latest:
-            return 'Up to date' if self.pad.version == self.latest else 'Installed version is newer'
+            return 'Up to Date' if self.pad.version == self.latest else 'Installed Version Is Newer'
         if self.latest != RELEASES[self.pad.series][1]:
-            return 'This release needs support in a newer Omnix build.'
+            return 'Requires a newer Omnix version.'
         if self.pad.bus != ds.USB:
-            return 'Connect a USB data cable and check again.'
+            return 'USB data cable required.'
         if self.battery is None:
-            return 'Check the battery and USB cable, then check again.'
+            return 'Check the battery and USB cable.'
         if self.battery < MIN_BATTERY:
-            return f'Charge to at least {MIN_BATTERY} % and check again.'
+            return f'Charge to at least {MIN_BATTERY} %.'
         return ''
 
 
@@ -131,7 +131,7 @@ def decode_info(data, address, bus, pid):
     if series not in RELEASES or RELEASES[series][0] != pid:
         raise UpdateError(f'Unsupported controller firmware series {series:04X}.')
     if not hardware or version in (0, 65535):
-        raise UpdateError('Cannot identify the installed firmware.')
+        raise UpdateError('Installed firmware not recognized.')
     return Controller(address, bus, pid, series, hardware, version)
 
 
@@ -150,7 +150,7 @@ def nodes(address):
     """The same physical controller can have a new event number after USB reset."""
     if not re.fullmatch(r'(?:[0-9A-F]{2}:){5}[0-9A-F]{2}', address) or address in (
             '00:00:00:00:00:00', 'FF:FF:FF:FF:FF:FF') or address.startswith('02:00:4F:4D:58:'):
-        raise UpdateError('Cannot identify a physical DualSense. Reconnect it by USB.')
+        raise UpdateError('Controller not recognized. Reconnect by USB.')
     found = set()
     for event in Path('/sys/class/input').glob('event*'):
         bus, vendor, pid = ds.ids(event)

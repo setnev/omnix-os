@@ -38,11 +38,11 @@ def requires_extraction(system, path):
 def archive_member(system, path):
     result=subprocess.run(['7z','l','-slt','-ba','--',str(path)],capture_output=True,text=True,errors='replace')
     if result.returncode:
-        raise ValueError('The game archive could not be read. Check the source file.')
+        raise ValueError('Archive not readable.')
     candidates=[(int(record['Size']),record['Path']) for record in entries(result.stdout)
                 if record.get('Size','').isdigit() and record['Path'].lower().endswith(FORMATS[system])]
     if not candidates:
-        raise ValueError('This archive contains no supported game image.')
+        raise ValueError('No supported game image in this archive.')
     return max(candidates)
 
 
@@ -79,7 +79,7 @@ def prepare_nes(path, destination=None):
             data = header + stream.read()
     sha = hashlib.sha1(data).hexdigest()
     if sha not in NES_HEADER_REPAIRS:
-        raise ValueError('This NES cartridge has an incomplete or unrecognized header.')
+        raise ValueError('NES header not recognized.')
     prg, chr_rom = NES_HEADER_REPAIRS[sha]
     fixed = b'NES\x1a' + bytes((prg, chr_rom, 0x10)) + bytes(9) + data  # Mapper 1 (MMC1).
     root = (destination or Path.home()/'Emulation/Omnix/.prepared/nes') / sha
@@ -114,7 +114,7 @@ def disc_layout(image):
                 files[name]=int(record['Size'])
         if files.get(PS3_BOOT,0)>0 and files.get(Path('PS3_GAME/PARAM.SFO'),0)>0:
             return fmt,files
-    raise ValueError('Neither disc filesystem contains a readable PS3 game. Check the disc image.')
+    raise ValueError('No readable PS3 game in this disc image.')
 
 
 def run_extraction(args,output,cancel,progress,phase,total):
@@ -163,12 +163,12 @@ def prepare(system,path,destination=None,cancel=None,progress=None):
         if (target/'entry').exists():
             local=target/(target/'entry').read_text()
             if local.is_file(): return local
-            raise ValueError('The prepared game is incomplete. Uninstall it and try again.')
+            raise ValueError('Installation incomplete. Uninstall the game and try again.')
         size=st.st_size
         if archived:
             size,member=archive_member(system,path)
         needed=size*(2 if archived and system=='ps3' else 1)+512*1024*1024
-        if shutil.disk_usage(cache).free<needed: raise ValueError(f'This title needs {needed/2**30:.1f} GiB of free space.')
+        if shutil.disk_usage(cache).free<needed: raise ValueError(f'Not enough storage. {needed/2**30:.1f} GiB required.')
         with tempfile.TemporaryDirectory(dir=cache) as temp:
             stage=Path(temp)/'game';stage.mkdir()
             image=path
@@ -179,14 +179,14 @@ def prepare(system,path,destination=None,cancel=None,progress=None):
                     name = str(Path(name).with_suffix('.cci'))
                 image=stage/name
                 with image.open('wb') as dest:
-                    run_extraction(['7z','x','-so','-spd','--',str(path),member],dest,cancel,progress,'Unpacking image',size)
-                if image.stat().st_size!=size: raise ValueError('The game image is incomplete.')
+                    run_extraction(['7z','x','-so','-spd','--',str(path),member],dest,cancel,progress,'Unpacking',size)
+                if image.stat().st_size!=size: raise ValueError('Game image incomplete.')
                 validate_image(system,image)
             if system=='ps3':
-                if progress: progress('Reading PS3 disc',0,0)
+                if progress: progress('Reading Disc',0,0)
                 fmt,files=disc_layout(image)
                 args=['7z','x','-y','-t'+fmt,'-o'+str(stage),'--',str(image),'PS3_GAME/*','PS3_DISC.SFB']
-                run_extraction(args,None,cancel,progress,'Extracting PS3 files',sum(files.values()))
+                run_extraction(args,None,cancel,progress,'Extracting',sum(files.values()))
                 for name,length in files.items():
                     extracted=stage/name
                     if not extracted.is_file() or extracted.stat().st_size!=length:

@@ -16,17 +16,17 @@ class NetworkPages:
             rules, now = list(cable.RULES), cable.rule(s.prefs)
             rows.append(row('Wi-Fi Mode', cable.RULES[now], 'cycle',
                             adjust=lambda d: s.choose_wifi(rules[(rules.index(now) + d) % len(rules)]),
-                            detail='Wi-Fi shares its radio with Bluetooth controllers. Automatic turns it off while a cable is connected.'))
+                            detail='Wi-Fi shares its antenna with Bluetooth. Automatic turns it off while a cable is connected.'))
             if n['wifi_on']:
                 active = next((x for x in n['networks'] if x['active']), None)
                 rows.append(row('Network', active['ssid'] if active else
-                                ('Searching…' if 'network' in s.busy else 'Choose a network'),
+                                ('Searching…' if 'network' in s.busy else 'Not Connected'),
                                 act=self.wifi_picker))
                 wifi = n.get('wifi') or {}
                 if wifi.get('connection'):
                     rows.append(row('IP Address', wifi.get('live_address') or '…', 'info'))
         else:
-            rows.append(row('Wi-Fi', 'No Wi-Fi adapter found', 'info'))
+            rows.append(row('Wi-Fi', 'No Adapter', 'info'))
         for w in n['wired']:
             rows.append(row('Wired · ' + w['device'], '', 'header'))
             state = w['state'].replace('(externally)', '').strip().capitalize()
@@ -56,19 +56,19 @@ class NetworkPages:
             detail = ('Connected' if net['active'] else 'Saved' if net['ssid'] in n['saved'] else
                       'Secured' if net['secure'] else 'Open') + f" · {net['signal']} %"
             options.append((net['ssid'], detail, net['ssid']))
-        options.append(('Search again', 'Scan for networks nearby', '__rescan'))
+        options.append(('Scan', '', '__rescan'))
         active = next((x['ssid'] for x in n['networks'] if x['active']), None)
 
         def done(value):
             if value == '__rescan':
                 s.rescan_wifi()
-                self.ui.message('Searching for Wi-Fi networks…', 3)
+                self.ui.message('Scanning…', 3)
                 return
             net = next((x for x in n['networks'] if x['ssid'] == value), None)
             if net:
                 self.network_choose(net)
-        self.pick('Wi-Fi networks', options, active, done,
-                  secs=0, detail=f"{len(n['networks'])} networks found" if n['networks'] else 'No networks found yet')
+        self.pick('Wi-Fi Networks', options, active, done,
+                  secs=0, detail=f"{len(n['networks'])} found" if n['networks'] else 'None found')
 
     # IPv4 editor
     def open_ip(self, info, title):
@@ -96,20 +96,20 @@ class NetworkPages:
             i = masks.index(d['prefix']) if d['prefix'] in masks else masks.index(24)
             import ipaddress
             mask = str(ipaddress.IPv4Network(f"0.0.0.0/{d['prefix']}").netmask)
-            rows += [row('IP Address', d['address'] or 'Not set', act=edit('address', 'IP address', 'For example 192.168.1.50')),
+            rows += [row('IP Address', d['address'] or 'Not Set', act=edit('address', 'IP Address', '192.168.1.50')),
                      row('Subnet Mask', f"{mask}  (/{d['prefix']})", 'cycle', hold=0,
                          adjust=lambda step: d.__setitem__('prefix', masks[(i + step) % len(masks)])),
-                     row('Router', d['gateway'] or 'Not set',
-                         act=edit('gateway', 'Router address', 'For example 192.168.1.1')),
-                     row('DNS Servers', d['dns'] or 'Not set',
-                         act=edit('dns', 'DNS servers', 'Separate with commas, for example 1.1.1.1, 9.9.9.9'))]
+                     row('Router', d['gateway'] or 'Not Set',
+                         act=edit('gateway', 'Router', '192.168.1.1')),
+                     row('DNS Servers', d['dns'] or 'Not Set',
+                         act=edit('dns', 'DNS Servers', '1.1.1.1, 9.9.9.9'))]
         else:
             rows.append(row('DNS Servers', d['dns'] or 'Automatic' + (f" ({d['live_dns']})" if d['live_dns'] else ''),
                             act=edit('dns', 'DNS servers (leave empty for automatic)',
-                                     'Separate with commas, for example 1.1.1.1, 9.9.9.9')))
+                                     '1.1.1.1, 9.9.9.9')))
         rows += [row('', '', 'header'),
                  row('Apply Settings', act=self.apply_ip, do='Apply', hold=MAJOR,
-                     detail=f'The previous settings come back after {timing.words("network")} unless you keep the new ones.')]
+                     detail=f'Reverts unless confirmed within {timing.words("network")}.')]
         return rows
 
     def apply_ip(self):
@@ -120,20 +120,20 @@ class NetworkPages:
             for x in dns:
                 ipaddress.IPv4Address(x)
         except ValueError:
-            self.ui.message('A DNS server address is not valid.', 4)
+            self.ui.message('Invalid DNS server address.', 4)
             return
         if d['method'] == 'manual':
             try:
                 iface = ipaddress.IPv4Interface(f"{d['address']}/{d['prefix']}")
                 gateway = ipaddress.IPv4Address(d['gateway'])
             except ValueError:
-                self.ui.message('Check the IP address and router address.', 4)
+                self.ui.message('Invalid IP or router address.', 4)
                 return
             if iface.ip in (iface.network.network_address, iface.network.broadcast_address):
-                self.ui.message('That address cannot be used on this network.', 4)
+                self.ui.message('Address not available on this network.', 4)
                 return
             if gateway not in iface.network:
-                self.ui.message('The router must be on the same network as the IP address.', 4)
+                self.ui.message('Router and IP address are on different networks.', 4)
                 return
             self.sys.set_ipv4(d['connection'], 'manual', str(iface), str(gateway), dns)
         else:
@@ -143,9 +143,9 @@ class NetworkPages:
         s = self.sys
         b = s.bluetooth
         if b['present'] is None:
-            return [row('Looking for Bluetooth…', '', 'info')]
+            return [row('Checking Bluetooth…', '', 'info')]
         if not b['present']:
-            return [row('Bluetooth', 'No adapter', 'info')]
+            return [row('Bluetooth', 'No Adapter', 'info')]
         rows = [row('Bluetooth', 'On' if b['powered'] else 'Off', 'toggle', s.toggle_bluetooth, on=b['powered'],
                     hold=MAJOR if b['powered'] else CHANGE, id='bluetooth.off' if b['powered'] else 'bluetooth.on')]
         if b['powered']:
@@ -154,7 +154,7 @@ class NetworkPages:
             if saved:
                 rows.append(row('Devices', '', 'header'))
             for d in saved:
-                state = 'Connected' if d['connected'] else 'Not connected' if d['paired'] else 'Pairing was not finished'
+                state = 'Connected' if d['connected'] else 'Not Connected' if d['paired'] else 'Not Paired'
                 name = self.given_name(d)
                 facts = [state, f"{d['battery']} %" if d['battery'] else ''] + ([d['name']] if name != d['name'] else [])
                 r = row(name, ' · '.join(x for x in ([d['kind']] if name == d['name'] else []) + facts if x),
@@ -206,29 +206,29 @@ class NetworkPages:
             mac = (job['mac'] or '').upper()
             key = next((p.key for p in c.connected if c.names().get(p.key, {}).get('address') == mac), None)
             return rows + [row('Connected', act=close, do='Done')] + (
-                [row('Set up this controller', act=lambda: (close(), self.open_pad(key)))] if key else [])
+                [row('Controller Settings', act=lambda: (close(), self.open_pad(key)))] if key else [])
         if job['step'] == 'failed':
-            rows += [{**row(job['text'], '', 'info'), 'note': True}, row('Try again', act=lambda: retry(False), do='Try')]
+            rows += [{**row(job['text'], '', 'info'), 'note': True}, row('Try Again', act=lambda: retry(False), do='Try')]
             if not job['pairing']:
-                rows.append(row('Pair again', 'Put it in pairing mode first', act=lambda: retry(True), do='Pair', hold=CHANGE,
+                rows.append(row('Pair Again', '', act=lambda: retry(True), do='Pair', hold=CHANGE,
                                 id='bluetooth.pair'))
             return rows
-        note = f"Type {job['code']} on it, then press Enter" if job['code'] else {
-            'find': 'Keep it close and in pairing mode', 'pair': 'Keep it close', 'connect': 'Almost there'}[job['step']]
-        return rows + [{**row(note, '', 'info'), 'note': True}, row('Stop pairing' if job['pairing'] else 'Stop connecting', act=close, do='Stop')]
+        note = f"Type {job['code']} and Enter on the device" if job['code'] else {
+            'find': 'Keep the device close and in pairing mode', 'pair': 'Keep the device close', 'connect': 'Connecting'}[job['step']]
+        return rows + [{**row(note, '', 'info'), 'note': True}, row('Cancel Pairing' if job['pairing'] else 'Cancel Connection', act=close, do='Stop')]
 
     def network_choose(self, net):
         s = self.sys
         ssid = net['ssid']
         if net['active']:
-            self.pick(ssid, [('Disconnect', '', 'off'), ('Forget this network', '', 'forget')], None,
+            self.pick(ssid, [('Disconnect', '', 'off'), ('Forget Network', '', 'forget')], None,
                       lambda v: s.disconnect_wifi() if v == 'off' else s.forget_wifi(ssid), id='wi fi network')
         elif ssid in s.network['saved']:
-            self.pick(ssid, [('Connect', '', 'on'), ('Forget this network', '', 'forget')], None,
+            self.pick(ssid, [('Connect', '', 'on'), ('Forget Network', '', 'forget')], None,
                       lambda v: s.connect_wifi(ssid) if v == 'on' else s.forget_wifi(ssid), id='wi fi network')
         elif net['secure']:
-            self.keyboard('Password for ' + ssid, '', on_done=lambda text: s.connect_wifi(ssid, text), secret=True,
-                          hint='The password is used only to join this network.')
+            self.keyboard('Password · ' + ssid, '', on_done=lambda text: s.connect_wifi(ssid, text), secret=True,
+                          hint='')
         else:
             s.connect_wifi(ssid)
 
@@ -246,5 +246,5 @@ class NetworkPages:
                 blue.remove(mac)
             else:
                 self.pair_device(d, what == 'again')
-        self.pick(self.given_name(d), first + ([('Pair again', '', 'again')] if d['paired'] and not d['connected'] else []) +
-                  [('Remove this device', '', 'remove')], None, chosen, id='bluetooth device')
+        self.pick(self.given_name(d), first + ([('Pair Again', '', 'again')] if d['paired'] and not d['connected'] else []) +
+                  [('Remove Device', '', 'remove')], None, chosen, id='bluetooth device')

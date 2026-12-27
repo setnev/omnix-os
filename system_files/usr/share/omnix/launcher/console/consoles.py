@@ -23,14 +23,14 @@ THEME = Path.home() / '.local/share/omnix-emulators/library/ES-DE/themes/ps5-men
 AGENT = {'User-Agent': 'Omnix/1.0'}
 WIKI, DATA, COMMONS = 'en.wikipedia.org', 'www.wikidata.org', 'commons.wikimedia.org'
 HOSTS = ('upload.wikimedia.org', 'thumb.wikimedia.org')
-FIELDS = [('name', 'Name'), ('maker', 'Maker'), ('year', 'Release year'), ('description', 'Description')]
-SIZES = {'small': ('Small', .56), 'medium': ('Medium', .72), 'large': ('Large', .86), 'full': ('Edge to edge', 1.0),
-         'fill': ('Fill the tile', None)}
-COLORS = {'console': ('Console colour', None), 'graphite': ('Graphite', '3a4252'), 'black': ('Black', '101216'),
+FIELDS = [('name', 'Name'), ('maker', 'Maker'), ('year', 'Release Year'), ('description', 'Description')]
+SIZES = {'small': ('Small', .56), 'medium': ('Medium', .72), 'large': ('Large', .86), 'full': ('Edge to Edge', 1.0),
+         'fill': ('Fill', None)}
+COLORS = {'console': ('Console Color', None), 'graphite': ('Graphite', '3a4252'), 'black': ('Black', '101216'),
           'white': ('White', 'f2f4f7'), 'red': ('Red', 'c23b3b'), 'orange': ('Orange', 'd9772b'),
           'yellow': ('Yellow', 'e0b32e'), 'green': ('Green', '3a9a58'), 'teal': ('Teal', '20969a'),
           'blue': ('Blue', '2f6fd0'), 'purple': ('Purple', '7a4cc2'), 'pink': ('Pink', 'd65a94'),
-          'none': ('No background', None)}
+          'none': ('None', None)}
 TILE = 520
 # The article about each console, where its name alone would find something else (or nothing).
 ARTICLES = {
@@ -105,7 +105,7 @@ def fetch(url, limit, gap=Pace.questions):
             PACE.waiting(wait)
             PACE.sleep(wait + 1)
     if len(data) > limit:
-        raise ValueError('The download was larger than expected.')
+        raise ValueError('Download too large.')
     return data
 
 
@@ -119,10 +119,10 @@ def picture(url):
     """The bytes of a Commons image, from its own servers only."""
     parts = urlparse(url)
     if parts.scheme != 'https' or parts.hostname not in HOSTS:
-        raise ValueError('That picture is not on Wikimedia Commons.')
+        raise ValueError('Picture not found on Wikimedia Commons.')
     data = fetch(url, 18 * 2**20, Pace.downloads)
     if not (data.startswith((b'\x89PNG\r\n\x1a\n', b'\xff\xd8\xff')) or data[:4] == b'RIFF' and data[8:12] == b'WEBP'):
-        raise ValueError('The picture could not be read.')
+        raise ValueError('Picture not readable.')
     return data
 
 
@@ -553,14 +553,14 @@ class ConsoleDownloads:
             job.status, job.failed = 'Cancelled', True
         except HTTPError as error:
             job.failed = True
-            job.status = 'Wikipedia asked to try again later.' if error.code == 429 else f'The server answered with error {error.code}.'
+            job.status = 'Wikipedia is busy. Try again later.' if error.code == 429 else f'Server error {error.code}.'
         except (OSError, HTTPException):
-            job.status, job.failed = 'Could not connect. Check the internet connection.', True
+            job.status, job.failed = 'No connection to Wikipedia.', True
         except ValueError as error:
-            job.status, job.failed = str(error) or 'The answer could not be read.', True
+            job.status, job.failed = str(error) or 'Invalid response from Wikipedia.', True
         except (KeyError, IndexError, TypeError, ImportError, SyntaxError) as error:
             print('Console download:', repr(error), flush=True)
-            job.status, job.failed = 'The answer could not be read.', True
+            job.status, job.failed = 'Invalid response from Wikipedia.', True
         self.dispatch(self.end, job, result)
 
     def end(self, job, result):
@@ -599,29 +599,29 @@ class ConsoleDownloads:
     def details(self, key, name):
         def work(job):
             if self.fill(job, [(key, name)]):
-                raise ValueError('Wikipedia has no page for this name. Choose one under “Wikipedia page”.')
-            return 'Details updated from Wikipedia.', None
+                raise ValueError('No Wikipedia page found.')
+            return 'Details updated.', None
         return self.start('details', name, work, key)
 
     def everything(self, consoles):
         """consoles: [(key, name)]. Pictures the player chose stay."""
         def work(job):
-            job.status = 'Reading about the consoles'
+            job.status = 'Downloading console details'
             missed = self.fill(job, consoles)
             return f'{len(consoles) - len(missed)} consoles updated' + (
                 ' · not found: ' + ', '.join(missed[:3]) if missed else '') + '.', None
-        return self.start('all', 'All consoles', work, total=len(consoles))
+        return self.start('all', 'All Consoles', work, total=len(consoles))
 
     def search_articles(self, key, text):
         def work(job):
             found = articles(text)
-            return ('Choose a page' if found else f'Wikipedia has nothing for “{text}”.'), found
+            return ('Wikipedia Page' if found else f'Wikipedia has nothing for “{text}”.'), found
         return self.start('articles', text, work, key)
 
     def search_pictures(self, key, name, text, folder):
         """Fills job-by-job: the list comes back first as file names in `folder`, each a small copy."""
         def work(job):
-            job.status = 'Looking for pictures'
+            job.status = 'Searching pictures'
             page = self.store.article(key, name)
             if not text and not self.store.get(key).get('files'):
                 if page in (known := lookup([page])):
@@ -645,12 +645,12 @@ class ConsoleDownloads:
                 ready.append(dict(item, path=str(path)))
                 job.status = f'{len(ready)} of {len(found)} pictures'
                 self.dispatch(self.changed, key, list(ready))
-            return (f'{len(ready)} pictures' if ready else 'No pictures found. Try other words.'), ready
+            return (f'{len(ready)} pictures' if ready else 'No pictures found.'), ready
         return self.start('pictures', name, work, key)
 
     def choose(self, key, found):
         def work(job):
-            job.status = 'Getting the picture'
+            job.status = 'Downloading picture'
             data = picture(found['url'])
             stopped(job.stop)
             self.store.use(key, found, data, mine=True)

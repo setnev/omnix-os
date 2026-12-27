@@ -62,6 +62,16 @@ MOVED = {
     'set.consoles.tiles for every console.use the original tiles': 'set.library.artwork metadata.restore original tiles',
     'choose.resolution and refresh rate': 'choose.resolution', 'choose.dim the screen': 'choose.dim',
     'choose.turn off the screen': 'choose.screen off', 'choose.put the console to sleep': 'choose.sleep',
+    'set.system.linux subsystem.all os settings': 'set.system.linux subsystem.kde system settings', 'choose.which page is it': 'choose.wikipedia page',
+    'enter.search the game catalog': 'enter.search catalog', 'enter.search the library': 'enter.search library',
+    'enter.name the collection': 'enter.collection name', 'enter.rename the collection': 'enter.collection name',
+    'enter.name this controller': 'enter.controller name', 'enter.name this theme': 'enter.theme name',
+    'enter.name of the new security level': 'enter.security level name', 'enter.name of the security level': 'enter.security level name',
+    'enter.description of the security level': 'enter.description', 'enter.name of the new profile': 'enter.profile name',
+    'enter.name of this profile': 'enter.profile name', 'enter.user name on the server': 'enter.user name',
+    'enter.password on the server': 'enter.password', 'enter.name of this drive': 'enter.name', 'enter.choose a pin': 'enter.new pin',
+    'enter.enter the new pin again': 'enter.confirm pin', 'enter.look for pictures': 'enter.search pictures',
+    'enter.find the wikipedia page': 'enter.find wikipedia page', 'enter.router address': 'enter.router',
     'choose.halo colour': 'choose.halo color', 'choose.chaser colour': 'choose.chaser color'}
 # Whole pages: (what the old name looked like, what stands there now). Tried in this order, each on what came before.
 PAGES = [(re.compile(old), new) for old, new in (
@@ -85,6 +95,8 @@ PAGES = [(re.compile(old), new) for old, new in (
     (r'^set\.security\.personalize$', 'set.security.button permissions.appearance'),
     (r'^set\.security\.(apps and power|quick menu|games|every page|controllers|storage|display|sound|network|bluetooth|performance|security|system)$',
      r'set.security.button permissions.\1'),
+    (r'^(set\.security\.button permissions)\.apps and power', r'\1.apps power'), (r'^(set\.security\.button permissions)\.every page', r'\1.all pages'),
+    (r'^set\.power\.apps and power\.', 'set.power.apps power.'),
     (r'^set\.controllers\.connect a controller\.', 'set.controllers.add controller.'),
     (r'^set\.performance\.(retro|modern|nextgen|custom)$', r'set.performance.edit profiles.\1'),
     (r'^(set\.performance\..* profile)\.fastest graphics speed$', r'\1.gpu maximum'),
@@ -110,7 +122,21 @@ PAGES = [(re.compile(old), new) for old, new in (
     (r'^(set\.consoles\..+)\.emulator and game folder$', r'\1.emulator'), (r'^(set\.consoles\..+)\.tile and details$', r'\1.tile details'),
     (r'^set\.consoles\.join in order\.save this order$', 'set.consoles.set player order.save order'),
     (r'^set\.consoles\.join in order\.', 'set.consoles.set player order.'), (r'^(set\.consoles\..+)\.join in order$', r'\1.set player order'),
-    (r'^(set\.consoles\.pictures .+)\.search for something else$', r'\1.search'))]
+    (r'^(set\.consoles\.pictures .+)\.search for something else$', r'\1.search'),
+    (r'^(set\.consoles\..+ emulator)\.start games$', r'\1.window mode'),
+    (r'^(set\.consoles\..+ emulator)\.left stick also works as dpad$', r'\1.left stick as dpad'),
+    (r'^set\.controllers\.add controller\.usb cable or wireless receiver$', 'set.controllers.add controller.usb or wireless receiver'),
+    (r'^set\.controllers\.pair a (ps5|switch) controller\.', r'set.controllers.pair \1 controller.'),
+    (r'^(set\.controllers\.pair switch controller)\.use it alone$', r'\1.use single joycon'),
+    (r'^(set\..+)\.set up this controller$', r'\1.controller settings'), (r'^(set\..+)\.stop pairing$', r'\1.cancel pairing'),
+    (r'^(set\..+)\.stop connecting$', r'\1.cancel connection'),
+    (r'^set\.controllers\.calibrate motion\.start again$', 'set.controllers.calibrate motion.start over'),
+    (r'^set\.controllers\.calibrate motion\.remove this calibration$', 'set.controllers.calibrate motion.remove calibration'),
+    (r'^set\.controllers\.sensitivity\.adjust the (left|right) curve$', r'set.controllers.sensitivity.\1 curve adjustment'),
+    (r'^set\.controllers\.sensitivity\.(left|right) stick full at$', r'set.controllers.sensitivity.\1 stick range'),
+    (r'^set\.controllers\.sensitivity\.(l2|r2) starts at$', r'set.controllers.sensitivity.\1 start'),
+    (r'^set\.controllers\.sensitivity\.(l2|r2) full at$', r'set.controllers.sensitivity.\1 end'),
+    (r'^set\.system\.linux subsystem\.all os settings$', 'set.system.linux subsystem.kde system settings'))]
 
 
 def now(ident):

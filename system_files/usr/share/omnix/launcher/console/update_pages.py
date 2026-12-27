@@ -23,6 +23,16 @@ MODULE_NAMES = ('Launcher', 'Library', 'Emulation', 'Controllers', 'Graphics & P
 PAGES = ('Updates', 'Update Preferences', 'Update Types', 'Installed Updates', 'Update Catalog')
 
 
+REASONS = {  # why there is no button, for the tooltip
+    'Part of the system image': 'Included in the system image.', 'The base of Omnix': 'Omnix is built on it.',
+    'A system image goes back in the boot menu': 'Choose the previous system in the boot menu.',
+    'It replaced files from before there were updates': 'Installed before version history began.'}
+
+
+def moment(at):
+    return time.strftime('%b %-d, %Y  %H:%M', time.localtime(at)) if at else ''
+
+
 def day(text):
     try:
         return time.strftime('%b %-d, %Y', time.strptime(text, '%Y-%m-%d'))
@@ -210,12 +220,12 @@ class UpdatePages:
         if {'omnix-check', 'omnix-install'} & self.sys.busy:
             return 'Checking…' if 'omnix-check' in self.sys.busy else 'Installing…', False
         if self.news_error:
-            return 'Could not check', False
+            return 'Failed', False
         if s and s['waiting']:
-            return count(len(s['waiting'])) + ' available', True
+            return f"{len(s['waiting'])} Available", True
         if not s or not s['looked']:
-            return 'Not checked yet', False
-        return 'Up to date · ' + time.strftime('%b %-d %H:%M', time.localtime(s['looked'])), False
+            return 'Not Checked', False
+        return 'Up to Date', False
 
     # ----- the pages -----
     def rows_updates(self):
@@ -227,26 +237,27 @@ class UpdatePages:
         else:
             rows = [row('Omnix', '', 'header')]
             if s['taken_back']:
-                rows.append(row('Last Update', 'Did not start · Rolled back', 'info'))
-            rows.append(row('Check for Updates', self.update_words()[0], act=self.look_for_updates, do='Check Now', detail=self.news_error, id='updates.check'))
+                rows.append(row('Last Update', 'Rolled Back', 'info', detail='It did not start.'))
+            rows.append(row('Check for Updates', self.update_words()[0], act=self.look_for_updates, do='Check', detail=self.news_error, id='updates.check',
+                            facts=[('Version', s['version']), ('Last Checked', moment(s['looked']))]))
             if s['waiting'] and not {'omnix-check', 'omnix-install'} & self.sys.busy:
-                rows.append(row('Install ' + count(len(s['waiting'])), 'No restart' if self.no_restart() else 'Restarts Omnix', act=self.install_omnix,
-                                do='Install', hold=MAJOR, id='updates.omnix'))
+                rows.append(row('Install ' + count(len(s['waiting'])), '' if self.no_restart() else 'Restart Required', act=self.install_omnix,
+                                do='Install', hold=MAJOR, id='updates.omnix', facts=[(f"Update {u['id']}", u['title']) for u in s['waiting'][:8]]))
             if s['staged']:
-                rows.append(row('System Image', 'Restart to finish', 'info'))
+                rows.append(row('System Image', 'Restart to Finish', 'info'))
             rows += [row('Update Preferences', s['auto'], act=lambda: self.open_sub('update_prefs')),
                      row('Installed Updates', str(len(s['installed'])), act=lambda: self.open_sub('installed')),
-                     row('Update Catalog', f"{n} available" if (n := sum(c['state'] == 'Available' for c in s['catalog'])) else '',
+                     row('Update Catalog', f"{n} Available" if (n := sum(c['state'] == 'Available' for c in s['catalog'])) else '',
                          act=lambda: self.open_sub('catalog'))]
-        rows += [row('Bazzite', '', 'header'), row('Installed Version', u['version'] or '…', 'info')]
+        rows += [row('Bazzite', '', 'header'), row('Version', u['version'] or '…', 'info')]
         if u['staged']:
-            rows.append(row('Ready to Install', f"{u['staged']} · Restart to finish", 'info'))
+            rows.append(row('Ready to Install', u['staged'], 'info'))
             rows.append(row('Restart', act=lambda: self.power('reboot'), do='Restart', hold=MAJOR, id='power.restart'))
         said = u['check'] or ('Checking…' if 'update-check' in self.sys.busy else '')
-        return rows + [row('Check for Updates', {'The system is up to date': 'Up to date'}.get(said, said.partition(': ')[0]), act=self.sys.check_updates,
+        return rows + [row('Check for Updates', {'The system is up to date': 'Up to Date', 'Update available': 'Available'}.get(said.partition(': ')[0], 'Failed' if said.startswith('Could not') else said), act=self.sys.check_updates,
                            do='Check', detail=said if said.startswith('Could not') else '', id='updates.bazzite'),
                        row('Update Linux Packages', 'Updating…' if u['running'] else '', act=self.install_updates, do='Update', hold=MAJOR,
-                           detail='Updates Bazzite, its apps and its drivers.', id='updates.install')]
+                           detail='Bazzite, its apps and its drivers.', id='updates.install')]
 
     def rows_update_prefs(self):
         s = self.news
@@ -260,28 +271,33 @@ class UpdatePages:
         look, auto = list(updates.LOOKS), list(updates.AUTO)
         rows = [row('Check Frequency', FREQUENCY[s['look']], 'cycle', adjust=lambda d: step(d, look, s['look'], updates.Updates().set_look), id='updates.look'),
                 row('Automatic Installation', s['auto'], 'cycle', adjust=lambda d: step(d, auto, s['auto'], updates.Updates().set_auto), hold=MAJOR,
-                    id='updates.auto', detail='Always: installs when the console is idle, and restarts Omnix if needed. Notify Only: you install. '
-                                              'Never: no notifications. Nothing is installed during a game.')]
+                    id='updates.auto', detail='Never during a game.',
+                    facts=[('Always', 'When the console is idle'), ('Notify Only', 'You choose when'), ('Never', 'No notifications')])]
         if s['auto'] == 'Notify Only':
-            rows.append(row('No-Restart Updates', '', 'toggle', on=s['by_itself'], act=lambda: self.set_by_itself(not s['by_itself']), hold=MAJOR,
-                            detail='Updates that need no restart install automatically.', id='updates.itself'))
+            rows.append(row('Live Updates', '', 'toggle', on=s['by_itself'], act=lambda: self.set_by_itself(not s['by_itself']), hold=MAJOR,
+                            detail='Installs updates that need no restart automatically.', id='updates.itself'))
         else:
-            rows.append(row('No-Restart Updates', 'Automatic' if s['auto'] == 'Always' else 'Off', 'info'))
+            rows.append(row('Live Updates', 'Automatic' if s['auto'] == 'Always' else 'Off', 'info'))
         if s['auto'] == 'Always':
             rows += self.time_rows('unused')
         on = sum(t['on'] for t in s['tracks'])
         return rows + [row('Update Types', f"{on} of {len(s['tracks'])}", act=lambda: self.open_sub('update_types')),
                        row('Preview Channel', '', 'toggle', on=s['preview'], act=lambda: self.set_preview(not s['preview']), hold=MAJOR, id='updates.preview',
-                           detail='Updates that are still being tested. They can break.')]
+                           detail='Early versions, still in testing.')]
 
     def rows_update_types(self):
         if self.news is None:
             return [row('Omnix', 'Reading…', 'info')]
-        return [row(t['title'], f"{t['waiting']} new" if t['waiting'] else '', 'toggle', on=t['on'], detail=t['about'],
+        return [row(t['title'], f"{t['waiting']} New" if t['waiting'] else '', 'toggle', on=t['on'], detail=t['about'],
                     act=lambda t=t: self.follow(t['name'], not t['on']), id='updates.track.' + t['name']) for t in self.news['tracks']]
 
     def card(self, u):
-        return {**row(u['title'], act=lambda: self.open_update(u['id'], u['title']), id='updates.card'), 'card': u}
+        return {**row(u['title'], act=lambda: self.open_update(u['id']), id='updates.card', facts=lambda: self.update_facts(u)), 'card': u}
+
+    def update_facts(self, u):
+        """The short version of the page, for the tooltip on a card."""
+        out = [(name, ' · '.join(u['words'][key][:3])) for key, name in reversed(updates.KINDS) if u['words'].get(key)]
+        return out + [('Restart', 'Not Required' if u['live'] else 'Required'), ('Published', day(u['date'])), ('Size', human_size(u['size']) if u['size'] else '')]
 
     def rows_installed(self):
         s = self.news
@@ -304,51 +320,54 @@ class UpdatePages:
             self.ui.feel('move')
         some = [u for u in s['catalog'] if fits[self.catalog_show](u)]
         return [row('Show', self.catalog_show, 'cycle', adjust=step, hold=NORMAL, id='updates.show')] + (
-            [self.card(u) for u in some] or [row('Up to date' if self.catalog_show == 'Compatible' and s['looked'] else 'None', '', 'info')])
+            [self.card(u) for u in some] or [row('Up to Date' if self.catalog_show == 'Compatible' and s['looked'] else 'None', '', 'info')])
 
     def one(self, number):
         s = self.news or {'installed': [], 'catalog': []}
         return next((u for u in [*s['installed'], *s['catalog']] if u['id'] == number), None)
 
-    def open_update(self, number, title):
+    def open_update(self, number):
         def rows():
             u = self.one(number)
             if not u:
-                return [row('No longer in the catalog', '', 'info')]
+                return [row('No Longer Available', '', 'info')]
             out, busy = [], 'omnix-install' in self.sys.busy
             if busy:
                 out.append(row('Working…', '', 'info'))
             elif u['state'] == 'Installed':
-                out.append(row('Roll Back', 'Not available · ' + u['stays'], 'info') if u.get('stays') else
+                out.append(row('Roll Back', 'Not Available', 'info', detail=REASONS.get(u['stays'], u['stays'] + '.')) if u.get('stays') else
                            row('Roll Back', act=lambda: self.ask_rollback(u), do='Roll Back', hold=MAJOR, id='updates.rollback',
-                               value=f"With {count(len(u['with']))}" if u.get('with') else ''))
+                               facts=[('Also Removes', self.named(u.get('with'))), ('Restart', 'Not Required' if self.live_with(u, 'with') else 'Required')]))
             elif u['state'] in ('Available', 'Rolled Back', 'Did Not Start'):
-                out.append(row('Install', ' · '.join(filter(None, (f"With {count(len(u['needs']))}" if u['needs'] else '', 'No restart' if self.live_with(u) else 'Restarts Omnix'))),
+                out.append(row('Install', '' if self.live_with(u) else 'Restart Required', facts=[('Requires', self.named(u['needs']))],
                                act=lambda: self.install_omnix(only=[number]), do='Install', hold=MAJOR, id='updates.one'))
             else:
-                out.append(row('Install', 'Not available · ' + u['state'], 'info'))
-            for key, name in updates.KINDS:
+                out.append(row('Install', 'Not Available', 'info', detail=REASONS.get(u['state'], u['state'] + '.')))
+            for key, name in reversed(updates.KINDS):
                 if u['words'].get(key):
-                    out += [row(name, '', 'header'), *({**row(line, '', 'info'), 'note': True} for line in u['words'][key])]
-            out += [row('Details', '', 'header'), row('Components', ' · '.join(u['modules']) if len(u['modules']) < 7 else 'All', 'info'), row('Type', u['kind'], 'info'),
-                    row('Published', day(u['date']), 'info')]
+                    out += [row(name, '', 'header'), *({**row(line.rstrip('.'), '', 'info'), 'note': True} for line in u['words'][key])]
+            out += [row('Details', '', 'header'), row('Type', u['kind'], 'info'), row('Published', day(u['date']), 'info')]
             if u['at']:
-                out.append(row('Installed', time.strftime('%b %-d, %Y  %H:%M', time.localtime(u['at'])), 'info'))
+                out.append(row('Installed', moment(u['at']), 'info'))
             if u['size']:
                 out.append(row('Size', human_size(u['size']), 'info'))
             if u['needs']:
-                out.append(row('Requires', 'Update ' + ', '.join(map(str, u['needs'])), 'info'))
+                out.append(row('Requires', self.named(u['needs'], 1), 'info'))
             return out
-        self.push(title, rows, paint='update', height=112)
+        self.push(f'Update {number}', rows, paint='update', height=112)
         self.stack[-1]['update'] = number
 
-    def live_with(self, u):
-        return bool(self.ui.handover.link.sock) and u['live'] and all((x := self.one(i)) and x['live'] for i in u['needs'])
+    def named(self, numbers, most=4):
+        """Updates by number and title; only their numbers where there are more."""
+        some = [self.one(i) or {'id': i, 'title': ''} for i in numbers or ()]
+        return ' · '.join(f"{u['id']} {u['title']}".strip() for u in some) if len(some) <= most else ', '.join(str(u['id']) for u in some)
+
+    def live_with(self, u, others='needs'):
+        return bool(self.ui.handover.link.sock) and u['live'] and all((x := self.one(i)) and x['live'] for i in u.get(others) or ())
 
     def ask_rollback(self, u):
-        others = [self.one(i) for i in u['with']]
-        self.pick(f"Roll back update {u['id']}?", [('Cancel', '', None), ('Roll Back', '', 'go')], None, lambda v: v and self.roll_back(u['id']), hold=('go',),
-                  detail='Also rolls back: ' + ', '.join(f"{o['title']} ({o['id']})" for o in others if o) if others else u['title'], id='updates.rollback')
+        self.pick(f"Roll Back Update {u['id']}?", [('Cancel', '', None), ('Roll Back', '', 'go')], None, lambda v: v and self.roll_back(u['id']), hold=('go',),
+                  detail='Also removes ' + self.named(u['with']) if u['with'] else u['title'], id='updates.rollback')
 
     def roll_back(self, number, replace=False):
         def job():
@@ -370,7 +389,7 @@ class UpdatePages:
         self.sys.work('omnix-install', job, done, doing='Rolling back…')
 
     def ask_replace(self, error, go):
-        self.pick('Replace modified files?', [('Cancel', '', None), ('Replace', '', 'go')], None, lambda v: v and go(), detail=str(error), hold=('go',), id='updates.replace')
+        self.pick('Replace Modified Files?', [('Cancel', '', None), ('Replace', '', 'go')], None, lambda v: v and go(), detail=str(error), hold=('go',), id='updates.replace')
 
     def no_restart(self):
         return bool(self.ui.handover.link.sock) and all(u['live'] for u in self.news['waiting'])

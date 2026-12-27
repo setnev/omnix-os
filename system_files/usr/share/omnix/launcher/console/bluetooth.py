@@ -49,28 +49,28 @@ def device(path, props, battery=None):
 
 
 def signal(rssi):
-    return '' if rssi is None else 'Strong signal' if rssi >= -60 else 'Good signal' if rssi >= -75 else 'Weak signal'
+    return '' if rssi is None else 'Strong' if rssi >= -60 else 'Good' if rssi >= -75 else 'Weak'
 
 
 def explain(error, step):
     """BlueZ's error in words that say what to do."""
     text = error.lower()
     if 'canceled' in text or 'cancelled' in text:
-        return 'The device stopped the pairing. Put it in pairing mode again.'
+        return 'Pairing stopped by the device. Restart its pairing mode.'
     if 'rejected' in text or 'authenticationfailed' in text:
-        return 'The device refused. Put it in pairing mode again; a device paired elsewhere may need that first.'
+        return 'Pairing refused. Restart the device’s pairing mode.'
     if 'notready' in text:
         return 'Bluetooth is off.'
     if 'doesnotexist' in text or 'unknownobject' in text or 'unknownmethod' in text:
-        return 'The device is out of reach or no longer in pairing mode.'
+        return 'Device out of range or not in pairing mode.'
     if 'timeout' in text or 'timed out' in text or 'noreply' in text:
-        return 'The device did not answer in time. Hold it closer and try again.'
+        return 'No response. Move the device closer.'
     if 'key-missing' in text or 'key missing' in text:
-        return 'The device has forgotten this console. Choose Pair again.'
+        return 'Pairing lost. Choose Pair Again.'
     if 'attemptfailed' in text or 'abort' in text or 'connection' in text or 'host is down' in text:
-        return 'No connection. ' + ('Turn the device on and hold it closer.' if step == 'connect' else
-                                    'Hold it closer, in pairing mode.')
-    return 'It did not work: ' + re.sub(r'^GDBus\.Error:[\w.]+: ', '', error)[:90]
+        return 'No connection. ' + ('Turn the device on and move it closer.' if step == 'connect' else
+                                    'Move the device closer, in pairing mode.')
+    return 'Failed: ' + re.sub(r'^GDBus\.Error:[\w.]+: ', '', error)[:90]
 
 
 class Bluetooth:
@@ -166,7 +166,7 @@ class Bluetooth:
         elif name == 'InterfacesRemoved':
             path, gone = args
             if path == self.adapter:
-                self.halt('The Bluetooth adapter was unplugged.')
+                self.halt('Bluetooth adapter disconnected.')
                 return self.load()
             if DEVICE not in gone and BATTERY not in gone:
                 return
@@ -208,7 +208,7 @@ class Bluetooth:
     def power(self, on):
         def done(_, error):
             if error:
-                self.say('Bluetooth could not be turned ' + ('on. ' if on else 'off. ') + explain(error, ''))
+                self.say('Bluetooth: ' + explain(error, ''))
             self.load()
         if not on:
             self.stop_search()
@@ -222,7 +222,7 @@ class Bluetooth:
         if self.until and time.monotonic() > self.until:
             self.stop_search()
         if job and job['step'] == 'find' and time.monotonic() > job['until']:
-            self.fail('Not found. Put the device in pairing mode and hold it close.')
+            self.fail('Not found. Restart the device’s pairing mode.')
         self.redraw()
         if not self.until and not self.working():
             self.clock = 0
@@ -256,7 +256,7 @@ class Bluetooth:
                 if self.working():
                     self.fail(explain(error, 'find'))
                 else:
-                    self.say('The search did not start. ' + explain(error, ''))
+                    self.say('Search failed. ' + explain(error, ''))
             elif not self.until:  # stopped before it had begun
                 self.call(self.adapter, ADAPTER, 'StopDiscovery')
         # Both kinds of Bluetooth, and every report: without duplicates a device that was heard once is not heard again.
@@ -353,7 +353,7 @@ class Bluetooth:
     def connect(self):
         job, d = self.job, self.get(self.job['mac'])
         if not d:
-            return self.fail('The device is gone. Try again.')
+            return self.fail('Device no longer available.')
         self.enter('connect')
 
         def done(_, error):
@@ -366,7 +366,7 @@ class Bluetooth:
             if job['tries'] < 3 and 'InProgress' in error:
                 return GLib.timeout_add(1500, lambda: job is self.job and self.connect() and False)
             if d['kind'] == 'Controller' and not re.search('key', error, re.I):
-                return self.fail(('It is paired. ' if job['pairing'] else '') + 'Turn the controller on: it connects by itself.')
+                return self.fail(('Paired. ' if job['pairing'] else '') + 'Turn the controller on to connect.')
             self.fail(explain(error, 'connect'))
         self.call(d['path'], DEVICE, 'Connect', None, done, 40)
 
@@ -428,7 +428,7 @@ class Bluetooth:
             if gone:
                 self.change(lambda: (self.objects.pop(d['path'], None), mac in self.found and self.found.remove(mac)))
             if not quiet or not gone:
-                self.say(f"Removed {d['name']}." if gone else f"{d['name']} could not be removed. " + explain(error, ''))
+                self.say(f"Removed {d['name']}." if gone else f"{d['name']} not removed. " + explain(error, ''))
         self.call(self.adapter, ADAPTER, 'RemoveDevice', GLib.Variant('(o)', (d['path'],)), done)
 
     # ----- BlueZ's questions while pairing -----

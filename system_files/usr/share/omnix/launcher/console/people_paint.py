@@ -1,4 +1,4 @@
-"""Drawing for user profiles: avatars, "Who's playing?", and the page for a button sequence."""
+"""Drawing for user profiles: avatars, "Select Profile", and the page for a button sequence."""
 import math
 
 import brand
@@ -119,7 +119,7 @@ def paint_signin(s, active=True):
     P.backdrop(s)
     crowd, state = sh.people, sh.signin or {'cursor': 0, 'first': False}
     brand.draw(s.c, brand.SYMBOL, 621, 66, 38, P.THEME.palette()['DARK'])
-    P.ctext(s, "Who's playing?", 640, 124, 34, True)
+    P.ctext(s, "Select Profile", 640, 124, 34, True)
     n = len(crowd.list)
     many = n > 6
     size, gap, per = (104, 176, 6) if many else (140, 196, 6)
@@ -141,7 +141,7 @@ def paint_signin(s, active=True):
         P.ctext(s, p['name'], cx, y + size + 18, 20, True, P.WHITE if on else P.MUTED)
         now = not state['first'] and p['id'] == crowd.current
         if now:
-            P.ctext(s, 'Current profile', cx, y + size + 46, 14, True, P.ACCENT)
+            P.ctext(s, 'Current Profile', cx, y + size + 46, 14, True, P.ACCENT)
         marks = [k for k, show in (('security', crowd.lock(p['id']).is_set), ('controllers', any(r['key'] in present for r in p['pads']))) if show]
         mx = cx - (len(marks) * 26 - 6) / 2
         for k, mark in enumerate(marks):
@@ -192,7 +192,7 @@ def paint_lock(s):
     p = PROFILES[ui.profile]
     live, s.live_hints = s.live_hints, False  # the buttons below must not light up with what is pressed
     x = 342
-    for name, label in (('more', 'Done'), ('view', 'Start over'), ('guide', 'Cancel')):  # every other button can be part of it
+    for name, label in (('more', 'Done'), ('view', 'Start Over'), ('guide', 'Cancel')):  # every other button can be part of it
         w = P.measure(s, label, 16, True) + 66
         s.box(x, 456, w, 42, 11, P.RAISED)
         P.key_glyphs(s, p[name], x + 14, 465)
@@ -207,4 +207,4 @@ def paint_person(s, person, x, y, w, h):
     s.box(x, y, w, h, 16, P.CARD)
     avatar(s, person, x + 22, y + (h - 86) / 2, 86)
     s.text(person['name'], x + 128, y + h / 2 - 31, w - 150, 26, True)
-    s.text('Administrator' if person['admin'] else 'Standard profile', x + 128, y + h / 2 + 6, w - 150, 16, col=P.MUTED)
+    s.text('Administrator' if person['admin'] else 'Standard', x + 128, y + h / 2 + 6, w - 150, 16, col=P.MUTED)

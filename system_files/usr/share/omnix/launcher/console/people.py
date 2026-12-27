@@ -33,7 +33,7 @@ OWN_CONSOLE = ('bindings', 'game_bindings')  # in consoles.json
 KEYS = (0, 1, 2, 3, 9, 10, 11, 12, 13, 14, 17, 18)
 SHORTEST, LONGEST = 6, 12
 RATINGS = ('E', 'E10+', 'T', 'M')  # the limits somebody can have, see parental.py
-SWITCH = {'ask': 'Ask to switch', 'auto': 'Switch right away', 'off': 'Do nothing'}
+SWITCH = {'ask': 'Ask', 'auto': 'Switch', 'off': 'Ignore'}
 
 
 def read(path):

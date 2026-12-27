@@ -66,8 +66,8 @@ PAGES = {'home', 'library', 'details', 'quick', 'sysset', 'textentry', 'pick', '
          'saves', 'color', 'timeedit', 'finder', 'signin', 'lock', 'favorites', 'collections', 'consoles', 'guide'}
 TABS = [('home', 'Home'), ('favorites', 'Favorites'), ('consoles', 'Consoles'), ('collections', 'Collections'), ('library', 'Library')]
 # The collections that fill themselves
-BUILT_IN = (('favorites', 'Favorites'), ('played', 'Recently Played'), ('most', 'Most played'), ('added', 'Recently added'),
-            ('local', OFFLINE), ('unplayed', 'Never played'))
+BUILT_IN = (('favorites', 'Favorites'), ('played', 'Recently Played'), ('most', 'Most Played'), ('added', 'Recently Added'),
+            ('local', OFFLINE), ('unplayed', 'Never Played'))
 TOP_ICONS = ['search', 'activity', 'sysset', 'people']
 CONSOLE_COLS = 6
 APPS = ('home', 'library', 'favorites', 'activity', 'steam', 'desktop', 'sysset')  # the Apps menu's icons, in their first order
@@ -143,7 +143,7 @@ class Shell(SoundPages, DisplayPages, NetworkPages, ControllerPages, ConsolePage
         # settings
         self.last_in = {}
         self.cat = 0
-        self.tip = ''  # the help that is open on a settings page
+        self.tip = None  # the Advanced Tooltip that is open: (page, row)
         self.big_at = 0             # the large button last used (Power)
         self.set_row = 0
         self.set_focus = 'cats'
@@ -287,15 +287,15 @@ class Shell(SoundPages, DisplayPages, NetworkPages, ControllerPages, ConsolePage
         if self.ui.storage.local(title_id(system, game)):  # a copy plays without the share
             return 'offline', OFFLINE
         if 'steam' in game.get('spec', {}):
-            return 'steam', 'Steam library'
+            return 'steam', 'Steam'
         known = self.ui.known_games
         if game.get('missing') or known and (system, game.get('path')) not in known:  # or it went while its page was open
-            return 'missing', 'Game file not found'
+            return 'missing', 'File Not Found'
         if game.get('offline'):
             return 'gone', GONE
         if game.get('external'):
             return 'share', NEEDS
-        return ('offline', OFFLINE) if own_game(game) else ('checking', 'Looking for its files')
+        return ('offline', OFFLINE) if own_game(game) else ('checking', 'Checking…')
 
     def game_facts(self, system, game):
         ui = self.ui
@@ -318,16 +318,16 @@ class Shell(SoundPages, DisplayPages, NetworkPages, ControllerPages, ConsolePage
             return {'install': 'Installing…', 'cache': 'Installing…', 'remove': 'Uninstalling…'}.get(job.action, 'Preparing…')
         state = self.availability(system, game)[0]
         if state == 'gone':  # pressing it looks for the share at once
-            return 'Checking…' if ui.drives_told else 'Retry connection'
+            return 'Checking…' if ui.drives_told else 'Retry Connection'
         if ui.is_remote(system, game) and not ui.just_back(system, game):
             return MODES['install'][0]
         if state == 'missing':
-            return 'Not available'
+            return 'Not Available'
         if ui.just_back(system, game):  # until it takes a new press
             return 'Connected'
         last = ui.transfers.jobs.get(key)
         if last and last.error:
-            return 'Try again'
+            return 'Try Again'
         return 'Play'
 
     def clock(self, fmt=None):
@@ -501,7 +501,7 @@ class Shell(SoundPages, DisplayPages, NetworkPages, ControllerPages, ConsolePage
             self.query.text = text
             self.lib_cache = self.lib_keep = None
             self.lib_cursor = 0
-        self.keyboard('Search the library', start, on_change=change, hint='Type a name, genre or year',
+        self.keyboard('Search Library', start, on_change=change, hint='Name, genre or year',
                       words=self.words('games'))
 
     def words(self, source, names=None):
@@ -529,7 +529,7 @@ class Shell(SoundPages, DisplayPages, NetworkPages, ControllerPages, ConsolePage
         self.ui.area.queue_draw()
 
     def pick(self, title, options, current, done, detail='', hold=(), secs=None, id=None, sound=None):
-        """options: [(label, detail, value)]; done(value) is called with the choice. secs: the security level of choosing
+        """options: [(label, state, value, tooltip)], the last one may be left out; done(value) is called with the choice. secs: the security level of choosing
         (in Settings and the Quick Menu a choice changes a setting). Values in `hold` are MAJOR. id: for titles that vary. sound(value): what is heard when the focus gets there."""
         parent = self.ui.overlay if self.ui.overlay != 'pick' else self.pick_parent
         if secs is None:
@@ -594,7 +594,7 @@ class Shell(SoundPages, DisplayPages, NetworkPages, ControllerPages, ConsolePage
         if page in ('home', 'library', 'favorites'):
             return BUTTONS['game.play' if page == 'favorites' else 'game.open']
         if page in ('color', 'timeedit'):
-            return ('choose.' + page, {'color': 'Keep a color', 'timeedit': 'Set the date and time'}[page], CHANGE)
+            return ('choose.' + page, {'color': 'Keep Color', 'timeedit': 'Set Date & Time'}[page], CHANGE)
         return self.focused_button() or BUTTONS['press.select']
 
     def focused_button(self):
@@ -649,7 +649,7 @@ class Shell(SoundPages, DisplayPages, NetworkPages, ControllerPages, ConsolePage
 
     def pick_button(self, i):
         p = self.picker
-        label, _, value = p['options'][i]
+        label, _, value = p['options'][i][:3]
         if value in p['hold'] or isinstance(p['secs'], dict) and value in p['secs']:
             return f"{p['id']}.{value}", f"{p['title'].split(' · ')[0]}: {label}", MAJOR if value in p['hold'] else p['secs'][value]
         return p['id'], 'Choose: ' + p['title'].split(' · ')[0], NORMAL if isinstance(p['secs'], dict) else p['secs']
@@ -856,19 +856,19 @@ class Shell(SoundPages, DisplayPages, NetworkPages, ControllerPages, ConsolePage
                 for k, v in query.items():
                     setattr(q, k, v)
                 return library(self.catalog, ui.groups, q, ui.favorites, ui.favorites.history, self.is_local, ui.console_name, members)
-            count = lambda n: f'{n:,} game' + ('' if n == 1 else 's')
+            count = lambda n: f'{n:,} Game' + ('' if n == 1 else 's')
             favorites = [x for x in ui.favorite_items() if not x[1].get('missing')]
             played, local, new = many({'show': 'played', 'sort': 'recent'}), many({'show': 'local'}), many({'show': 'unplayed'})
             most = many({'show': 'played', 'sort': 'most'})
-            found = {'favorites': (count(len(favorites)), favorites), 'played': (count(len(played)), played), 'most': ('By how often', most),
-                     'added': ('Newest first', games('Recently added')), 'local': (count(len(local)), local),
+            found = {'favorites': (count(len(favorites)), favorites), 'played': (count(len(played)), played), 'most': (count(len(most)), most),
+                     'added': ('', games('Recently added')), 'local': (count(len(local)), local),
                      'unplayed': (count(len(new)), new)}
             self.coll_cache = []
             for c in ui.collections.items:
                 mine = many({'collection': c['id']}, ui.collections.keys(c['id']))
                 self.coll_cache.append((c['id'], c['name'], count(len(mine)), mine))
             self.coll_cache += [(name, title, *found[name]) for name, title in BUILT_IN]
-            self.coll_cache.append(('new', 'New collection', 'Choose its games yourself', []))
+            self.coll_cache.append(('new', 'New Collection', '', []))
         return self.coll_cache
 
     def collections_action(self, action):
@@ -912,7 +912,7 @@ class Shell(SoundPages, DisplayPages, NetworkPages, ControllerPages, ConsolePage
         ui = self.ui
         mine = [k for k in ui.console_keys() if ui.groups.get(k, {}).get('games')]
         rest = [k for k in ui.console_keys() if k not in mine]
-        return [(title, keys) for title, keys in (('Your consoles', mine), ('No games yet' if mine else 'Consoles', rest)) if keys]
+        return [(title, keys) for title, keys in (('Your Consoles', mine), ('No Games' if mine else 'Consoles', rest)) if keys]
 
     def console_rows(self):
         return [keys[i:i + CONSOLE_COLS] for _, keys in self.console_sections() for i in range(0, len(keys), CONSOLE_COLS)]
@@ -1076,7 +1076,7 @@ class Shell(SoundPages, DisplayPages, NetworkPages, ControllerPages, ConsolePage
         buttons += [('favorite', 'Unfavorite' if fav else 'Favorite'),
                    ('properties', 'Options')]
         if system in PLATFORMS and not game.get('spec'):
-            buttons.append(('info', 'Game info'))
+            buttons.append(('info', 'Game Info'))
         self.detail_button = self.same_choice('details', title_id(system, game), [b[0] for b in buttons], self.detail_button)
         return buttons
 
@@ -1111,7 +1111,7 @@ class Shell(SoundPages, DisplayPages, NetworkPages, ControllerPages, ConsolePage
                 self.ways_at = 0
             elif name == 'favorite':
                 added = ui.favorites.toggle(system, game)
-                ui.message(game['name'] + (' added to favorites.' if added else ' removed from favorites.'), 3)
+                ui.message(game['name'] + (' added to Favorites.' if added else ' removed from Favorites.'), 3)
                 self.home_cache = None
             elif name == 'properties':
                 ui.open_properties(system, game, parent='details')
@@ -1252,20 +1252,20 @@ class Shell(SoundPages, DisplayPages, NetworkPages, ControllerPages, ConsolePage
         menu = lambda name: lambda: ui.menu(name)
         for name, caption, icon, go, words in (
                 ('Home', 'Page', 'home', lambda: self.go('home'), ''),
-                ('Library', 'All games', 'library', self.top_library, 'games'),
+                ('Library', 'All Games', 'library', self.top_library, 'games'),
                 ('Collections', 'Page', 'library', menu('collections'), 'groups lists recently played added installed'),
                 ('Favorites', 'Page', 'favorites', menu('favorites'), 'starred'),
                 ('Consoles', 'Page', 'consoles', menu('consoles'), 'systems'),
                 ('Downloads', 'Page', 'activity', menu('activity'), 'transfers'),
                 ('Installed Games', 'Page', 'local-disk', menu('local-disk'), 'storage local disk copies cached uninstall'),
-                ('Save data', 'Page', 'saves', lambda: self.go('saves'), 'saves backup restore'),
+                ('Save Data', 'Page', 'saves', lambda: self.go('saves'), 'saves backup restore'),
                 ('Artwork & Metadata', 'Page', 'game-cards', menu('game-cards'), 'artwork covers info'),
-                ('Control Center', 'All settings', 'sysset', menu('sysset'), 'settings preferences options control panel'),
+                ('Control Center', 'Page', 'sysset', menu('sysset'), 'settings preferences options control panel'),
                 ('Quick Menu', 'Panel', 'quick', self.open_quick, 'quick access volume overlay'),
-                ('Switch user', 'Who is playing', 'people', self.open_signin, 'profile sign in out change person'),
+                ('Switch User', 'Profile', 'people', self.open_signin, 'profile sign in out change person'),
                 ('Steam', 'Big Picture', 'steam', ui.steam, 'store valve'),
                 ('Desktop', 'KDE desktop mode', 'desktop', ui.desktop, 'plasma'),
-                ('Power', 'Sleep, restart or shut down', 'power', menu('power'), 'off reboot')):
+                ('Power', 'Menu', 'power', menu('power'), 'off reboot')):
             out.append(item('place', name, caption, go, icon, words))
         out[next(i for i, it in enumerate(out) if it['name'] == 'Desktop')]['button'] = BUTTONS['power.desktop']
         for i, (key, label) in enumerate(CATEGORIES):
@@ -1288,7 +1288,7 @@ class Shell(SoundPages, DisplayPages, NetworkPages, ControllerPages, ConsolePage
                                     ' '.join((words if not title else '', find.KEYWORDS.get(page, '')))))
         for key, (name, detail, _) in ui.os_controls.panels():
             it = item('setting', name, detail, lambda key=key: self.open_panel(key), 'desktop', 'kde desktop tools panel')
-            it['button'] = ('desktop.tool', 'Open a desktop tool', MAJOR)
+            it['button'] = ('desktop.tool', 'Open Desktop Tool', MAJOR)
             out.append(it)
         consoles = self.category('consoles')
         pads = next(i for i, c in enumerate(CATEGORIES) if c[0] == 'controllers')
@@ -1304,7 +1304,7 @@ class Shell(SoundPages, DisplayPages, NetworkPages, ControllerPages, ConsolePage
                             + (' check for updates usb' if name == 'Controller Firmware' else '')))
         for key in self.controller_systems():
             name = ui.console_name(key)
-            out.append(item('setting', name + ' settings', 'Players, buttons and emulator',
+            out.append(item('setting', name + ' settings', 'Console Settings',
                             lambda key=key: self.go_setting(consoles, None, lambda: self.open_console(key)), 'consoles',
                             key + ' controller mapping rom folder'))
         for key in ui.keys or ui.groups:
@@ -1366,8 +1366,8 @@ class Shell(SoundPages, DisplayPages, NetworkPages, ControllerPages, ConsolePage
         if 'players' not in self.finder:  # only game cards know the number of players
             self.finder['players'] = any(game.get('players') for _, game in self.catalog.by_key.values())
         if self.finder['players']:
-            tiles.append(('players', 'Players', f'{q.players} or more' if q.players else 'Any'))
-        return tiles + [('clear', 'Clear filters', '')]
+            tiles.append(('players', 'Players', f'{q.players} or More' if q.players else 'Any'))
+        return tiles + [('clear', 'Clear Filters', '')]
 
     def finder_kind(self, kind):
         f = self.finder
@@ -1403,7 +1403,7 @@ class Shell(SoundPages, DisplayPages, NetworkPages, ControllerPages, ConsolePage
                             k) for k, label in SHOW.items() if k != 'hidden']
             elif key == 'players':
                 options = [('Any', f'{total:,}', None)] + [
-                    (f'{n} or more', f'{count(lambda it: find.players(it["game"]) >= n):,}', n) for n in (2, 3, 4)]
+                    (f'{n} or More', f'{count(lambda it: find.players(it["game"]) >= n):,}', n) for n in (2, 3, 4)]
             else:
                 value = {'console': lambda it: it['system'], 'genre': lambda it: find.genre(it['game']),
                          'decade': lambda it: find.year(it['game']) // 10 * 10}[key]
@@ -1593,19 +1593,19 @@ class Shell(SoundPages, DisplayPages, NetworkPages, ControllerPages, ConsolePage
             if s.network['wifi_device']:
                 s.toggle_wifi()
             else:
-                ui.message('This console has no Wi-Fi adapter.', 3)
+                ui.message('No Wi-Fi adapter.', 3)
         elif name == 'bluetooth':
             if s.bluetooth['present']:
                 s.toggle_bluetooth()
             else:
-                ui.message('This console has no Bluetooth adapter.', 3)
+                ui.message('No Bluetooth adapter.', 3)
         elif name == 'mute':
             s.toggle_mute()
         elif name == 'overlay':
             s.set_perf('overlay', (s.prefs.get('overlay', 0) + 1) % len(OVERLAY))
         elif name == 'output':
             a = s.audio
-            self.pick('Sound output', [(x['label'], '', x['name']) for x in a['sinks']], a['default'], s.set_sink)
+            self.pick('Sound Output', [(x['label'], '', x['name']) for x in a['sinks']], a['default'], s.set_sink)
 
     def quick_adjust_value(self, name, d):
         s = self.sys
@@ -1769,18 +1769,18 @@ class Shell(SoundPages, DisplayPages, NetworkPages, ControllerPages, ConsolePage
         partner = next(iter(c.partners(pad.path)), None) if kind in ('left', 'right') and not singles else None
         options = []
         if partner:
-            options.append(('Put both Joy-Cons together', 'One controller with every button', 'join'))
+            options.append(('Combine Joy-Cons', '', 'join'))
         if wrong and singles and kind == 'pair':
-            options.append(('Use the Joy-Cons apart', 'One for each player', 'split'))
+            options.append(('Separate Joy-Cons', '', 'split'))
         if automatic and fitting:
-            options.append((f'Play with {fitting[0].name}', 'It becomes Player 1', 'other'))
+            options.append((f'Play with {fitting[0].name}', '', 'other'))
         elif not automatic:
             if first != 1:
                 options.append((f'Play without {pad.name}', '', 'other'))
-            options.append(('Choose the players', '', 'players'))
-        home = ('Go back', '', 'back')
-        options = (options or [home]) + [('Check again', 'After you have connected another controller', 'again')] + (
-            [('Start anyway', 'The game may not accept it' if wrong else 'What is missing cannot be pressed', 'run')] if rule == 'ask' else []) + ([home] if options else [])
+            options.append(('Set Players', '', 'players'))
+        home = ('Go Back', '', 'back')
+        options = (options or [home]) + [('Check Again', '', 'again')] + (
+            [('Start Anyway', '', 'run', 'The game may not accept this controller.' if wrong else 'Missing buttons cannot be pressed.')] if rule == 'ask' else []) + ([home] if options else [])
 
         def answer(value):
             if value == 'join':
@@ -1797,10 +1797,10 @@ class Shell(SoundPages, DisplayPages, NetworkPages, ControllerPages, ConsolePage
                 go({'other': unfit, 'run': ()}.get(value))
         if ui.overlay not in BASE_PAGES:
             ui.overlay = self.page
-        self.pick(f'{pad.name} does not fit this game' if wrong else f'{pad.name} has too few buttons', id='controller for a game', options=options,
-                  current=None, done=answer, detail=('This game is played with one Joy-Con for each player.' if singles else
-                  'This game cannot be played with this kind of controller.' if wrong else
-                  f'{console} games also need {fits.words(less)}.') + (f' It is set as Player {first}.' if not automatic else ''))
+        self.pick(f'{pad.name}: Not Supported' if wrong else f'{pad.name}: Missing Buttons', id='controller for a game', options=options,
+                  current=None, done=answer, detail=('This game uses one Joy-Con per player.' if singles else
+                  'This game needs another kind of controller.' if wrong else
+                  f'{console} games also use {fits.words(less)}.') + (f' Assigned to Player {first}.' if not automatic else ''))
         return None
 
     def memory_gate(self, system, game, key, go):
@@ -1814,12 +1814,12 @@ class Shell(SoundPages, DisplayPages, NetworkPages, ControllerPages, ConsolePage
         graphics = memory.graphics() or 0
         if ui.overlay not in BASE_PAGES:
             ui.overlay = self.page
-        self.pick('Not enough memory for this game', id='memory for a game', options=[
-            ('Go back', '', 'back'), ('Start anyway', 'It may close by itself', 'run') if rule == 'ask' else
-            ('Check again', 'After you have closed something else', 'again')], current=None,
+        self.pick('Low Memory', id='memory for a game', options=[
+            ('Go Back', '', 'back'), ('Start Anyway', '', 'run', 'The game may close while it runs.') if rule == 'ask' else
+            ('Check Again', '', 'again')], current=None,
             done=lambda v: go(v == 'run') if v != 'back' else None,
-            detail=f'It needs about {gb(need)} of free memory, and {gb(free)} is free.' + (
-                f' {gb(graphics)} is set aside for graphics in the BIOS. 512 MB there leaves the most for games.' if graphics > 1 else ' You can change this rule under Performance.' if rule == 'stop' else ''))
+            detail=f'Needs {gb(need)} · {gb(free)} free.' + (
+                f' {gb(graphics)} is reserved for graphics in the BIOS; 512 MB is recommended.' if graphics > 1 else '' if rule == 'stop' else ''))
         return True
 
     def profile_gate(self, system, game, go):
@@ -1843,23 +1843,23 @@ class Shell(SoundPages, DisplayPages, NetworkPages, ControllerPages, ConsolePage
         if ui.overlay not in BASE_PAGES:
             ui.overlay = self.page
         console = ui.console_name(system)
-        self.pick(f'This game fits the {name} profile', id='profile for a game', options=[
-            (f'Change to {name} and play', '', 'change'), ('Run anyway', f'Stay on {now}', 'run'),
-            ('Always change by itself', 'Do not ask again', 'auto')], current=None, done=answer, secs={'change': CHANGE, 'auto': CHANGE},
-            detail=f'{now} may be too slow for {console}.' if p.too_slow(need) else
-            f'{now} uses more power than {console} needs.')
+        self.pick(f'{name} Profile Recommended', id='profile for a game', options=[
+            (f'Switch to {name}', '', 'change'), ('Play Anyway', '', 'run'),
+            ('Always Switch', '', 'auto', 'Switches without asking from now on.')], current=None, done=answer, secs={'change': CHANGE, 'auto': CHANGE},
+            detail=f'{console} games need more power than {now} provides.' if p.too_slow(need) else
+            f'{console} games need less power than {now} provides.')
         return True
 
 
-    UNITS_LOST = '24 of 40 graphics units run until its driver is built.'
+    UNITS_LOST = '24 of 40 graphics units will be active until the driver is rebuilt.'
 
     def power(self, what, sure=False):
         """Sleep, restart or shut down; first a warning when the start after it costs graphics units."""
         ui = self.ui
         if what != 'suspend' and ui.running and not sure:
-            word = 'Restart' if what == 'reboot' else 'Shut down'
-            return self.pick(f"{ui.running['game']['name']} is still open", [('Cancel', '', None), (word + ' anyway', '', what)], '',
-                             lambda v: v and self.power(v, True), detail='Progress that the game has not saved is lost', secs='normal',
+            word = 'Restart' if what == 'reboot' else 'Shut Down'
+            return self.pick(f"{ui.running['game']['name']} Is Still Running", [('Cancel', '', None), (word + ' Anyway', '', what)], '',
+                             lambda v: v and self.power(v, True), detail='Unsaved progress will be lost.', secs='normal',
                              id='power with a game')
         if what == 'suspend' or not units.wanted():
             return ui.power_now(what)
@@ -1873,8 +1873,8 @@ class Shell(SoundPages, DisplayPages, NetworkPages, ControllerPages, ConsolePage
             u = self.sys.update['units']
             if not (u and u['lost']):
                 return ui.power_now(what)
-            self.pick(f"The next start uses Linux {units.short(u['next'])}", [('Cancel', '', None), (
-                'Restart anyway' if what == 'reboot' else 'Shut down anyway', '', what)], '', lambda v: v and ui.power_now(v),
+            self.pick(f"Next Start: Linux {units.short(u['next'])}", [('Cancel', '', None), (
+                'Restart Anyway' if what == 'reboot' else 'Shut Down Anyway', '', what)], '', lambda v: v and ui.power_now(v),
                 detail=self.UNITS_LOST, secs='normal', id='units lost')
         self.sys.load_updates(go)
         GLib.timeout_add_seconds(4, lambda: go() and False)  # never wait longer than this for rpm-ostree
@@ -1888,18 +1888,43 @@ class Shell(SoundPages, DisplayPages, NetworkPages, ControllerPages, ConsolePage
         """Do LB and RB go to another section here? Not where a page listens to those buttons itself."""
         return not (self.mini or self.set_adjust or any(page['live'] for page in self.stack))
 
-    def help_words(self):
-        r = self.focused_row() if self.set_focus == 'rows' and not self.overview else None
-        return r['detail'] if r else ''
+    SHEETS = ('properties', 'launch-mode', 'card-details', 'edit-meta', 'card-matches')
+
+    def tooltip(self):
+        """What the Advanced Tooltip says about what has the focus: (title, state, text, facts); None where there is nothing to add."""
+        page, ui = self.ui.overlay, self.ui
+        if page == 'pick':
+            o = self.picker['options'][self.picker['cursor']] if self.picker['options'] else ()
+            return (o[0], '', o[3], ()) if len(o) > 3 and o[3] else None
+        if page in self.SHEETS:
+            rows = ui.sheet_rows()
+            r = rows[min(ui.cursor, len(rows) - 1)] if rows else None
+        else:
+            r = self.focused_row() if page == 'sysset' and self.set_focus == 'rows' and not self.overview else None
+        if not r or r['kind'] == 'header' or not (r['detail'] or r['facts']):
+            return None
+        state = ('On' if r['on'] else 'Off') if r['kind'] == 'toggle' else r['value']
+        return r['label'], state, r['detail'], [f for f in (r['facts']() if callable(r['facts']) else r['facts']) if f[1]]
+
+    def tip_open(self):
+        """The tooltip that is open. It belongs to one row and closes as soon as something else has the focus."""
+        if self.tip and (t := self.tooltip()) and self.tip == (self.ui.overlay, t[0]):
+            return t
+        self.tip = None
+
+    def tip_action(self, action):
+        """Y opens and closes it, A and B close it. True when that was all the button did."""
+        if self.tip_open():
+            self.tip = None
+            return action in ('consoles', 'back', 'play')
+        if action == 'consoles' and not self.set_adjust and (t := self.tooltip()):
+            self.tip = (self.ui.overlay, t[0])
+            return True
+        return False
 
     def settings_action(self, action):
         self.seek = None
-        if self.tip:
-            self.tip = ''
-            if action in ('consoles', 'back', 'play'):
-                return
-        elif action == 'consoles':
-            self.tip = '' if self.set_adjust else self.help_words()
+        if self.tip_action(action):
             return
         if action in ('previous', 'next') and self.sections():
             return self.step_group(1 if action == 'next' else -1)
@@ -2057,7 +2082,7 @@ class Shell(SoundPages, DisplayPages, NetworkPages, ControllerPages, ConsolePage
         ui = self.ui
         rows = self.save_rows()
         if action == 'back':
-            self.go_setting(self.category('storage'), 'Save data')
+            self.go_setting(self.category('storage'), 'Save Data')
             return
         if action == 'up' and self.saves_cursor == 0:
             self.focus_top('saves')
@@ -2078,13 +2103,13 @@ class Shell(SoundPages, DisplayPages, NetworkPages, ControllerPages, ConsolePage
 
     def save_menu(self, save):
         count = len(save_data.backups(save))
-        options = [('Back up now', 'Keep a copy in the Saves folder', 'backup')]
+        options = [('Back Up', '', 'backup')]
         if count:
-            options.append(('Restore a backup', f'{count} backup' + ('' if count == 1 else 's'), 'restore'))
-        options.append(('Delete this save', 'A backup is kept first', 'delete'))
+            options.append(('Restore Backup', str(count), 'restore'))
+        options.append(('Delete Save', '', 'delete', 'A backup is kept.'))
         shown = self.save_rows()
         if len(shown) > 1:
-            options.append(('Back up all shown', f'{len(shown)} saves', 'all'))
+            options.append(('Back Up All', str(len(shown)), 'all'))
         self.pick(save['name'], options, None, lambda v: self.save_choice(save, v),
                   id='save', detail=f"{save['console']} · {save['emulator']} · {human_size(save['size'])}")
 
@@ -2096,19 +2121,19 @@ class Shell(SoundPages, DisplayPages, NetworkPages, ControllerPages, ConsolePage
             self.save_job(lambda: save_data.back_up(save), f'Backed up {save["name"]}.')
         elif choice == 'restore':
             files = save_data.backups(save)
-            self.pick('Restore which backup?', [(f.name.removesuffix('.tar.gz'), human_size(f.stat().st_size), str(f))
-                                                for f in files], None,
-                      lambda path: self.pick('Replace the current save?',
-                                             [('Keep the current save', '', 'no'),
-                                              ('Restore this backup', 'The current save is backed up first', 'yes')],
-                                             None, lambda v: v == 'yes' and self.save_job(
+            self.pick('Restore Backup', id='restore which backup', options=[(f.name.removesuffix('.tar.gz'), human_size(f.stat().st_size), str(f))
+                                                for f in files], current=None,
+                      done=lambda path: self.pick('Replace Current Save?', id='replace the current save', options=
+                                             [('Cancel', '', 'no'),
+                                              ('Replace', '', 'yes', 'The current save is backed up first.')],
+                                             current=None, done=lambda v: v == 'yes' and self.save_job(
                                                  lambda: save_data.restore(save, path), f'Restored {save["name"]}.',
                                                  rescan=True), hold={'yes'}))
         elif choice == 'delete':
-            self.pick(f'Delete {save["name"]}?', [('Keep it', '', 'no'),
-                                                  ('Delete', 'A backup is kept in the Saves folder', 'yes')], None,
+            self.pick(f'Delete {save["name"]}?', [('Cancel', '', 'no'),
+                                                  ('Delete', '', 'yes')], None,
                       lambda v: v == 'yes' and self.save_job(lambda: save_data.delete(save),
-                                                             f'Deleted {save["name"]}. A backup was kept.',
+                                                             f'Deleted {save["name"]}. Backup kept.',
                                                              rescan=True), hold={'yes'}, id='delete save')
 
     def save_job(self, job, done_text, rescan=False):
@@ -2131,13 +2156,13 @@ class Shell(SoundPages, DisplayPages, NetworkPages, ControllerPages, ConsolePage
     def back_up_all(self, rows=None):
         rows = list(rows if rows is not None else (self.saves or []))
         if not rows:
-            self.ui.message('No saves found yet.', 3)
+            self.ui.message('No saves found.', 3)
             return
 
         def job():
             for s in rows:
                 save_data.back_up(s)
-        self.save_job(job, f'Backed up {len(rows)} save' + ('' if len(rows) == 1 else 's') + ' to the Saves folder.')
+        self.save_job(job, f'Backed up {len(rows)} save' + ('' if len(rows) == 1 else 's') + '.')
 
 
     def open_color(self, key, label):
@@ -2175,15 +2200,15 @@ class Shell(SoundPages, DisplayPages, NetworkPages, ControllerPages, ConsolePage
         zones = self.sys.zones()
         regions = sorted({z.split('/')[0] for z in zones if '/' in z}) + ['UTC']
         current = self.sys.time.get('zone', '')
-        self.pick('Time zone · region', [(r, '', r) for r in regions], current.split('/')[0],
-                  lambda region: self.pick_zone(region, zones), secs=0)
+        self.pick('Region', id='time zone', options=[(r, '', r) for r in regions], current=current.split('/')[0],
+                  done=lambda region: self.pick_zone(region, zones), secs=0)
 
     def pick_zone(self, region, zones):
         if region == 'UTC':
             self.sys.set_timezone('UTC')
             return
         cities = [z for z in zones if z.startswith(region + '/')]
-        self.pick('Time zone · ' + region, [(z.split('/', 1)[1].replace('_', ' '), '', z) for z in cities],
+        self.pick('Time Zone · ' + region, [(z.split('/', 1)[1].replace('_', ' '), '', z) for z in cities],
                   self.sys.time.get('zone'), self.sys.set_timezone)
 
     def open_timeedit(self):
@@ -2215,16 +2240,18 @@ class Shell(SoundPages, DisplayPages, NetworkPages, ControllerPages, ConsolePage
         run = ui.running
         if not run or run['closing']:
             return
-        label = {'restart': 'Restart game', 'close': 'Close game'}[name]
+        label = {'restart': 'Restart Game', 'close': 'Close Game'}[name]
 
         def done(choice):
             if choice and ui.running is run:  # not a game that came up meanwhile
                 (ui.restart_game if name == 'restart' else ui.close_game)()
         self.pick(f"{label[:-5]} {run['game'].get('name', 'the game')}?", [('Cancel', '', False), (label, '', True)], False, done,
-                  'Progress you have not saved is lost.', secs=NORMAL, id='end.' + name)
+                  'Unsaved progress will be lost.', secs=NORMAL, id='end.' + name)
         self.picker['current'] = None  # no check mark: nothing is set here
 
     def pick_action(self, action):
+        if self.tip_action(action):
+            return
         p = self.picker
         n = len(p['options'])
         if action in ('up', 'down', 'pageup', 'pagedown'):

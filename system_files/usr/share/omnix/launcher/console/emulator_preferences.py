@@ -3,13 +3,13 @@
 import game_display
 from controller_config import sections, set_keys
 
-DEFAULT = (None, 'Emulator default')
+DEFAULT = (None, 'Emulator Default')
 TOGGLE = (DEFAULT, (True, 'On'), (False, 'Off'))
 SCALE = (DEFAULT, *((scale, f'{scale}×') for scale in range(1, 5)))
 CORE_OPTIONS = {
-    'vsync': ('Vertical sync', TOGGLE),
-    'smoothing': ('Texture smoothing', TOGGLE),
-    'integer_scale': ('Integer scaling', TOGGLE),
+    'vsync': ('Vertical Sync', TOGGLE),
+    'smoothing': ('Texture Smoothing', TOGGLE),
+    'integer_scale': ('Integer Scaling', TOGGLE),
 }
 RD = game_display.RETRODECK
 NATIVE_FIELDS = {
@@ -38,7 +38,7 @@ NATIVE_FIELDS = {
         'render_scale': ('display.quality', 'surface_scale'),
     }),
 }
-NATIVE_OPTIONS = {'render_scale': ('Internal resolution', SCALE), **CORE_OPTIONS}
+NATIVE_OPTIONS = {'render_scale': ('Internal Resolution', SCALE), **CORE_OPTIONS}
 SWITCH_FIELDS = {'render_scale': 'res_scale', 'vsync': 'enable_vsync'}
 
 

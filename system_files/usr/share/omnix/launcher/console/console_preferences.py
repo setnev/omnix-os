@@ -21,10 +21,10 @@ BINDABLE = frozenset(INPUT_NAMES) - {'guide'}
 SOURCE_ONLY = frozenset({'l4', 'r4'})  # extra buttons can drive a control but are never a console control
 
 COMMON_OPTIONS = {
-    'display': ('Start games', (('default', 'Emulator default'), ('fullscreen', 'Fullscreen'), ('windowed', 'Windowed'))),
-    'volume': ('Game volume', ((None, 'System volume'), *((value, f'{value}%') for value in (100, 75, 50, 25, 0)))),
-    'deadzone': ('Stick dead zone', ((None, 'Emulator default'), *((value, f'{value}%') for value in (5, 10, 15, 20, 25)))),
-    'stick_dpad': ('Left stick also works as D-pad', ((None, 'Emulator default'), (True, 'On'), (False, 'Off'))),
+    'display': ('Window Mode', (('default', 'Emulator Default'), ('fullscreen', 'Fullscreen'), ('windowed', 'Windowed'))),
+    'volume': ('Game Volume', ((None, 'System Volume'), *((value, f'{value}%') for value in (100, 75, 50, 25, 0)))),
+    'deadzone': ('Stick Dead Zone', ((None, 'Emulator Default'), *((value, f'{value}%') for value in (5, 10, 15, 20, 25)))),
+    'stick_dpad': ('Left Stick as D-Pad', ((None, 'Emulator Default'), (True, 'On'), (False, 'Off'))),
 }
 
 
@@ -62,7 +62,7 @@ def console_preferences(system):
 def folder_path(value):
     path = Path(value.strip()).expanduser()
     if not path.is_absolute():
-        raise ValueError('Enter an absolute folder path, starting with / or ~.')
+        raise ValueError('The path must start with / or ~.')
     return Path(os.path.abspath(path))
 
 
@@ -126,7 +126,7 @@ def assign_binding(bindings, target, source):
     own button keeps working, and each back button drives one control at a time."""
     current = clean_bindings(bindings)
     if target not in BINDABLE - SOURCE_ONLY or source not in BINDABLE | {None}:
-        raise ValueError('This control cannot be reassigned.')
+        raise ValueError('This button cannot be reassigned.')
     if source in SOURCE_ONLY:
         current[source] = target
         return clean_bindings(current)

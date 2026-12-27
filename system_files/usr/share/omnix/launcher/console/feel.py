@@ -246,7 +246,7 @@ def link(path):
 
 
 def one_link(path):
-    info = {'link': 'Not connected', 'battery': None, 'driver': '', 'name': ''}
+    info = {'link': 'Not Connected', 'battery': None, 'driver': '', 'name': ''}
     if not path:
         return info
     node = Path('/sys/class/input')/Path(path).name/'device'
